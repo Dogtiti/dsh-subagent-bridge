@@ -3,7 +3,7 @@
 > 让 Codex 或 Claude Code 把 DeepSeek Harness 会话当作 subagent 来用 —— 反过来，DSH 也能把任务派给它们。
 
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
 
 [English](README.md)
 
@@ -21,7 +21,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness `^0.2.1-0`。
+- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1`。
 - 反向方向需要 `PATH` 上有 Codex CLI（`codex`）和/或 Claude Code CLI（`claude`）。
 
 ## 安装
@@ -300,7 +300,7 @@ mkdir -p ~/.dsh/skills  && cp -R skills/delegate-to-external-agent ~/.dsh/skills
 
 ## 兼容性
 
-- DSH `^0.2.1-0`（`engines.dsh`）。
+- DSH `^0.2.1-0 || ^0.3.0-rc.1`（`engines.dsh`）。
 - MCP 协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05`；未知版本回落到最新。
 - 依赖公开服务 `sessionController`、`sessions`、`workspaceRegistry`、`userQuestions`；缺失时以明确的工具错误呈现。
 

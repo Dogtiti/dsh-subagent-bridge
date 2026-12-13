@@ -3,7 +3,7 @@
 > Let Codex or Claude Code drive DeepSeek Harness sessions as subagents — and let DSH drive them back.
 
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
 
 [中文说明](README.zh-CN.md)
 
@@ -21,7 +21,7 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 ## Requirements
 
-- DeepSeek Harness `^0.2.1-0`.
+- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1`.
 - Codex CLI (`codex`) and/or Claude Code CLI (`claude`) on `PATH` for the reverse direction.
 
 ## Install
@@ -298,7 +298,7 @@ Both are plain `SKILL.md` files: YAML frontmatter (`name` + `description`) plus 
 
 ## Compatibility
 
-- DSH `^0.2.1-0` (`engines.dsh`).
+- DSH `^0.2.1-0 || ^0.3.0-rc.1` (`engines.dsh`).
 - MCP protocol versions `2025-06-18`, `2025-03-26`, `2024-11-05`; unknown versions fall back to the newest.
 - Requires the public services `sessionController`, `sessions`, `workspaceRegistry`, `userQuestions`. Missing ones surface as explicit tool errors.
 
