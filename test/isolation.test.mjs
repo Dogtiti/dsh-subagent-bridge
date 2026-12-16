@@ -103,6 +103,38 @@ test('retired CLI tools have no module, API, panel or MCP entry point', async ()
   }
 })
 
+test('DSH context messages do not interrupt a worker or count as deliveries', async () => {
+  const { api, send, handler } = host()
+  const job = await api.spawn({ taskName: 'worker', message: 'x' })
+  for (const kind of ['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']) {
+    send('user/message', { source: { kind }, role: 'user' })
+    assert.equal(typeof handler(), 'function')
+  }
+  send('assistant/message', { message: { content: [{ type: 'text', text: 'done' }] }, usage: { totalTokens: 40 } })
+  send('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const result = await api.result({ operationId: job.operationId })
+  assert.equal(result.status, 'completed')
+  assert.equal(result.text, 'done')
+  assert.equal(result.usage.totalTokens, 40)
+  const logs = await api.logs({ operationId: job.operationId })
+  assert.equal(logs.events.filter(e => e.event === 'user/message').length, 1)
+  await api.followup({ worker: 'worker', message: 'next' })
+})
+
+test('unknown message sources, unlabelled inputs and foreign request IDs still stop access', async () => {
+  for (const source of [undefined, { kind: 'user' }, { kind: 'unrecognized' }, { kind: 'time-context', rpcId: 'other' }]) {
+    const { api, send } = host()
+    const job = await api.spawn({ taskName: 'worker', message: 'x' })
+    send('user/message', { source: { kind: 'runtime-context' } })
+    send('user/message', { source, content: [{ type: 'text', text: '<system-reminder>' }] })
+    send('assistant/message', { message: { content: [{ type: 'text', text: 'private' }] } })
+    const result = await api.result({ operationId: job.operationId })
+    assert.equal(result.status, 'interrupted')
+    assert.equal(result.text, '')
+    await assert.rejects(api.followup({ worker: 'worker', message: 'next' }), /outside/)
+  }
+})
+
 test('a non-Bridge steer ends access before private text, questions or later forks', async () => {
   const { api, worker, send, handler, changes } = host()
   const job = await api.spawn({ taskName: 'worker', message: 'x' })

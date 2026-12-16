@@ -105,6 +105,10 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         { role: 'user', source: { kind: 'user', rpcId: req.requestId }, content: req.content },
         { surfaceOp: 'append' },
       )
+      // The desktop host appends context as user-role messages after the prompt.
+      for (const kind of ['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']) {
+        send('user/message', { role: 'user', source: { kind }, content: [{ type: 'text', text: 'context' }] }, { surfaceOp: 'append' })
+      }
       if (current.model === 'primary') {
         send('turn/end', { turn, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'fixture' } } })
         return { accepted: true }
