@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**当前候选版 `1.0.0-rc.8`** 包含任务面板、模型分工和可选的 Codex Hook。已有用户请先看[升级说明](#升级说明)。
+**[正式版 1.0.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.0.0)** 包含任务面板、模型分工和可选的 Codex Hook。已有用户请先看[升级说明](#升级说明)。
 
 插件运行在 Harness 宿主进程内，对外暴露一个回环 MCP 端点。它通过宿主的会话、模型和项目服务工作，无需读取 DSH 凭据文件。
 
@@ -199,7 +199,7 @@ worker 真的提问时，`dsh_wait` 会把问题带出来：
 
 从 `0.24.x` 或更早的候选版升级时，先等运行中的任务结束，再备份 `workers.json`。回退到旧版前也请备份，新版的编排记录可能被旧版覆盖。
 
-RC8 修复了 DSH 注入项目指令、运行环境、Skill 目录或时间信息时，任务被误标为 `interrupted` 的问题。旧版中被标记为中断的任务可能仍在执行，重试前请先检查 DSH 会话和文件变更。
+在 RC6 和 RC7 中，DSH 注入项目指令、运行环境、Skill 目录或时间信息时，任务可能被误标为 `interrupted`。RC8 已修复此问题。旧版中被标记为中断的任务可能仍在执行，重试前请先检查 DSH 会话和文件变更。
 
 - **派发方向** Codex 和 Claude Code 仍可通过 MCP 使用 `dsh_dispatch` 向 DSH 派发任务。RC7 移除了反向调用本机 CLI 的 `codex_dispatch` 和 `claude_dispatch`。旧 CLI 配置会被忽略。手动复制过 `delegate-to-external-agent` 的用户可移除该 Skill。
 - **连接和历史任务** 保留原来的端口和端点文件即可复用 MCP 连接。`dsh_wait` 可以读取已保存的结果。无法确认由插件创建的旧会话不能续派，请新建 Worker。
@@ -293,7 +293,7 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## 开发
 
-使用 `npm run pack:release` 在 `output/` 生成安装包。发布包按版本区分内部模块路径，避免宿主热加载入口时复用旧模块。若宿主未重新加载入口，请重启 DSH，并通过 MCP 握手或 `dsh_policy` 核对版本。先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 1.0.0-rc.6` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
+使用 `npm run pack:release` 在 `output/` 生成安装包。发布包按版本区分内部模块路径，避免宿主热加载入口时复用旧模块。若宿主未重新加载入口，请重启 DSH，并通过 MCP 握手或 `dsh_policy` 核对版本。先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 0.24.0` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
 
 ```bash
 npm test
