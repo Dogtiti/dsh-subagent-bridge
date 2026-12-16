@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createApi, createBridgeServer, handleJsonRpc, pendingQuestion, parseCodexOutput, resolveCodex, runCodex, parseClaudeOutput, runClaude, saveWorkers, sumUsage, operationReport } from '../index.js'
+import { createApi, createBridgeServer, handleJsonRpc, pendingQuestion, saveWorkers, sumUsage, operationReport } from '../index.js'
 
 const SESSION_ID = 'session-test'
 const TOKEN = 'k'.repeat(32)
@@ -42,6 +41,7 @@ function fakeHost(options = {}) {
           prompt: async (request, signal) => {
             calls.prompt.push({ request, hasSignal: signal instanceof AbortSignal })
             if (options.reject === true) throw new Error('agent is unavailable')
+            events.splice(1, 0, { seq: 11, type: 'user/message', data: { source: { rpcId: request.requestId } } })
             session.seq = 13
             return { accepted: true }
           },
@@ -65,7 +65,7 @@ function fakeHost(options = {}) {
  * @returns the api plus its context and recorded calls.
  */
 function apiUnderTest(options = {}) {
-  const state = { dispatched: new Set() }
+  const state = { dispatched: new Set(), owned: new Set([SESSION_ID, 'session-cold']) }
   const host = fakeHost(options)
   const api = createApi(host.ctx, state, { maxResultChars: 100 })
   return { api, ...host }
@@ -104,6 +104,8 @@ test('lists the bridge tools', async () => {
     'dsh_wait',
     'dsh_read_result',
     'dsh_list_sessions',
+    'dsh_status', 'dsh_result', 'dsh_logs', 'dsh_cancel', 'dsh_usage', 'dsh_worktree',
+    'dsh_batch', 'dsh_policy', 'dsh_orchestrate', 'dsh_workflow',
   ])
   assert.deepEqual(reply.result.tools[0].inputSchema.required, ['prompt'])
   assert.match(reply.result.tools[0].description, /subagent/)
@@ -209,7 +211,7 @@ test('serves JSON-RPC over HTTP with the capability token', async () => {
     })
     assert.equal(listed.status, 200)
     const reply = await listed.json()
-    assert.equal(reply.result.tools.length, 10)
+    assert.equal(reply.result.tools.length, 20)
 
     const notification = await fetch(bridge.url, {
       method: 'POST',
@@ -233,7 +235,7 @@ test('serves JSON-RPC over HTTP with the capability token', async () => {
 })
 
 test('long-polls for late text and returns as soon as it lands', async () => {
-  const state = { dispatched: new Set() }
+  const state = { dispatched: new Set(), owned: new Set([SESSION_ID, 'session-cold']) }
   const host = fakeHost()
   host.events.length = 0
   const api = createApi(host.ctx, state, { maxResultChars: 100, readWaitSeconds: 5 })
@@ -251,7 +253,7 @@ test('long-polls for late text and returns as soon as it lands', async () => {
 })
 
 test('gives up when the wait expires with nothing new', async () => {
-  const state = { dispatched: new Set() }
+  const state = { dispatched: new Set(), owned: new Set([SESSION_ID, 'session-cold']) }
   const host = fakeHost()
   host.events.length = 0
   const api = createApi(host.ctx, state, { maxResultChars: 100, readWaitSeconds: 5 })
@@ -264,7 +266,7 @@ test('gives up when the wait expires with nothing new', async () => {
 })
 
 test('stops waiting when the caller cancels', async () => {
-  const state = { dispatched: new Set() }
+  const state = { dispatched: new Set(), owned: new Set([SESSION_ID, 'session-cold']) }
   const host = fakeHost()
   host.events.length = 0
   const api = createApi(host.ctx, state, { maxResultChars: 100, readWaitSeconds: 5 })
@@ -274,139 +276,6 @@ test('stops waiting when the caller cancels', async () => {
   const result = await api.readResult({ sessionId: SESSION_ID, sinceSeq: 10, waitSeconds: 5, signal: controller.signal })
   assert.equal(result.timedOut, true)
   assert.equal(result.aborted, true)
-})
-
-test('parses the codex event stream and prefers the last-message file', () => {
-  const stdout = [
-    '{"type":"thread.started","thread_id":"01a163a2-3f0b-7882-8af9-1d9a60e1baff"}',
-    '{"type":"turn.started"}',
-    '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"OK"}}',
-    '{"type":"turn.completed","usage":{"input_tokens":26102,"output_tokens":5}}',
-  ].join('\n')
-  assert.deepEqual(parseCodexOutput(stdout, undefined), { text: 'OK', threadId: '01a163a2-3f0b-7882-8af9-1d9a60e1baff' })
-  assert.deepEqual(parseCodexOutput(stdout, '最终答案\n').text, '最终答案')
-  assert.equal(parseCodexOutput('{"type":"turn.failed","error":{"message":"boom"}}', undefined).error, 'boom')
-})
-
-test('resolves an explicit codex path and rejects a missing one', () => {
-  assert.equal(resolveCodex(process.execPath), process.execPath)
-  assert.equal(resolveCodex('/definitely/not/here/codex'), undefined)
-})
-
-/**
- * Build one fake child process.
- * @param options - emitted lines, exit code, and whether it ever closes.
- * @returns an EventEmitter shaped like a child process.
- */
-function fakeChild({ lines = [], code = 0, close = true } = {}) {
-  const child = new EventEmitter()
-  child.stdout = new EventEmitter()
-  child.stderr = new EventEmitter()
-  child.killed = false
-  child.kill = () => {
-    child.killed = true
-    if (close) child.emit('close', null)
-  }
-  if (close) {
-    setImmediate(() => {
-      for (const line of lines) child.stdout.emit('data', Buffer.from(`${line}\n`))
-      child.emit('close', code)
-    })
-  }
-  return child
-}
-
-test('runs codex and returns its answer', async () => {
-  const result = await runCodex({
-    bin: '/fake/codex',
-    prompt: 'hi',
-    cwd: '/tmp',
-    sandbox: 'read-only',
-    timeoutMs: 5000,
-    spawnImpl: () =>
-      fakeChild({
-        lines: [
-          '{"type":"thread.started","thread_id":"t-1"}',
-          '{"type":"item.completed","item":{"type":"agent_message","text":"答案在这里"}}',
-        ],
-      }),
-  })
-  assert.equal(result.ok, true)
-  assert.equal(result.text, '答案在这里')
-  assert.equal(result.threadId, 't-1')
-  assert.equal(result.exitCode, 0)
-})
-
-test('reports a failing codex run', async () => {
-  const result = await runCodex({
-    bin: '/fake/codex',
-    prompt: 'hi',
-    sandbox: 'read-only',
-    timeoutMs: 5000,
-    spawnImpl: () => fakeChild({ lines: [], code: 2 }),
-  })
-  assert.equal(result.ok, false)
-  assert.match(result.error, /codex exited with 2/)
-})
-
-test('kills codex when the run times out', async () => {
-  const child = fakeChild({ close: false })
-  child.kill = () => {
-    child.killed = true
-    child.emit('close', null)
-    return true
-  }
-  const result = await runCodex({
-    bin: '/fake/codex',
-    prompt: 'slow',
-    sandbox: 'read-only',
-    timeoutMs: 1000,
-    spawnImpl: () => child,
-  })
-  assert.equal(result.ok, false)
-  assert.match(result.error, /timed out/)
-  assert.equal(child.killed, true)
-})
-
-test('a resumed run returns lossless JSON even without a thread id', async () => {
-  const result = await runCodex({
-    bin: '/fake/codex',
-    prompt: 'again',
-    resume: 't-1',
-    sandbox: 'read-only',
-    timeoutMs: 5000,
-    spawnImpl: () =>
-      fakeChild({
-        lines: [
-          '{"type":"turn.started"}',
-          '{"type":"item.completed","item":{"type":"agent_message","text":"续上了"}}',
-        ],
-      }),
-  })
-  assert.equal(result.ok, true)
-  assert.equal(result.text, '续上了')
-  assert.equal('threadId' in result, false)
-  assert.deepEqual(JSON.parse(JSON.stringify(result)), result)
-})
-
-test('resume omits the flags its subcommand rejects', async () => {
-  let recorded
-  await runCodex({
-    bin: '/fake/codex',
-    prompt: 'again',
-    cwd: '/tmp',
-    resume: 't-1',
-    sandbox: 'read-only',
-    timeoutMs: 5000,
-    spawnImpl: (_bin, args) => {
-      recorded = args
-      return fakeChild({ lines: ['{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'] })
-    },
-  })
-  assert.equal(recorded.includes('-s'), false)
-  assert.equal(recorded.includes('-C'), false)
-  assert.deepEqual(recorded.slice(0, 3), ['exec', 'resume', 't-1'])
-  assert.equal(recorded.includes('--json'), true)
 })
 
 /**
@@ -752,7 +621,7 @@ function workerHost(options = {}) {
       return undefined
     },
   }
-  const state = { dispatched: new Set(), openQuestions: new Map(), questionAnswerers: new Map(), reserved: new Map() }
+  const state = { dispatched: new Set(), owned: new Set(['session-parent', 'session-busy', 'session-running']), openQuestions: new Map(), questionAnswerers: new Map(), reserved: new Map() }
   const api = createApi(ctx, state, {
     maxResultChars: 1000,
     maxWorkers: options.maxWorkers ?? 4,
@@ -760,10 +629,8 @@ function workerHost(options = {}) {
     maxHops: options.maxHops ?? 1,
     dispatchPerMinute: options.dispatchPerMinute ?? 1000,
     dispatchWindowMs: options.dispatchWindowMs ?? 60000,
-    codexBin: '/definitely/not/here/codex',
     assumeDefaults: options.assumeDefaults ?? true,
     assumptionPolicy: options.assumptionPolicy ?? '',
-    codexTimeoutMs: 5000,
   })
   return { api, calls, sessions, ctx, make, state }
 }
@@ -854,7 +721,8 @@ test('the worker registry survives a restart', async () => {
     assert.equal(restored.workers.size, 1)
     assert.deepEqual(restored.workers.get('persisted').outcome, { completed: '旧答案' })
     assert.equal(restored.baseline.get('session-done'), 7)
-    assert.equal(restored.dispatched.has('session-done'), true)
+    // Old cached receipts remain readable without restoring live session access.
+    assert.equal(restored.dispatched.has('session-done'), false)
 
     /* A cold session with a cached outcome still answers from the cache. */
     const coldCtx = { on: () => () => {}, get: (name) => (name === 'sessions' ? { get: () => undefined } : undefined) }
@@ -906,33 +774,24 @@ test('the persisted registry drops the oldest closed workers first', async () =>
   }
 })
 
-test('maxHops 1 allows the first cross-tool delegation but not a return hop', async () => {
-  const { api } = workerHost()
-  await api.spawn({ taskName: 'first', message: 'a', forkTurns: 'none' })
-
-  /* A bridge worker trying to delegate back would be depth 2. */
-  const workerSession = (await api.listWorkers())[0].sessionId
-  await assert.rejects(
-    () => api.dispatchCodex({ prompt: '回去问问' }, { agent: { id: workerSession } }),
-    /delegation depth 2, but maxHops is 1/,
-  )
-
-  /* A user session (not a worker) may still delegate one level. */
-  const result = await api.dispatchCodex({ prompt: 'x', cwd: '/tmp' }, { agent: { id: 'session-user' } })
-  assert.equal(typeof result.ok, 'boolean')
+test('legacy maxHops zero keeps dispatch disabled before worker creation', async () => {
+  const { api, calls } = workerHost({ maxHops: 0 })
+  await assert.rejects(api.spawn({ taskName: 'first', message: 'a', forkTurns: 'none' }), /maxHops: 0/)
+  await assert.rejects(api.task({ prompt: 'test' }), /maxHops: 0/)
+  assert.equal(calls.create.length, 0)
 })
 
-test('an in-flight outbound run blocks nested inbound delegations', async () => {
-  const { ctx } = workerHost()
-  const { enterChain, leaveChain } = await import('../index.js')
-  const state = { dispatched: new Set(), baseline: new Map(), workers: new Map(), chain: { depth: 0, active: 0, until: 0 }, recent: [] }
-  const nested = createApi(ctx, state, { maxResultChars: 1000, maxHops: 1, dispatchPerMinute: 1000, dispatchWindowMs: 60000 })
-
-  enterChain(state, 1, 5000)
-  await assert.rejects(() => nested.spawn({ taskName: 'nested', message: 'a', forkTurns: 'none' }), /delegation depth 2/)
-  leaveChain(state)
-  const ok = await nested.spawn({ taskName: 'after', message: 'a', forkTurns: 'none' })
-  assert.equal(ok.task_name, 'after')
+test('concurrent MCP dispatches are independent of any legacy process-wide depth', async () => {
+  const { api, state } = workerHost()
+  assert.equal(Object.hasOwn(state, 'chain'), false)
+  state.chain = { depth: 1, active: 1, until: Date.now() + 60000 }
+  const jobs = await Promise.all(['first', 'second'].map(taskName =>
+    api.spawn({ taskName, message: taskName, forkTurns: 'none' })))
+  assert.notEqual(jobs[0].sessionId, jobs[1].sessionId)
+  const results = await Promise.all(jobs.map(({ sessionId }) =>
+    api.dispatch({ sessionId, text: 'next', mode: 'queue' })))
+  assert.ok(results.every(reply => reply.accepted))
+  assert.notEqual(results[0].operationId, results[1].operationId)
 })
 
 test('the rolling rate limit refuses the burst and mentions the retry window', async () => {
@@ -1188,77 +1047,6 @@ test('an existing project is reused instead of created', async () => {
   assert.equal(result.workspace.title, 'Known')
 })
 
-test('parseClaudeOutput reads the print-mode envelope', () => {
-  const body = JSON.stringify({
-    type: 'result',
-    subtype: 'success',
-    is_error: false,
-    result: '收到\n',
-    session_id: 'a4925654-3235-4232-92ec-1b667ef2dc7d',
-  })
-  assert.deepEqual(parseClaudeOutput(body), {
-    text: '收到',
-    sessionId: 'a4925654-3235-4232-92ec-1b667ef2dc7d',
-  })
-})
-
-test('parseClaudeOutput treats an error envelope as a failure', () => {
-  const body = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom', session_id: 's1' })
-  const parsed = parseClaudeOutput(body)
-  assert.equal(parsed.text, 'boom')
-  assert.equal(parsed.error, 'boom')
-  assert.equal(parsed.sessionId, 's1')
-})
-
-test('parseClaudeOutput survives noise before the JSON', () => {
-  const parsed = parseClaudeOutput('[claude-code:unrecognized_model] {"model":"x"}\n{"type":"result","subtype":"success","result":"ok"}')
-  assert.equal(parsed.text, 'ok')
-  assert.equal(parsed.error, undefined)
-})
-
-test('runClaude never fails because stderr carried a warning', async () => {
-  const spawnImpl = () => {
-    const child = new EventEmitter()
-    child.stdout = new EventEmitter()
-    child.stderr = new EventEmitter()
-    child.kill = () => {}
-    setTimeout(() => {
-      child.stderr.emit('data', '[claude-code:unrecognized_model] {"model":"deepseek-flash[1m]"}\n')
-      child.stdout.emit('data', JSON.stringify({ type: 'result', subtype: 'success', result: '可以', session_id: 'sid-1' }))
-      child.emit('close', 0)
-    }, 0)
-    return child
-  }
-  const result = await runClaude({ bin: '/fake/claude', prompt: 'x', timeoutMs: 5000, spawnImpl })
-  assert.equal(result.ok, true)
-  assert.equal(result.text, '可以')
-  assert.equal(result.sessionId, 'sid-1')
-})
-
-test('runClaude reports a missing binary instead of throwing', async () => {
-  const result = await runClaude({ bin: undefined, prompt: 'x', timeoutMs: 1000 })
-  assert.equal(result.ok, false)
-  assert.match(String(result.error), /claude executable not found/)
-})
-
-test('runClaude passes resume and model through to the CLI', async () => {
-  let seen
-  const spawnImpl = (bin, args) => {
-    seen = { bin, args }
-    const child = new EventEmitter()
-    child.stdout = new EventEmitter()
-    child.stderr = new EventEmitter()
-    child.kill = () => {}
-    setTimeout(() => {
-      child.stdout.emit('data', JSON.stringify({ type: 'result', subtype: 'success', result: 'ok' }))
-      child.emit('close', 0)
-    }, 0)
-    return child
-  }
-  await runClaude({ bin: '/fake/claude', prompt: '接着做', resume: 'sid-9', model: 'sonnet', timeoutMs: 5000, spawnImpl })
-  assert.deepEqual(seen.args, ['--resume', 'sid-9', '-p', '接着做', '--output-format', 'json', '--model', 'sonnet'])
-})
-
 test('dsh_task queues by default and steers when asked', async () => {
   const queued = workerHost()
   await queued.api.task({ prompt: 'x', cwd: '/tmp' })
@@ -1312,8 +1100,15 @@ test('a steered answer starts at the delivered message, not the turn start', asy
   assert.equal(result.text, '第1轮结果')
 })
 
+function activeQuestion(state, sessionId) {
+  state.owned.add(sessionId)
+  state.workers.set(sessionId, { status: 'open', sessionId, operationId: 'test-op' })
+  state.operations.set('test-op', { status: 'accepted', sessionId, seqStart: 0, operationId: 'test-op' })
+}
+
 test('a worker blocked on ask_user_question reports the question, and answers reach the service', async () => {
   const host = workerHost({ agentStatus: 'running' })
+  activeQuestion(host.state, 'session-asking')
   const session = host.make('session-asking')
   session.events.push({
     seq: 10,
@@ -1358,6 +1153,7 @@ test('a worker blocked on ask_user_question reports the question, and answers re
 
 test('an answered question is no longer pending', async () => {
   const host = workerHost({ agentStatus: 'idle' })
+  activeQuestion(host.state, 'session-done')
   const session = host.make('session-done')
   session.events.push({
     seq: 3,
@@ -1373,6 +1169,8 @@ test('an answered question is no longer pending', async () => {
 test('an open question is answered through the waterfall waiter, not the continued API', async () => {
   const host = workerHost({ agentStatus: 'running' })
   const state = host.state
+  host.make('session-open')
+  activeQuestion(state, 'session-open')
   const questions = [{ id: 'q1', question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }] }]
   let resolved
   const waiter = {
@@ -1487,42 +1285,12 @@ test('a closed worker is reopened by followup and pays for a slot again', async 
 
 test('wait stops when the caller cancels', async () => {
   const host = workerHost({ agentStatus: 'running' })
-  await host.api.spawn({ taskName: 'slow', message: 'x', cwd: '/tmp' })
+  const slow = await host.api.spawn({ taskName: 'slow', message: 'x', cwd: '/tmp' })
+  // This fixture normally completes synchronously. Keep its turn open for the abort.
+  host.sessions.get(slow.sessionId).events.pop()
   const controller = new AbortController()
   setTimeout(() => controller.abort(), 30)
   await assert.rejects(() => host.api.wait({ targets: ['slow'], timeoutMs: 10000, signal: controller.signal }), /cancelled/)
-})
-
-test('a timed-out run takes the whole process group down', async () => {
-  const signals = []
-  const original = process.kill
-  const child = new EventEmitter()
-  child.pid = 4242
-  child.stdout = new EventEmitter()
-  child.stderr = new EventEmitter()
-  child.kill = () => { throw new Error('must signal the group') }
-  let alive = true
-  process.kill = (pid, signal) => {
-    signals.push({ pid, signal })
-    if (!alive) throw Object.assign(new Error('gone'), { code: 'ESRCH' })
-    if (signal === 'SIGTERM') {
-      alive = false
-      child.emit('close', null)
-    }
-    return true
-  }
-  try {
-    const spawnImpl = (bin, args, options) => {
-      assert.equal(options.detached, true, 'the CLI must lead its own process group')
-      return child
-    }
-    const result = await runClaude({ bin: '/fake/claude', prompt: 'x', timeoutMs: 20, spawnImpl })
-    assert.equal(result.ok, false)
-    assert.match(String(result.error), /timed out/)
-    assert.deepEqual(signals[0], { pid: -4242, signal: 'SIGTERM' })
-  } finally {
-    process.kill = original
-  }
 })
 
 test('the registry is replaced atomically and leaves no temporary file', async () => {
@@ -1562,42 +1330,6 @@ test('a failed registry write warns instead of vanishing', async () => {
   }
 })
 
-test('a Claude stream of system events is not a successful answer', async () => {
-  const stdout = [
-    JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }),
-    JSON.stringify({ type: 'system', subtype: 'hook', session_id: 's1' }),
-  ].join('\n')
-  const parsed = parseClaudeOutput(stdout)
-  assert.equal(parsed.text, '')
-  assert.match(String(parsed.error), /no result envelope/)
-
-  const spawnImpl = (bin, args, options) => {
-    const child = new EventEmitter()
-    child.pid = 7
-    child.stdout = new EventEmitter()
-    child.stderr = new EventEmitter()
-    child.kill = () => {}
-    setTimeout(() => {
-      child.stdout.emit('data', stdout)
-      child.emit('close', 0)
-    }, 0)
-    return child
-  }
-  const result = await runClaude({ bin: '/fake/claude', prompt: 'x', timeoutMs: 2000, spawnImpl })
-  assert.equal(result.ok, false, 'system events must not count as success')
-  assert.equal(result.text, '')
-})
-
-test('the result envelope wins over system events in the same stream', async () => {
-  const stdout = [
-    JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }),
-    JSON.stringify({ type: 'result', subtype: 'success', result: '最终答案', session_id: 's1' }),
-  ].join('\n')
-  const parsed = parseClaudeOutput(stdout)
-  assert.equal(parsed.text, '最终答案')
-  assert.equal(parsed.error, undefined)
-})
-
 test('each dispatch gets its own operation id and sequence window', async () => {
   const host = workerHost()
   const first = await host.api.task({ prompt: 'one', cwd: '/tmp' })
@@ -1612,14 +1344,17 @@ test('a task reports the model and usage the session actually produced', async (
   const host = workerHost()
   const spawned = await host.api.spawn({ taskName: 'u', message: 'x', cwd: '/tmp' })
   const session = host.sessions.get(spawned.sessionId)
-  const base = session.seq
+  // Usage belongs inside the turn. Later interactive chat must never change this report.
+  const end = session.events.pop()
+  const base = session.seq - 1
   session.events.push({ seq: base + 1, type: 'request/context', data: { provider: 'zai-coding-cn', model: 'glm-5.3', contextWindow: 1000 } })
   session.events.push({
     seq: base + 2,
     type: 'assistant/message',
     data: { usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 }, message: { content: [{ type: 'text', text: 'ok' }] } },
   })
-  session.seq = base + 2
+  session.seq = base + 3
+  session.events.push({ ...end, seq: session.seq })
   const report = await host.api.wait({ targets: ['u'], timeoutMs: 1000 })
   assert.ok(report.report?.u !== undefined, 'the wait result carries a per-worker report')
   assert.equal(report.report.u.model.provider, 'zai-coding-cn')

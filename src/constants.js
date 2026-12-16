@@ -32,24 +32,6 @@ export const MAX_RESULT_CHARS = 20000
 
 export const MAX_WAIT_SECONDS = 55
 
-/** Where a `codex` binary commonly lives when the Host's PATH is minimal. */
-
-export const CLAUDE_CANDIDATES = [
-  '~/.local/bin/claude',
-  '~/.claude/local/claude',
-  '/opt/homebrew/bin/claude',
-  '/usr/local/bin/claude',
-  '~/.npm-global/bin/claude',
-]
-
-export const CODEX_CANDIDATES = [
-  '~/Library/pnpm/bin/codex',
-  '~/.local/bin/codex',
-  '/opt/homebrew/bin/codex',
-  '/usr/local/bin/codex',
-  '~/.npm-global/bin/codex',
-]
-
 export const ASSUMPTION_POLICY =
   'If information is missing or a choice between options is required, pick the most reasonable default, finish the task, and state the assumption in one line. Do not hand the decision back to the user and do not call ask_user_question.'
 

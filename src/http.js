@@ -1,15 +1,17 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname } from 'node:path'
 import { MAX_BODY_BYTES, PACKAGE_VERSION, PROTOCOL_VERSIONS } from './constants.js'
 import { requireTaskName } from './registry.js'
+import { BRIDGE_INSTRUCTIONS, ORCHESTRATOR } from './prompts.js'
 import { TOOLS } from './tools.js'
 import { errorResponse, ok, requireString, text } from './utils.js'
 
-export function createBridgeServer({ api, token, host = '127.0.0.1', port }) {
+export function createBridgeServer({ api, token, host = '127.0.0.1', port, isReady = () => true }) {
   const handler = createHandler(api, token)
   const server = createServer((request, response) => {
+    if (!isReady()) return response.writeHead(503).end()
     void handler(request, response)
   })
   const bound = () => server.address()?.port ?? port
@@ -31,7 +33,10 @@ export function createBridgeServer({ api, token, host = '127.0.0.1', port }) {
       })
     },
     close() {
-      return new Promise((resolve) => server.close(() => resolve()))
+      return new Promise((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      })
     },
   }
 }
@@ -158,12 +163,24 @@ export async function handleJsonRpc(message, api, options = {}) {
       const version = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0]
       return ok(id, {
         protocolVersion: version,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
+        instructions: BRIDGE_INSTRUCTIONS,
         serverInfo: { name: 'dsh-subagent-bridge', version: PACKAGE_VERSION },
       })
     }
     case 'ping':
       return ok(id, {})
+    case 'prompts/list':
+      return ok(id, { prompts: [{ name: 'orchestrate', description: '编排模式 · Plan and verify here, execute through DSH',
+        arguments: [{ name: 'goal', description: 'Goal and constraints', required: true }] }] })
+    case 'prompts/get': {
+      const goal = params?.arguments?.goal
+      if (params?.name !== 'orchestrate' || typeof goal !== 'string' || !goal.trim()) {
+        return errorResponse(id, -32602, 'Expected orchestrate with a non-empty goal')
+      }
+      return ok(id, { messages: [{ role: 'user', content: { type: 'text',
+        text: ORCHESTRATOR + '\nRead dsh_policy for this project. Use orchestration mode for this request:\n' + goal } }] })
+    }
     case 'tools/list':
       return ok(id, { tools: TOOLS })
     case 'tools/call':
@@ -186,6 +203,12 @@ export async function callTool(id, params, api, signal) {
   const toolName = params?.name
   const args = params?.arguments ?? {}
   try {
+    const extended = { dsh_status: 'status', dsh_result: 'result', dsh_logs: 'logs', dsh_cancel: 'cancel',
+      dsh_usage: 'usage', dsh_worktree: 'worktree', dsh_batch: 'batch', dsh_policy: 'policy',
+      dsh_orchestrate: 'orchestrate', dsh_workflow: 'workflow' }
+    if (args.isolation !== undefined && args.isolation !== 'worktree') throw new Error('Unsupported isolation')
+    if (Object.hasOwn(extended, toolName)) return ok(id, text(await api[extended[toolName]]({ ...args, signal })))
+    const routing = { type: args.type, budget: args.budget, isolation: args.isolation }
     switch (toolName) {
       case 'dsh_list_sessions':
         return ok(id, text(await api.listSessions()))
@@ -200,6 +223,7 @@ export async function callTool(id, params, api, signal) {
           id,
           text(
             await api.spawn({
+              ...routing,
               taskName,
               message,
               forkTurns,
@@ -223,6 +247,7 @@ export async function callTool(id, params, api, signal) {
           id,
           text(
             await api.followup({
+              ...routing,
               worker,
               message,
               mode: args.mode === 'steer' ? 'steer' : undefined,
@@ -252,7 +277,7 @@ export async function callTool(id, params, api, signal) {
         return ok(id, text(await api.answer({ worker, answers })))
       }
       case 'dsh_list_workers':
-        return ok(id, text(await api.listWorkers()))
+        return ok(id, text(await api.listWorkers(args)))
       case 'dsh_wait': {
         if (!Array.isArray(args.targets) || args.targets.length === 0) throw new Error('targets must be a non-empty array')
         const targets = args.targets.map((target, index) => requireString(target, `targets[${index}]`))
@@ -273,6 +298,7 @@ export async function callTool(id, params, api, signal) {
           id,
           text(
             await api.task({
+              ...routing,
               prompt,
               cwd: typeof args.cwd === 'string' && args.cwd !== '' ? args.cwd : undefined,
               sessionId,
@@ -313,14 +339,6 @@ export async function callTool(id, params, api, signal) {
     return ok(id, { content: [{ type: 'text', text: message }], isError: true })
   }
 }
-
-/**
- * Build the bridge operations over live Host services.
- * @param ctx - Host context.
- * @param state - dispatch bookkeeping and running children.
- * @param settings - resolved settings.
- * @returns the api used by tool calls.
- */
 
 export function authorized(request, url, token) {
   const expected = Buffer.from(token)
@@ -387,7 +405,13 @@ export async function loadOrCreateToken(endpointFile) {
 
 export async function writeEndpointFile(endpointFile, value) {
   await mkdir(dirname(endpointFile), { recursive: true, mode: 0o700 })
-  await writeFile(endpointFile, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+  const tmp = endpointFile + '.tmp-' + randomBytes(8).toString('hex')
+  try {
+    await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    await rename(tmp, endpointFile)
+  } finally {
+    await rm(tmp, { force: true })
+  }
 }
 
 /**

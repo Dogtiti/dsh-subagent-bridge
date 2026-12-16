@@ -9,7 +9,9 @@
  * @module @deepseek-ai/dsh-plugin-subagent-bridge/operations
  */
 
-/** How many operations to keep in memory before dropping the oldest. */
+import { randomUUID } from 'node:crypto'
+
+/** Target number of retained operations. Active records stay pinned. */
 export const MAX_OPERATIONS = 200
 
 /**
@@ -21,7 +23,7 @@ export const MAX_OPERATIONS = 200
 export function beginOperation(state, input) {
   state.operations ??= new Map()
   const operation = {
-    operationId: `op-${String((state.operationCounter = (state.operationCounter ?? 0) + 1))}`,
+    operationId: `op-${randomUUID()}`,
     requestId: input.requestId,
     sessionId: input.sessionId,
     kind: input.kind,
@@ -30,10 +32,7 @@ export function beginOperation(state, input) {
     startedAt: Date.now(),
   }
   state.operations.set(operation.operationId, operation)
-  if (state.operations.size > MAX_OPERATIONS) {
-    const oldest = [...state.operations.values()].sort((left, right) => left.startedAt - right.startedAt)[0]
-    if (oldest !== undefined) state.operations.delete(oldest.operationId)
-  }
+
   return operation
 }
 
@@ -116,6 +115,18 @@ export function operationReport(operation) {
     operationId: operation.operationId,
     requestId: operation.requestId,
     seqStart: operation.seqStart,
+    ...(operation.workflowId && { workflowId: operation.workflowId }),
+    ...(operation.failedChecks && { failedChecks: true }),
+    ...(operation.checks?.length && { checks: operation.checks }),
+    ...(operation.skippedModels?.length && { skippedModels: operation.skippedModels }),
+    ...(operation.toolScope && { toolScope: operation.toolScope }),
+    ...(operation.errorCode && { errorCode: operation.errorCode }),
+    ...(operation.retryOf && { retryOf: operation.retryOf }),
+    ...(operation.nextOperationId && { nextOperationId: operation.nextOperationId }),
+    ...(operation.fallbackError && { fallbackError: operation.fallbackError }),
+    ...(operation.estimatedCost == null ? {} : { estimatedCost: operation.estimatedCost, currency: operation.currency }),
+    ...(operation.budgetExceeded ? { budgetExceeded: true } : {}),
+    ...(operation.worktree ? { worktree: operation.worktree } : {}),
     ...(operation.seqEnd === undefined ? {} : { seqEnd: operation.seqEnd }),
     ...(operation.durationMs === undefined ? {} : { durationMs: operation.durationMs }),
     ...(operation.model === undefined ? {} : { model: operation.model }),

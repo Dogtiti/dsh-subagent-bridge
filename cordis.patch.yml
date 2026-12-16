@@ -3,3 +3,4 @@
       name: 'dsh-subagent-bridge'
       config:
         port: 47821
+        dashboard: true

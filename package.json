@@ -1,8 +1,8 @@
 {
   "name": "dsh-subagent-bridge",
-  "version": "0.24.0",
+  "version": "1.0.0-rc.7",
   "type": "module",
-  "description": "Subagent bridge: lets Codex delegate a task to DeepSeek Harness the way it would spawn a subagent (one call, waits for the answer), plus a codex_dispatch tool for the reverse direction.",
+  "description": "Plan and verify in your main agent, run tasks on routed DeepSeek Harness workers, and track them in DSH. Includes MCP, Git worktrees, and optional Codex hooks.",
   "keywords": [
     "dsh-plugin",
     "deepseek",
@@ -20,18 +20,22 @@
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
+    "client.js",
+    "panel/*",
     "src/**/*.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "skills/*/SKILL.md",
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "ORCHESTRATION.md"
   ],
   "engines": {
     "dsh": "^0.2.1-0 || ^0.3.0-rc.1"
@@ -39,7 +43,18 @@
   "publishConfig": {
     "access": "public"
   },
+  "scripts": {
+    "pack:release": "node integration/pack.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:compat": "node integration/runtime-matrix.mjs",
+    "test:codex": "node --test integration/codex-runtime.mjs"
+  },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

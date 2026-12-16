@@ -4,7 +4,7 @@ export const TOOLS = [
   {
     name: 'dsh_task',
     description:
-      'Delegate one self-contained task to DeepSeek Harness and wait for the finished answer, exactly like spawning a subagent: the bridge opens a fresh DSH session in `cwd`, delivers the task, blocks up to 240 seconds, and returns the answer. A result with status "timeout" and running:true means the worker is STILL WORKING: keep the turn open and call dsh_wait or dsh_task again until it is no longer running. Never pass a timeout above 240 seconds — the MCP client aborts tool calls after 300. The prompt is delivered verbatim as an ordinary user message in that session, so write it as a work order for a colleague: do not mention your own tools, skills, or role framing — the worker has no such skill and will only waste a turn looking for it.',
+      'Delegate one self-contained task to DeepSeek Harness and wait for the finished answer, exactly like spawning a subagent: the bridge opens a fresh DSH session in `cwd`, delivers the task, blocks up to 240 seconds, and returns the answer. A result with status "timeout" and running:true means the worker is STILL WORKING: keep the turn open and call only dsh_wait with the original session id (never redispatch) until it is no longer running. Never pass a timeout above 240 seconds — the MCP client aborts tool calls after 300. The prompt is delivered verbatim as an ordinary user message in that session, so write it as a work order for a colleague: do not mention your own tools, skills, or role framing — the worker has no such skill and will only waste a turn looking for it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -12,7 +12,7 @@ export const TOOLS = [
         cwd: { type: 'string', description: 'Working directory the worker runs in. Defaults to the DSH default directory.' },
         sessionId: {
           type: 'string',
-          description: 'Continue an existing idle session (multi-turn worker) instead of opening a new one.',
+          description: 'Continue an idle worker created by this Bridge.',
         },
         agentPreset: { type: 'string', description: 'Agent preset for a new session.' },
         model: {
@@ -29,7 +29,7 @@ export const TOOLS = [
           type: 'string',
           enum: ['queue', 'steer'],
           description:
-            'How a busy session receives this: "queue" (default) waits for the running turn to finish, "steer" inserts the message into that turn so the model sees it at the next step.',
+            'An existing busy session requires "steer". For queued delivery use dsh_followup.',
         },
 
         reasoningEffort: {
@@ -41,7 +41,7 @@ export const TOOLS = [
           description:
             'Enable DSH Team mode for this worker before its first message, so it gets the shared task board and teammate tools. Requires a Host that composes @deepseek-ai/dsh-agent-team. Omit for the Host default (Team off).',
         },
-        timeoutSeconds: { type: 'number', description: 'How long to wait for the turn to finish. Default 300, max 600.' },
+        timeoutSeconds: { type: 'number', description: 'How long to wait for the turn to finish. Default and maximum 240.' },
       },
       required: ['prompt'],
       additionalProperties: false,
@@ -50,7 +50,7 @@ export const TOOLS = [
   {
     name: 'dsh_spawn',
     description:
-      'Start a worker and return immediately with its task_name, so several workers can run in parallel. This tool does NOT wait and the result is never pushed back, so you must collect it in this same turn with dsh_wait (each call blocks up to 240 seconds; repeat until every target is no longer "running") before you end the turn. Use fork_turns "all" with `from` to start the worker from a copy of an existing DSH session.',
+      'Start a worker and return immediately with its task_name, so several workers can run in parallel. This tool does NOT wait and the result is never pushed back, so you must collect it in this same turn with dsh_wait (each call blocks up to 240 seconds; repeat until every target is no longer "running") before you end the turn. Use fork_turns "all" with `from` to start the worker from a copy of a session created by this Bridge.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -167,7 +167,7 @@ export const TOOLS = [
   {
     name: 'dsh_dispatch',
     description:
-      'Deliver one message into a DeepSeek Harness session as the user and start a turn. Returns the request id and the session event sequence at dispatch time; pass that sequence to dsh_read_result to collect the answer.',
+      'Deliver one message into a session created by this Bridge and start a turn. Returns the request id and the session event sequence at dispatch time; pass that sequence to dsh_read_result to collect the answer.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -193,11 +193,11 @@ export const TOOLS = [
         targets: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Session ids returned by dsh_task or dsh_dispatch.',
+          description: 'Worker names or session ids.',
         },
         timeoutMs: {
           type: 'number',
-          description: 'Wait timeout in milliseconds. Default 30000, min 1000, max 3600000.',
+          description: 'Wait timeout in milliseconds. Default 240000, min 1000, max 240000.',
         },
       },
       required: ['targets'],
@@ -225,15 +225,50 @@ export const TOOLS = [
   {
     name: 'dsh_list_sessions',
     description:
-      'List DeepSeek Harness sessions with metadata only: id, title, working directory, running state, and last activity. Never returns message content.',
+      'List sessions created by this Bridge with metadata only: id, title, working directory, running state, and last activity. Never returns message content.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ]
 
-/**
- * Standing instruction appended to a delegated task.
- *
- * A worker that stops to ask a question needs somebody at the UI; when the caller is
- * another agent, nobody is. The caller would rather have a reasonable assumption and a
- * finished result, so the worker is told to make one and report it.
- */
+const string = { type: 'string' }
+const number = { type: 'number' }
+const bool = { type: 'boolean' }
+const strings = { type: 'array', items: string }
+const target = { worker: string, operationId: string }
+const route = { type: { ...string, description: 'Configured task category. Explicit model takes priority.' }, budget: number }
+const isolation = { type: 'string', enum: ['worktree'] }
+const schema = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
+for (const tool of TOOLS) {
+  if (['dsh_spawn', 'dsh_task', 'dsh_followup'].includes(tool.name)) Object.assign(tool.inputSchema.properties, route)
+  if (['dsh_spawn', 'dsh_task'].includes(tool.name)) tool.inputSchema.properties.isolation = isolation
+  if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ root: string, status: string, offset: number, limit: number, includeResults: bool })
+}
+const tasks = { type: 'array', minItems: 1, maxItems: 24, items: schema({
+  name: string, type: string, message: string, model: string, reasoningEffort: string, dependsOn: strings,
+  files: { ...strings, description: 'Owned project-relative paths, [] for read-only. Required in orchestration.' },
+  acceptance: string, isolation,
+}, ['name', 'message']) }
+const batch = { tasks, cwd: string, goal: string, concurrency: number, retries: number, budget: { type: 'number', exclusiveMinimum: 0,
+    description: 'Total workflow spending limit, including planning, retries and review. Requires configured prices and serializes execution. The final model call may overrun.' },
+  timeoutMs: number, workspace: bool, isolation, autoClose: bool, waitFor: { enum: ['all', 'any', 'first_success'], type: 'string' } }
+
+function add(name, description, properties, required) {
+  TOOLS.push({ name, description, inputSchema: schema(properties, required) })
+}
+add('dsh_status', 'Inspect activity, usage and changes by worker or operationId.', target)
+add('dsh_result', 'Read a retained result, observed checks and current worktree changes. Use nextOperationId for a routed retry, or worker for its latest attempt.', target)
+add('dsh_logs', 'Read up to 50 scoped activity events by worker or operationId.', { ...target, limit: number })
+add('dsh_cancel', 'Cancel the current active turn only. Check confirmed before retrying.', { ...target, timeoutMs: number })
+add('dsh_usage', 'Aggregate retained usage by project, type and model. Day is UTC YYYY-MM-DD.', { root: string, day: string, model: string, type: string })
+add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removing a clean tree requires explicit user authorization and confirm:true. No commit.', {
+  ...target, action: { type: 'string', enum: ['summary', 'diff', 'apply', 'cleanup'] }, files: strings, confirm: bool,
+})
+add('dsh_batch', 'Run a dependency graph on DSH only. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
+add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration (编排模式). No native subagents.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
+add('dsh_orchestrate', 'Use when the project policy or user requests orchestration. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
+  ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
+}, ['goal', 'cwd'])
+add('dsh_workflow', 'List runs or inspect one. Use feedback for verification evidence or revision instructions. Resume only after checking paused work.', {
+  workflowId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor,
+  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel'] },
+})

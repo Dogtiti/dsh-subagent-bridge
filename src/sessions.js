@@ -38,9 +38,10 @@ export function waitForTurnEnd(ctx, sessionId, afterTurn, timeoutMs, signal) {
     }
     off = ctx.on('session/event', (session, event) => {
       if (session?.id !== sessionId) return
+      if (event?.type === 'tool/call' && event.data?.name === 'ask_user_question') return finish({ question: true })
       if (event?.type !== 'turn/end') return
       if (Number(event.data?.turn) <= afterTurn) return
-      finish(event.data)
+      finish({ ...event.data, seq: event.seq ?? session.seq })
     }) ?? (() => {})
     if (settled) return off()
     timer = setTimeout(() => finish(undefined), Math.max(1000, timeoutMs))
@@ -58,12 +59,15 @@ export function waitForTurnEnd(ctx, sessionId, afterTurn, timeoutMs, signal) {
  * @returns the joined text and whether it was trimmed.
  */
 
-export function collectAssistant(ctx, sessionId, sinceSeq, settings) {
+export function collectAssistant(ctx, sessionId, sinceSeq, settings, windows) {
   const session = ctx.get('sessions')?.get?.(sessionId)
   if (session === undefined || session === null) return { text: '', truncated: false }
   const texts = []
-  for (const event of session.snapshotEvents()) {
-    if (Number(event.seq) <= sinceSeq) continue
+  const events = session.snapshotEvents()
+  const offset = events[0]?.seq === 0 ? 1 : 0
+  for (const event of events) {
+    if (Number(event.seq) + offset <= sinceSeq) continue
+    if (windows && !windows.some(([start, end]) => event.seq > start && event.seq <= end)) continue
     if (event.type !== 'assistant/message') continue
     const blocks = Array.isArray(event.data?.message?.content) ? event.data.message.content : []
     const value = blocks
@@ -80,8 +84,6 @@ export function collectAssistant(ctx, sessionId, sinceSeq, settings) {
   }
 }
 
-
-/** Deepest cross-tool delegation currently in flight, or 0 when no chain is open. */
 
 export function firstDeliveredMessageSeq(ctx, sessionId, sinceSeq) {
   const session = ctx.get('sessions')?.get?.(sessionId)
@@ -120,16 +122,6 @@ export function parseModelSpec(ctx, spec) {
 }
 
 /**
- * Install a model selection on one session before its next turn.
- * `sessionController.selectModel` validates the pair and applies it to the next request.
- * @param ctx - Host context.
- * @param sessionId - session to switch.
- * @param spec - `provider/model` or a bare model id.
- * @param reasoningEffort - optional effort level.
- * @returns {{ provider: string, model: string, reasoningEffort?: string } | undefined} applied selection.
- */
-
-/**
  * Enable Team mode on a worker's root session before its first prompt.
  * The selection is saved as `team/mode` and takes effect immediately; descendants
  * inherit the live root's mode, so a worker's teammates see the task board too.
@@ -154,20 +146,70 @@ export async function enableTeamMode(ctx, sessionId) {
   }
 }
 
-export async function applyModelSpec(ctx, sessionId, spec, reasoningEffort) {
-  if (typeof spec !== 'string' || spec.trim() === '') return undefined
-  const service = ctx.get('sessionController')
-  if (service === undefined || service === null) throw new Error('session controller is unavailable')
-  if (typeof service.selectModel !== 'function') throw new Error('this Host does not expose selectModel; update DeepSeek Harness')
+// Resolve before creating a session. Never retain the provider's call config.
+export async function prepareModel(ctx, spec, reasoningEffort) {
   const { provider, model } = parseModelSpec(ctx, spec)
+  const selected = { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+  const llm = ctx.get('llm')
+  const known = llm?.isModelInCatalog
+    ? await llm.isModelInCatalog(provider, model)
+    : !llm?.listModels || (await llm.listModels(provider)).some(entry => entry.id === model)
+  if (!known) throw new Error('Model unavailable: ' + provider + '/' + model)
+  const resolved = await llm?.resolveCallConfig?.(selected)
+  const effective = resolved ? {
+    provider: resolved.provider, model: resolved.model,
+    ...(resolved.reasoningEffort && { reasoningEffort: resolved.reasoningEffort }),
+  } : selected
+  return { selected, effective }
+}
+
+// DSH exposes archival, not deletion. Never archive forks, existing sessions,
+// or any session after prompt admission was attempted.
+export async function archiveUnused(ctx, sessionId) {
+  if (!sessionId) return
   try {
-    const result = await service.selectModel({
-      sessionId,
-      provider,
-      model,
-      ...(typeof reasoningEffort === 'string' && reasoningEffort !== '' ? { reasoningEffort } : {}),
-    })
-    return result?.selected ?? { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+    const registry = ctx.get('workspaceRegistry')
+    if (typeof registry?.archiveSession !== 'function') return
+    const listing = await ctx.get('sessionController')?.list?.({}, undefined)
+    const item = (listing?.items ?? listing)?.find?.(s => s.sessionId === sessionId)
+    if (!item?.blank || item.running) return
+    const session = ctx.get('sessions')?.get?.(sessionId)
+    if (!session || ctx.get('agents')?.get?.(sessionId)?.status === 'running') return
+    if (session.snapshotEvents().some(e => ['user/message', 'assistant/message', 'turn/start', 'tool/call'].includes(e.type))) return
+    await registry.archiveSession(sessionId)
+  } catch {
+    ctx.logger?.warn?.('subagent-bridge: could not archive unused worker ' + sessionId)
+  }
+}
+
+// The desktop controller also persists the user's default. Apply the selection
+// only to the worker, including on older hosts.
+export async function applyModelSpec(ctx, sessionId, spec, reasoningEffort, prepared) {
+  if (typeof spec !== 'string' || spec.trim() === '') return undefined
+  const { selected, effective } = prepared ?? await prepareModel(ctx, spec, reasoningEffort)
+  const { provider, model } = selected
+  try {
+    const service = ctx.get('sessionController')
+    const agent = ctx.get('agents')?.get?.(sessionId) ?? (await service?.resolveAgent?.(sessionId))?.agent
+    const local = typeof agent?.model?.select === 'function'
+    const controller = service?.agents
+    if (local || (agent && typeof controller?.selectForNextRequest === 'function')) {
+      const select = async () => {
+        if (local) {
+          await agent.model.select(selected)
+          return selected
+        }
+        // 0.2 records both an event and an in-memory selection for assembly.
+        await controller.selectForNextRequest(agent, effective)
+        return effective
+      }
+      return await (controller?.serializeImageAdmission ? controller.serializeImageAdmission(agent, select) : select())
+    }
+    if (!service) throw new Error('session controller is unavailable')
+    if (typeof service.selectModel !== 'function') throw new Error('this Host does not expose selectModel; update DeepSeek Harness')
+    if (ctx.get('agentDefaultModel')?.saveSelection) throw new Error('No session-local model selector for this worker')
+    // Older controllers without default persistence only change this session.
+    return (await service.selectModel({ sessionId, ...selected }))?.selected ?? selected
   } catch (error) {
     throw new Error(`cannot switch ${String(sessionId)} to ${provider}/${model}: ${String(error?.message ?? error)}`)
   }
@@ -213,7 +255,19 @@ async function titleOwner(registry, title, cwd) {
   return undefined
 }
 
+const workspaceWrites = new WeakMap()
+
+// Serialize title checks with creation across parallel spawns on one host.
 export async function attachToWorkspace(ctx, sessionId, cwd, options = {}) {
+  if (!options.create) return place(ctx, sessionId, cwd, options)
+  const previous = workspaceWrites.get(ctx) ?? Promise.resolve()
+  const write = previous.then(() => place(ctx, sessionId, cwd, options))
+  workspaceWrites.set(ctx, write)
+  try { return await write }
+  finally { if (workspaceWrites.get(ctx) === write) workspaceWrites.delete(ctx) }
+}
+
+async function place(ctx, sessionId, cwd, options) {
   if (typeof cwd !== 'string' || cwd === '') return undefined
   try {
     const registry = ctx.get('workspaceRegistry')
@@ -298,6 +352,7 @@ export function workerStatus(ctx, sessionId, state, settings) {
     if (candidate.sessionId === sessionId) record = candidate
   }
   if (record?.status === 'closed') return 'closed'
+  if (record?.outcome !== undefined) return record.outcome
   const session = ctx.get('sessions')?.get?.(sessionId)
   if (session === undefined || session === null) {
     /* After a restart the session is cold; a cached terminal outcome is still valid. */
@@ -339,10 +394,10 @@ export function lastTurnEnd(session, sinceSeq) {
  * @returns text, run state, and the session head sequence.
  */
 
-export function readOnce(ctx, sessionId, sinceSeq, settings) {
+export function readOnce(ctx, sessionId, sinceSeq, settings, windows) {
   const session = ctx.get('sessions')?.get?.(sessionId)
   if (session === undefined || session === null) throw new Error(`session ${sessionId} is not live`)
-  const collected = collectAssistant(ctx, sessionId, sinceSeq, settings)
+  const collected = collectAssistant(ctx, sessionId, sinceSeq, settings, windows)
   return {
     sessionId,
     running: ctx.get('agents')?.get?.(sessionId)?.status === 'running',
@@ -351,34 +406,6 @@ export function readOnce(ctx, sessionId, sinceSeq, settings) {
     text: collected.text,
   }
 }
-
-/**
- * Resolve the directory Codex should run in.
- * @param ctx - Host context.
- * @param requested - explicit `cwd` argument.
- * @param exec - tool run context.
- * @returns the absolute directory.
- */
-
-export async function resolveCwd(ctx, requested, exec) {
-  if (typeof requested === 'string' && requested !== '') return requested
-  const session = exec?.agent === undefined ? undefined : ctx.get('sessions')?.get?.(exec.agent.id)
-  const working = ctx.get('workingDirectory')
-  if (session !== undefined && session !== null && working !== undefined) {
-    try {
-      return working.get(session) ?? process.cwd()
-    } catch {
-      /* Fall through to the process directory. */
-    }
-  }
-  return process.cwd()
-}
-
-/**
- * Run one `codex exec` and collect its answer.
- * @param options - binary, prompt, directory, sandbox, timeout, and cancellation.
- * @returns `{ ok, text, threadId, exitCode, durationMs, error? }`.
- */
 
 export function safeTitle(service, session) {
   try {
