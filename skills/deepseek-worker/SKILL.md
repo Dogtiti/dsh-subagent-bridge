@@ -5,6 +5,8 @@ description: 交给 DSH / 开个 worker 时使用；把自足任务当 subagent 
 
 # 把任务交给 DSH（subagent 用法）
 
+当 Codex Hook 要求编排或用户明确要求「编排模式」时先调用 `dsh_policy({cwd})`，以插件返回的模式、分工、路由和验收规则为准。`off` 停用编排，`manual` 需要明确要求，`auto` 为默认，`strict` 要求通过 DSH 执行开发任务。使用 `dsh_orchestrate` 和 `dsh_workflow`，不再额外启动原生 subagent 或嵌套团队。普通的单个 worker 调用沿用下文。
+
 DSH 是通过 `dsh-bridge` MCP 接上来的另一个编码代理。用法和"给自己开一个 subagent"一样：**给它一个自足的任务，等它把这一轮干完并返回结论。**
 
 > **最重要的一条：任务没跑完，不许结束回合。**
@@ -63,11 +65,9 @@ dsh_wait({ "targets": ["session-…或 task_name"], "timeoutMs": 240000 })
 
 ## 多件活：并行开 worker
 
-互不依赖的子任务，**并行比串行快**，而且往往质量更好（每个 worker 有干净的上下文）。这是 Codex 自己多智能体策略的原话，照抄过来：
+只并行处理互不依赖的任务。修改范围重叠时依次处理，同一文件只安排一个写入者。进入编排模式时由插件统一调度，沿用同一个 `workflowId` 等待结果。
 
-> 只要并行能省时间或提高质量，就应该把任务分出去（无论你是主 agent 还是子 agent）。
-
-流程：
+普通派发流程如下。
 
 ```jsonc
 // 1. 一次开多个，每个都立刻返回，不等结果
@@ -76,7 +76,7 @@ dsh_spawn({ "task_name": "audit_store", "message": "审 src/store/**，只出问
 dsh_spawn({ "task_name": "run_tests",   "message": "跑全量测试，只报失败用例" })
 
 // 2. 等任意一个先完成（谁先好先用，不必等全部）
-dsh_wait({ "targets": ["audit_api", "audit_store", "run_tests"], "timeoutMs": 300000 })
+dsh_wait({ "targets": ["audit_api", "audit_store", "run_tests"], "timeoutMs": 240000 })
 // → { "status": { "audit_api": { "completed": "…" }, "audit_store": "running", … } }
 
 // 3. 处理已完成的，继续等剩下的；完工的记得关掉
@@ -86,7 +86,7 @@ dsh_close({ "worker": "audit_api" })
 **规则（与 Codex 一致）**
 
 - **并发上限 12 个 worker**（`maxWorkers`，全局共用一个池子，不分工作目录）。**已完成但没 `dsh_close` 的也占名额** —— 用完就关，别一直挂着。
-- `dsh_task` 是阻塞的、一次一件；它**不占**那 4 个名额，适合"我就等着这一件"。
+- `dsh_task` 是阻塞的、一次一件；它**不占**这 12 个名额，适合"我就等着这一件"。
 - `dsh_wait` 每次给满 **240000**（毫秒）。**它返回 `timedOut: true` / 仍有 `"running"` 时，不代表结束，只代表"还没好"** —— 继续调它，直到没有任何 target 是 `running`/`pending`。短超时反复轮询是错的（Codex 原话：prefer longer waits (minutes) to avoid busy polling）。
 - `dsh_wait` 只要**任意一个**到终态就返回，所以它是"收割完成项"的循环，而不是"等全部"。
 
@@ -258,7 +258,7 @@ dsh_list_workers()   // [{ task_name, sessionId, status }, …]
 
 ## 低阶工具（一般不用）
 
-只有"给一个已在用的 DSH 会话留言"才用：`dsh_dispatch` 投递、`dsh_read_result` 长轮询取回。日常派活一律 `dsh_task`。
+只有给本桥创建的 DSH Worker 会话留言时才用：`dsh_dispatch` 投递、`dsh_read_result` 长轮询取回。日常派活一律 `dsh_task`。
 
 ## 回报给用户
 

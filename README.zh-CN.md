@@ -1,13 +1,21 @@
 # dsh-subagent-bridge
 
-> 让 Codex 或 Claude Code 把 DeepSeek Harness 会话当作 subagent 来用 —— 反过来，DSH 也能把任务派给它们。
+> 从 Codex、Claude Code 或其他 MCP 客户端向 DeepSeek Harness 派发任务，跟踪进度并验收结果。
 
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
 
 [English](README.md)
 
-插件运行在 Harness 宿主进程内，对外暴露一个回环 MCP 端点。它只用宿主公开服务（`sessionController`、`sessions`、`workspaceRegistry`、`userQuestions`）——不读凭据文件，也不伪造 cookie。
+**当前候选版 `1.0.0-rc.7`** 新增任务面板、模型分工和可选的 Codex Hook。已有用户请先看[升级说明](#升级说明)。
+
+插件运行在 Harness 宿主进程内，对外暴露一个回环 MCP 端点。它通过宿主的会话、模型和项目服务工作，无需读取 DSH 凭据文件。
+
+## 编排模式
+
+连接下文的 Codex MCP 后，在本机 DSH 输入区点 **任务 → 模型分工**，选好执行模型并保存。默认使用**自动**模式。点 **Codex Hook → 一键配置**，在 Codex 的 **设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 Hook。然后直接说“给登录页加验证码，补测试”。无需维护个人调度 Skill。未安装 Hook 时，仍可明确要求“用编排模式”。
+
+[查看分工、任务面板、批量编排、费用与 Git 隔离指南](ORCHESTRATION.md#中文)
 
 ## 特性
 
@@ -16,13 +24,11 @@
 - **按次指定模型与项目。** 把 worker 钉在 `provider/model` 上、归入指定项目，且不改动 profile 默认值。
 - **排队或插话。** 由调用方决定后续消息是等当前回合，还是插进当前回合。
 - **默认无人值守。** worker 被告知采用合理默认继续，而不是停下来提问。
-- **反向能力。** `codex_dispatch` 与 `claude_dispatch` 把任务交给 Codex 或 Claude Code，且线程可续接。
-- **防环。** 深度与速率限制阻止两个 agent 互相派活绕圈。
+- **会话隔离。** 派发、问答和结果读取限定在本桥管理的 Worker 内。
 
 ## 环境要求
 
 - DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1`。
-- 反向方向需要 `PATH` 上有 Codex CLI（`codex`）和/或 Claude Code CLI（`claude`）。
 
 ## 安装
 
@@ -51,15 +57,16 @@ git clone https://github.com/Dogtiti/dsh-subagent-bridge
 ```bash
 codex mcp add dsh-bridge --url "$(node -p "require(process.env.HOME+'/.dsh/bridge/endpoint.json').url")"
 codex mcp list                # 验证
-codex mcp remove dsh-bridge   # 移除
 ```
+
+需要断开连接时，运行 `codex mcp remove dsh-bridge`。
 
 桌面 App 与 CLI 共用 `~/.codex/config.toml`，两端都能看到。token 放在 URL 路径里，因此不需要环境变量——桌面 App 从 Finder 启动时拿不到自定义环境变量。也支持 `Authorization: Bearer <token>`。
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport http dsh-bridge "<上面那个 url>" --scope user
+claude mcp add --transport http dsh-bridge "$(node -p "require(process.env.HOME+'/.dsh/bridge/endpoint.json').url")" --scope user
 ```
 
 ## 用法
@@ -68,7 +75,7 @@ claude mcp add --transport http dsh-bridge "<上面那个 url>" --scope user
 // 同步：等这一轮跑完，直接拿答案
 dsh_task({ prompt: "审一下 src/bridge.ts 的错误处理", cwd: "/repo" })
 
-// 异步：先派活，再一起等
+// 并行派发。任一任务结束或提问时，检查结果并继续等待剩余任务
 dsh_spawn({ task_name: "audit_api", message: "…", cwd: "/repo" })
 dsh_spawn({ task_name: "audit_ui",  message: "…", cwd: "/repo" })
 dsh_wait({ targets: ["audit_api", "audit_ui"], timeoutMs: 240000 })
@@ -81,6 +88,10 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 
 | 工具 | 作用 |
 | --- | --- |
+| `dsh_policy` / `dsh_orchestrate` / `dsh_workflow` | 读取分工、启动编排、跟踪进展与验收 |
+| `dsh_batch` | 按依赖关系和文件归属调度任务 |
+| `dsh_status` / `dsh_result` / `dsh_logs` | 查看进度、结果和事件 |
+| `dsh_cancel` / `dsh_worktree` / `dsh_usage` | 请求取消、检查隔离变更、汇总费用 |
 | `dsh_task` | 同步派活：开会话、投递、阻塞到回合结束，返回最终回答，外加 `operationId`、`requestId`、`usage` 和实际使用的模型 |
 | `dsh_spawn` | 异步派活：立刻返回 `task_name` + `sessionId` |
 | `dsh_followup` | 在已有 worker 上再派一轮，复用其上下文 |
@@ -88,11 +99,13 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_close` | 关闭 worker 并释放名额（会话保留） |
 | `dsh_answer` | 回答 worker 提出的问题（有已知限制，见下） |
 | `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
-| `dsh_dispatch` | 向任意会话投递一条消息；返回 `requestId` 与 `seqAtDispatch` |
+| `dsh_dispatch` | 向本桥创建的会话投递一条消息，返回 `requestId` 与 `seqAtDispatch` |
 | `dsh_read_result` | 长轮询读取 `seqAtDispatch` 之后产生的助手文本 |
 | `dsh_list_sessions` | 只列会话元数据（id、标题、cwd、是否运行、最后活动时间） |
 
-`dsh_list_sessions` 从不返回消息内容；`dsh_read_result` 只对本桥派发过的会话有效。
+从 RC6 开始，MCP 只能列出、续接、派发或分叉本桥创建的会话。旧版只保留派发记录、无法确认创建来源时，仍可读取已保存的回执。会话离线或用户在 DSH 接手后，请另开 Worker。Worker 等待提问时，请先回答再续派或关闭。`dsh_read_result` 只返回保留的派发窗口内的回复。编排默认复用已有项目，只有显式传入 `workspace: true` 才会新建项目。
+
+启动时插件独占端点文件和任务记录文件，成功监听后才恢复任务。端口或文件冲突时，新实例停止启动并记录原因，保留原实例的连接信息。遇到损坏或不支持的记录格式，先备份并检查任务文件。
 
 ### 指定模型
 
@@ -152,7 +165,7 @@ dsh_followup({ worker: "w1", message: "接下来只改 src 下的文件", mode: 
  hand the decision back to the user and do not call ask_user_question.)
 ```
 
-默认开启（`assumeDefaults: false` 可关闭）。prompt 里本来就提到 `ask_user_question` 时不追加。
+普通派发默认开启（`assumeDefaults: false` 可关闭）。编排、批量工作流及已提到 `ask_user_question` 的消息不追加这条指令。
 
 想换成中文——或者任何自己的措辞——用 `assumptionPolicy`：
 
@@ -180,33 +193,16 @@ worker 真的提问时，`dsh_wait` 会把问题带出来：
 
 `dsh_answer({ worker, answers: [{ id: "mode", selected: ["快速"] }] })` 提交答案。
 
-**已知限制：** DSH 的 `userQuestions.answer()` 只接受已经超时进入 `continued` 状态的问题。仍阻塞在工具调用里的问题由 Web UI 的 answerer 接管，桥答不了（实测返回 `answered: false`）。实际使用中应依赖 `assumeDefaults`，而不是等 worker 提问。
+**宿主兼容性**  宿主将问题交给桥的监听器时，可以在阻塞期间直接回答。其他情况下尝试 `userQuestions.answer()`，返回 `answered: false` 时请在 DSH 中处理。
 
-## 反向方向
+## 升级说明
 
-两个工具都注册给本部署的 Agent。
+从 `0.24.x` 或更早的候选版升级到 RC7 时，先等运行中的任务结束，再备份 `workers.json`。回退到旧版前也请备份，新版的编排记录可能被旧版覆盖。
 
-### `codex_dispatch`
-
-| 参数 | 说明 |
-| --- | --- |
-| `prompt` | 必填，任务正文 |
-| `cwd` | 工作目录；默认用调用方会话的目录 |
-| `resume` | Codex 线程 id，用于续接 |
-| `sandbox` | `read-only` / `workspace-write` / `danger-full-access` |
-
-返回 `{ ok, text, threadId, exitCode, durationMs }`。执行 `codex exec [resume <id>] --json -o <临时文件>`，从事件流读 `thread.started`，从 `-o` 文件读最终消息。**`resume` 时 `sandbox` 与 `cwd` 均不生效** —— `codex exec resume` 不接受这两个参数。
-
-### `claude_dispatch`
-
-| 参数 | 说明 |
-| --- | --- |
-| `prompt` | 必填，任务正文 |
-| `cwd` | 工作目录 |
-| `resume` | Claude Code 的 session id |
-| `model` | 模型别名或 id；不传则用配置，再退回 CLI 自己的设置 |
-
-返回 `{ ok, text, sessionId, durationMs }`。执行 `claude -p --output-format json`，只读 stdout 上的单个 JSON 对象。**stderr 只是提示** —— 模型名后缀不被识别时 CLI 会警告，但结果仍然正常。
+- **派发方向** Codex 和 Claude Code 仍可通过 MCP 使用 `dsh_dispatch` 向 DSH 派发任务。RC7 移除了反向调用本机 CLI 的 `codex_dispatch` 和 `claude_dispatch`。旧 CLI 配置会被忽略。手动复制过 `delegate-to-external-agent` 的用户可移除该 Skill。
+- **连接和历史任务** 保留原来的端口和端点文件即可复用 MCP 连接。`dsh_wait` 可以读取已保存的结果。无法确认由插件创建的旧会话不能续派，请新建 Worker。
+- **任务面板** 新安装默认启用。沿用旧配置时，若 DSH 输入区未显示“任务”，请在插件的 `config` 中加入 `dashboard: true` 并重新加载插件。
+- **自动编排** 如需启用或更新 Codex Hook，请在任务面板操作，并在 Codex 中检查并信任命令。升级插件本身不会写入 Codex 配置。
 
 ## 配置
 
@@ -216,42 +212,32 @@ worker 真的提问时，`dsh_wait` 会把问题带出来：
       name: 'dsh-subagent-bridge'
       config:
         port: 47821
+        dashboard: true
 ```
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 总开关；关闭后不监听、不写端点文件 |
 | `port` | `47821` | 回环端口；固定端口让客户端 URL 重启后依然有效 |
+| `orchestrator.mode` | `auto` | Codex 编排策略，可选 `auto`、`manual`、`strict`、`off`。一键安装 Hook 后支持自动触发 |
+| `dashboard` | `false`，新安装的插件配置为 `true` | 在 DSH 输入区提供任务面板入口，沿用宿主的所有者权限 |
 | `endpointFile` | `~/.dsh/bridge/endpoint.json` | 端点与令牌写入位置 |
 | `maxResultChars` | `20000` | 单次结果载荷上限（保留开头） |
-| `taskTimeoutSeconds` | `300` | `dsh_task` 等待上限（客户端可覆盖，最大 240） |
+| `taskTimeoutSeconds` | `240` | `dsh_task` 等待上限（客户端可覆盖，最大 240） |
 | `assumeDefaults` | `true` | 追加「自行决策」指令 |
 | `assumptionPolicy` | 空 | 替换指令正文；空表示用内置英文默认 |
 | `workersFile` | `~/.dsh/bridge/workers.json` | worker 注册表（`0600`）；先写临时文件再 rename，崩溃不会写坏 |
-| `maxHops` | `1` | 委派深度上限 |
+| `maxHops` | `1` | 保留旧配置的禁用行为。`0` 禁止派发，正数均允许向 DSH 派发 |
 | `dispatchPerMinute` | `10` | 每个窗口允许的派发次数 |
 | `dispatchWindowMs` | `60000` | 窗口长度 |
 | `maxWorkers` | `12` | 全局 worker 上限 |
 | `workerTtlMs` | `86400000` | 记录过期后不再占名额 |
 | `waitTimeoutMs` | `240000` | `dsh_wait` 默认超时 |
-| `readWaitSeconds` | `25` | `dsh_read_result` 默认长轮询时长 |
-| `codexBin` | `codex` | Codex 可执行文件；含 `/` 时严格按路径解析 |
-| `codexSandbox` | `workspace-write` | `codex_dispatch` 默认 sandbox |
-| `codexTimeoutMs` | `300000` | 单次运行超时 |
-| `claudeBin` | `claude` | Claude Code 可执行文件 |
-| `claudeModel` | 空 | 空表示用 CLI 自己的设置 |
-| `claudeTimeoutMs` | `300000` | 单次运行超时 |
+| `readWaitSeconds` | `45` | `dsh_read_result` 默认长轮询时长 |
 
-端口被占用时会**报错而不是静默换端口**：端点文件里写入 `error` 字段，宿主日志打印 `subagent-bridge: could not start on port …`。
+端口被占用时宿主记录启动警告，原端点文件保持不变。
 
 ## 护栏
-
-**深度。** 两个 agent 都能看到同一个桥，因此存在环路：DSH worker → `codex_dispatch` → 那次 Codex → `dsh_spawn` → … 每次派发都计算 `max(在飞链路深度, 调用方深度) + 1`，超过 `maxHops` 直接拒绝：
-
-```
-codex_dispatch would create delegation depth 2, but maxHops is 1.
-Carry the work out directly instead of delegating again.
-```
 
 **速率。** `dispatchPerMinute`（默认 10）拦截突发与紧循环重试：
 
@@ -263,7 +249,7 @@ rate limit: 10 dispatches per 60s reached; retry in 23s
 
 **项目归属。** `workspaceRegistry.create` 只按 canonical path 去重，因此不同目录可以同名。若请求新建的标题已经被别的目录占用，桥拒绝创建：worker 保持未分组，结果显示 `workspace: { skipped: true, reason: 'duplicate-title', title, existingPath, path }`。命中本目录已有项目时照常复用，不受影响。
 
-**持久化。** `workers.json` 保存注册表与每轮基线：重启后 worker 仍在，已完成的直接回放缓存答案，冷会话报告 `offline`，文件最多保留 200 条。
+**持久化。** `workers.json` 保存注册表与每轮基线：重启后 worker 仍在，已完成的直接回放缓存答案，冷会话报告 `offline`，目标为 200 条，活跃任务和待处理隔离目录等受保护记录可超出该数量。
 
 **安全。** 只监听回环；每个请求都要令牌（路径或 bearer 头），常量时间比较；令牌只生成一次并持久化。拿到端点文件等价于能向会话投递消息——保持 `0600`/`0700` 权限。DSH 自身的 sandbox 与审批规则对投递内容依然生效。
 
@@ -282,27 +268,19 @@ dsh-subagent-bridge（宿主进程内）
 
 协议是 streamable HTTP 的无状态子集：每个 POST 返回一个 `application/json`，没有任何推送，所以结果靠长轮询取。客户端一断开，服务端立刻停止等待。
 
-## 配套 skill
+## 可选的配套 Skill
 
-两份可安装的 skill 把这些能力变成模型会遵循的行为，而不是它可能忘记的工具：
-
-| Skill | 装给谁 | 作用 |
-| --- | --- | --- |
-| `deepseek-worker` | Codex | Codex 何时、如何把任务派给 DSH |
-| `delegate-to-external-agent` | DSH | DSH 何时该派给 Codex 或 Claude Code |
+自动编排可以直接使用 MCP 和 Codex Hook，无需维护个人 Skill。若偏好通过 Skill 委派，仓库提供 `deepseek-worker`。
 
 ```bash
 mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
-mkdir -p ~/.dsh/skills  && cp -R skills/delegate-to-external-agent ~/.dsh/skills/
 ```
-
-两份都是普通 `SKILL.md`：YAML frontmatter（`name` + `description`）加正文。触发全靠 description，所以里面写了中英触发语和明确的「不要用」边界。改完不用重启即刻生效。
 
 ## 兼容性
 
 - DSH `^0.2.1-0 || ^0.3.0-rc.1`（`engines.dsh`）。
 - MCP 协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05`；未知版本回落到最新。
-- 依赖公开服务 `sessionController`、`sessions`、`workspaceRegistry`、`userQuestions`；缺失时以明确的工具错误呈现。
+- 选模使用当前 worker 的会话接口。DSH 0.2 系列依赖宿主的 `selectForNextRequest` 适配，0.3 系列使用 `agent.model.select`。宿主只允许保存全局默认值时会停止选模。
 
 ## 可靠性与恢复
 
@@ -310,39 +288,48 @@ mkdir -p ~/.dsh/skills  && cp -R skills/delegate-to-external-agent ~/.dsh/skills
 - 关闭 worker 会释放名额；后续 follow-up 可以在容量检查后重新打开。准备过程中发生关闭时，不再发送该次待派发消息。
 - 取消 `dsh_task` 会结束等待，但 Host 中的任务可能仍在运行。应使用 `dsh_wait` 查看原任务，避免重复派发。
 - 读取结果的游标不能越过本 bridge 首次派发的历史基线，但可回看此前由 bridge 派发产生的结果。
-- POSIX 上反向 CLI 取消会向进程组发信号，五秒后升级强制终止，最多等待十秒确认。无法确认时返回警告并保留跟踪。Windows 或自行创建独立进程组的后代不具备相同的进程树回收保证。
 
 ## 开发
 
+使用 `npm run pack:release` 在 `output/` 生成安装包。发布包按版本区分内部模块路径，避免宿主热加载入口时复用旧模块。若宿主未重新加载入口，请重启 DSH，并通过 MCP 握手或 `dsh_policy` 核对版本。先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 1.0.0-rc.6` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
+
 ```bash
-node --test "test/*.test.mjs"
+npm test
+npm run test:compat
+npm run test:codex
 ```
+
+`npm test` 检查桥的行为和 MCP 工具契约。`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.3.0-rc.1、0.3.0-rc.2 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
 
 ```
 index.js              wiring: apply() + re-exports
-src/constants.js      versions, limits, binary candidates, policy text
+src/constants.js      versions, limits, policy text
 src/utils.js          JSON-RPC helpers, argument validation, sleep
 src/settings.js       defaults and config resolution
 src/tools.js          tool schemas
 src/policy.js         the standing instruction
 src/questions.js      ask_user_question takeover and reporting
 src/sessions.js       session reads, waits, model and workspace placement
-src/guards.js         depth and rate limits
+src/guards.js         dispatch rate limits
 src/registry.js       worker registry persistence and capacity
+src/workflows.js      dependencies, ownership, revisions and review
+src/routing.js        project settings, model candidates and costs
+src/tracking.js       operation boundaries and usage
+src/worktrees.js      isolated Git changes
+src/checks.js         observed test and build outcomes
+src/codex-hooks.js    Codex hook configuration
+panel/                local task dashboard
 src/http.js           loopback server, JSON-RPC, tool dispatch
 src/api.js            the bridge API the tools call
-src/runners/codex.js  codex exec adapter
-src/runners/claude.js claude -p adapter
-src/runners/process.js shared CLI process group and termination
 ```
 
-测试覆盖：握手与版本协商、工具清单与参数校验、派发调用形状、结果基线、长轮询、真实 HTTP 往返（404/405/202 与 bearer）、`codex exec` 事件解析、二进制解析、成功/失败/超时、resume 参数分叉、只回最终回答、`dsh_wait` 终态、名额上限与释放、followup 重基线、注册表持久化与重启恢复、`maxHops` 与速率限制、按 `cwd` 的预算、项目创建与复用、`queue`/`steer` 投递与等待、插话回答的锚点、Claude 输出解析与 resume 参数、`assumeDefaults` 注入、`pendingQuestion` 与 `dsh_answer`。另有三个专门的套件覆盖可靠性改造：发送前落盘意图并在结果未知时保留、取消时等待后代进程退出、HTTP 生命周期异常。
+测试覆盖 MCP 工具契约、并发派发、问答、用户接手、模型路由、取消与恢复、升级和端口冲突。
 
 ## 相关插件
 
 | 插件 | 说明 |
 | --- | --- |
-| **dsh-subagent-bridge**（本仓库） | 让 Codex 把 DSH 当 subagent 用，DSH 也能派给 Codex / Claude Code |
+| **dsh-subagent-bridge**（本仓库） | 通过 MCP 将任务派给 DSH Worker，由调用方验收结果 |
 | [dsh-predict](https://github.com/Dogtiti/dsh-predict) | 预测下一条指令并显示为占位文字，`Tab` 采纳 |
 | [dsh-input-history](https://github.com/Dogtiti/dsh-input-history) | 输入框中按 `↑` / `↓` 回填历史消息 |
 | [dsh-quota-meter](https://github.com/Dogtiti/dsh-quota-meter) | 在模型选择器旁显示供应商额度余量 |

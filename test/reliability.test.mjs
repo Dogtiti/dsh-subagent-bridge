@@ -61,7 +61,7 @@ async function host(t, options = {}) {
       if (name === 'agents') return { get: () => ({ status: running ? 'running' : 'idle' }) }
     },
   }
-  const state = { dispatched: new Set() }
+  const state = { dispatched: new Set(), owned: new Set(['existing']) }
   return {
     api: createApi(ctx, state, settings), state, settings, sessions, prompts, listeners, logs, dir, add, ctx, service,
     release: () => { releaseCreate?.(); createGate = undefined },
@@ -328,6 +328,7 @@ test('implicit worker names cannot steal a pending spawn reservation', async (t)
   const h = await host(t, { blockCreate: true })
   const pending = h.api.spawn({ taskName: 'task_abc', message: 'one' })
   h.add('session-abc')
+  h.state.owned.add('session-abc')
   h.state.dispatched.add('session-abc')
   await h.api.followup({ worker: 'session-abc', message: 'two' })
   assert.equal(h.state.workers.has('task_abc'), false)

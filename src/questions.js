@@ -1,17 +1,40 @@
 import { resolveWorker } from './registry.js'
-import { text } from './utils.js'
+const questionCache = new WeakMap()
+
+export function questionOperation(state, sessionId) {
+  if (state.disposed || !state.owned?.has(sessionId)) return
+  const record = [...state.workers.values()].find(w => w.sessionId === sessionId)
+  if (record?.status !== 'open' || record.handedOff) return
+  const owner = state.openQuestions?.get(sessionId)?.operationId
+  // An accepted queue entry can be newer than the turn asking the question.
+  return [...state.operations.values()].findLast(op =>
+    op.sessionId === sessionId && (!owner || owner === op.operationId) && !op.endedAt && !op.queued &&
+    ['accepted', 'dispatching'].includes(op.status))
+}
+
+export function releaseQuestions(state, op) {
+  const record = state.workers.get(op.taskName)
+  const pending = state.openQuestions?.get(op.sessionId)
+  if (pending?.operationId === op.operationId || record?.handedOff)
+    pending?.fail?.(new Error('Bridge operation ended'))
+  if (!record?.handedOff && record?.operationId !== op.operationId) return
+  state.questionAnswerers?.get(op.sessionId)?.()
+  state.questionAnswerers?.delete(op.sessionId)
+}
 
 export function attachQuestionAnswerer(state, agent) {
-  if (agent?.ctx === undefined || typeof agent.ctx.on !== 'function') return
+  if (state.disposed || agent?.ctx === undefined || typeof agent.ctx.on !== 'function') return
   state.openQuestions ??= new Map()
   state.questionAnswerers ??= new Map()
   const sessionId = String(agent.id)
-  if (state.questionAnswerers.has(sessionId)) return
+  if (!questionOperation(state, sessionId) || state.questionAnswerers.has(sessionId)) return
   const handler = (request, next) => {
     const questions = Array.isArray(request?.questions) ? request.questions : []
-    if (questions.length === 0) return next()
+    const op = questionOperation(state, sessionId)
+    if (!questions.length || !op || state.openQuestions.has(sessionId)) return next()
     return new Promise((resolve, reject) => {
       const waiter = {
+        operationId: op.operationId,
         questions,
         settle(answer) {
           state.openQuestions.delete(sessionId)
@@ -56,6 +79,7 @@ export function askable(state, ctx, targets) {
   for (const target of targets) {
     const resolved = resolveWorker(state, target)
     const sessionId = resolved === undefined ? target : resolved.sessionId
+    if (!resolved || resolved.record?.outcome || resolved.record?.status === 'closed') continue
     const asked = pendingQuestion(ctx, sessionId, state)
     if (asked !== undefined) return { worker: target, ...asked }
   }
@@ -63,6 +87,8 @@ export function askable(state, ctx, targets) {
 }
 
 export function pendingQuestion(ctx, sessionId, state) {
+  const op = state && questionOperation(state, sessionId)
+  if (state && !op) return
   const open = state?.openQuestions?.get(sessionId)
   if (open !== undefined) {
     return {
@@ -85,9 +111,18 @@ export function pendingQuestion(ctx, sessionId, state) {
   }
   const session = ctx.get('sessions')?.get?.(sessionId)
   if (session === undefined || session === null) return undefined
+  const cached = questionCache.get(session)
+  if (cached && cached.id === op?.operationId && session.seq != null && cached.seq === session.seq) return cached.value
+  const value = readQuestion(session, op?.readFrom ?? op?.seqStart)
+  questionCache.set(session, { seq: session.seq, id: op?.operationId, value })
+  return value
+}
+
+function readQuestion(session, floor) {
   const settled = new Set()
   let waiting
   for (const event of session.snapshotEvents()) {
+    if (floor != null && event.seq <= floor) continue
     if (event.type === 'tool/result' && typeof event.data?.callId === 'string') settled.add(event.data.callId)
     if (event.type === 'tool/call' && event.data?.name === 'ask_user_question') waiting = event.data
   }

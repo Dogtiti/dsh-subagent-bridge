@@ -4,18 +4,21 @@ import { MAX_BLOCKING_SECONDS, MAX_RESULT_CHARS, MAX_WAIT_SECONDS } from './cons
 
 export const DEFAULTS = {
   enabled: true,
+  dashboard: false,
+  orchestrator: {},
+  routes: {},
+  projectRoutes: {},
+  prices: {},
+  currency: 'USD',
+  dailyBudget: null,
+  taskBudget: null,
+  worktreeRoot: join(homedir(), '.codex', 'worktrees'),
   port: 47821,
   endpointFile: join(homedir(), '.dsh', 'bridge', 'endpoint.json'),
   maxResultChars: MAX_RESULT_CHARS,
   readWaitSeconds: 45,
-  codexBin: 'codex',
-  codexSandbox: 'workspace-write',
-  codexTimeoutMs: 300000,
   assumeDefaults: true,
   assumptionPolicy: '',
-  claudeBin: 'claude',
-  claudeModel: '',
-  claudeTimeoutMs: 300000,
   taskTimeoutSeconds: MAX_BLOCKING_SECONDS,
   waitTimeoutMs: MAX_BLOCKING_SECONDS * 1000,
   maxWorkers: 12,
@@ -26,11 +29,19 @@ export const DEFAULTS = {
   workersFile: join(homedir(), '.dsh', 'bridge', 'workers.json'),
 }
 
-/** MCP tools advertised to clients. */
+/** Validate bridge configuration and apply defaults. */
 
 export function resolveSettings(config) {
   const merged = { ...DEFAULTS }
   for (const [key, value] of Object.entries(config ?? {})) {
+    if (key === 'dashboard') merged.dashboard = value === true || value === 'true'
+    if (['orchestrator', 'routes', 'projectRoutes', 'prices'].includes(key) && value && typeof value === 'object' && !Array.isArray(value)) merged[key] = value
+    if (key === 'currency' && /^[A-Z]{3}$/.test(value)) merged.currency = value
+    if (key === 'worktreeRoot' && typeof value === 'string' && value) merged.worktreeRoot = expandHome(value)
+    if (['dailyBudget', 'taskBudget'].includes(key) && value != null) {
+      if (!Number.isFinite(value) || value < 0) throw new Error(key + ' must be a nonnegative amount')
+      merged[key] = value
+    }
     if (key === 'port') {
       const port = Number(value)
       if (Number.isInteger(port) && port > 0 && port < 65536) merged.port = port
@@ -49,8 +60,6 @@ export function resolveSettings(config) {
       const seconds = Number(value)
       if (Number.isFinite(seconds) && seconds >= 0) merged.readWaitSeconds = Math.min(MAX_WAIT_SECONDS, seconds)
     }
-    if (key === 'codexBin' && typeof value === 'string' && value !== '') merged.codexBin = value
-    if (key === 'codexSandbox' && typeof value === 'string' && value !== '') merged.codexSandbox = value
     if (key === 'assumeDefaults') {
       merged.assumeDefaults = value === true || value === 'true'
       continue
@@ -59,8 +68,6 @@ export function resolveSettings(config) {
       merged.assumptionPolicy = value.trim()
       continue
     }
-    if (key === 'claudeBin' && typeof value === 'string' && value !== '') merged.claudeBin = value
-    if (key === 'claudeModel' && typeof value === 'string') merged.claudeModel = value
     if (key === 'workersFile' && typeof value === 'string' && value !== '') merged.workersFile = expandHome(value)
     if (key === 'maxHops') {
       const hops = Number(value)
@@ -90,16 +97,8 @@ export function resolveSettings(config) {
       const seconds = Number(value)
       if (Number.isFinite(seconds) && seconds > 0) merged.taskTimeoutSeconds = Math.min(MAX_BLOCKING_SECONDS, seconds)
     }
-    if (key === 'claudeTimeoutMs') {
-      const ms = Number(value)
-      if (Number.isFinite(ms) && ms >= 1000) merged.claudeTimeoutMs = Math.min(ms, MAX_BLOCKING_SECONDS * 1000)
-      continue
-    }
-    if (key === 'codexTimeoutMs') {
-      const ms = Number(value)
-      if (Number.isFinite(ms) && ms > 0) merged.codexTimeoutMs = ms
-    }
   }
+  if (merged.orchestrator.mode != null && !['auto', 'off', 'manual', 'strict'].includes(merged.orchestrator.mode)) throw new Error('Invalid orchestration mode')
   return merged
 }
 

@@ -1,15 +1,18 @@
-import { spawn } from 'node:child_process'
+import { codexHooks } from './codex-hooks.js'
+import { management } from './management.js'
+import { checkBudget, estimate, fallbackFor, prepareRoute, routeModel } from './routing.js'
+import { nextActivity, outcome, refresh } from './tracking.js'
+import { createTree, inspectTree } from './worktrees.js'
+import { workflows } from './workflows.js'
 import { randomUUID } from 'node:crypto'
 import { MAX_BLOCKING_SECONDS, MAX_WAIT_SECONDS } from './constants.js'
-import { callerDepth, enterChain, guardDepth, leaveChain, takeDispatchSlot } from './guards.js'
-import { beginOperation, finishOperation, modelInWindow, operationReport, sumUsage } from './operations.js'
+import { takeDispatchSlot } from './guards.js'
+import { beginOperation, finishOperation, operationReport } from './operations.js'
 import { withAssumptionPolicy } from './policy.js'
-import { askable, attachQuestionAnswerer, pendingQuestion } from './questions.js'
-import { assertCapacity, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
-import { resolveClaude, runClaude } from './runners/claude.js'
-import { resolveCodex, runCodex } from './runners/codex.js'
-import { applyModelSpec, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, lastTurn, readOnce, resolveCwd, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
-import { requireString, sleep, text } from './utils.js'
+import { askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
+import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
+import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
+import { scopeTools, releaseTools } from './context.js'
 
 
 /** Build a create request that forwards an agent preset only when one was named. */
@@ -23,11 +26,13 @@ function createRequest(cwd, agentPreset) {
 export function createApi(ctx, state, settings) {
   /* Callers may hand in a bare bookkeeping object; fill in what the api needs. */
   state.dispatched = state.dispatched ?? new Set()
+  state.owned ??= new Set()
   state.baseline = state.baseline ?? new Map()
   state.readFloor ??= new Map()
+  state.operations ??= new Map()
+  state.workflows ??= new Map()
   state.pendingDispatch ??= new Set()
   state.workers = state.workers ?? new Map()
-  state.chain = state.chain ?? { depth: 0, active: 0, until: 0 }
   state.recent = state.recent ?? []
   state.onPersistenceError ??= (message) => {
     if (ctx.logger?.warn !== undefined) ctx.logger.warn(message)
@@ -42,7 +47,30 @@ export function createApi(ctx, state, settings) {
     const floor = state.readFloor.get(sessionId)
     state.readFloor.set(sessionId, floor === undefined ? before : Math.min(floor, before))
   }
-  const claimDispatch = (sessionId) => {
+  const requireOwned = (sessionId) => {
+    if (!state.owned.has(sessionId)) throw new Error('Only sessions created by this Bridge can be targeted')
+    const record = [...state.workers.values()].find(w => w.sessionId === sessionId)
+    const op = state.operations.get(record?.operationId)
+    if (!record) return
+    const live = sessions()?.get?.(sessionId)
+    if (!op || typeof live?.snapshotEvents !== 'function')
+      throw new Error('Cannot verify an offline session. Start a new worker.')
+    refresh(ctx, state, settings, op)
+    if (record.handedOff || op.handedOff || (op.endedAt && live?.snapshotEvents().some(e =>
+      e.seq > op.seqEnd && (e.type === 'user/message' || e.type === 'turn/start')))) {
+      throw new Error('Session continued outside the Bridge. Start a new worker.')
+    }
+  }
+  const checkQuestions = sessionId => {
+    if (state.openQuestions?.has(sessionId) || pendingQuestion(ctx, sessionId, state))
+      throw new Error('Answer the pending question with dsh_answer before continuing or closing this worker')
+  }
+  const claimDispatch = (sessionId, created = false) => {
+    if (state.disposed) throw new Error('Bridge stopped')
+    if (!created) {
+      requireOwned(sessionId)
+      checkQuestions(sessionId)
+    }
     if (state.pendingDispatch.has(sessionId) || resolveWorker(state, sessionId)?.record?.dispatchState === 'dispatching') throw new Error(`a dispatch to ${sessionId} is still being accepted; inspect it before retrying`)
     state.pendingDispatch.add(sessionId)
     return () => state.pendingDispatch.delete(sessionId)
@@ -54,23 +82,91 @@ export function createApi(ctx, state, settings) {
     for (let suffix = 2; state.workers.has(name) || (taskName === undefined && state.reserved?.has(name)); suffix += 1) name = `${baseName}_${suffix}`
     return { taskName: name, sessionId, status: 'open', countsTowardLimit, root, createdAt: Date.now(), updatedAt: Date.now() }
   }
+  // A prompt is retained only in memory, until its operation settles. Never
+  // replay an asynchronous standalone call across a restart or a lost receipt.
+  const pendingFallbacks = new WeakMap()
+  const messages = new WeakMap()
+  state.settled = (op) => {
+    const retry = fallbackFor(op)
+    const input = messages.get(op)
+    messages.delete(op)
+    if (!input || !retry) return
+    const pending = new Promise(resolve => setImmediate(resolve)).then(async () => {
+      await state.saving
+      const worker = state.workers.get(op.taskName)
+      if (state.disposed || worker?.status !== 'open' || worker.operationId !== op.operationId ||
+          state.pendingDispatch.has(op.sessionId) || sessions()?.get?.(op.sessionId)?.seq !== op.endCursor) return
+      try {
+        await api.followup({ ...input, worker: op.taskName, retry })
+      } catch (error) {
+        op.fallbackError = error.message
+        await saveWorkers(settings, state)
+      }
+    }).finally(() => pendingFallbacks.delete(op))
+    pendingFallbacks.set(op, pending)
+  }
+  const protectWorkflow = (record, workflowId) => {
+    if (!record?.workflowId || record.workflowId === workflowId) return
+    const flow = state.workflows.get(record.workflowId)
+    if (flow && !['completed','failed','cancelled'].includes(flow.status)) throw new Error('Worker owned by an active workflow. Use dsh_workflow instead.')
+  }
   /* Record intent before sending. A lost response is not proof the Host rejected a prompt. */
-  const prepareDispatch = (record, before, kind, mode, previousRecord) => {
+  const prepareDispatch = (record, before, kind, mode, previousRecord, options = {}) => {
+    if (state.disposed) throw new Error('Bridge stopped')
     const sessionId = record.sessionId
+    if (!['spawn', 'task'].includes(kind)) {
+      requireOwned(sessionId)
+      checkQuestions(sessionId)
+    }
     const previous = {
       record: previousRecord,
       dispatched: state.dispatched.has(sessionId),
       baseline: state.baseline.get(sessionId),
       floor: state.readFloor.get(sessionId),
     }
+    const prior = state.operations.get(previousRecord?.operationId)
+    const flow = state.workflows.get(options.workflowId)
+    const selection = options.appliedModel ?? ctx.get('agents')?.get?.(sessionId)?.model?.current?.()
+      ?? prior?.model ?? (flow?.budget == null ? undefined : ctx.get('agentDefaultModel')?.currentSelection?.())
+    if (flow?.budgetExceeded) throw new Error('Workflow budget reached')
+    if (flow?.budget != null && estimate(settings, selection, { inputTokens: 1, outputTokens: 1 }) == null) {
+      throw new Error('Workflow budget requires prices for every selected model')
+    }
     const operation = beginOperation(state, { sessionId, requestId: randomUUID(), kind, mode, seqStart: before })
     operation.status = 'dispatching'
+    operation.queued = !!prior && !prior.endedAt
+    Object.assign(operation, {
+      taskName: record.taskName, root: record.root,
+      type: options.type ?? (flow && prior?.type) ?? kind,
+      workflowId: flow?.id, selectedModel: selection,
+      model: selection, worktree: record.worktree, retryOf: options.retry?.retryOf,
+      remaining: options.remaining, skippedModels: options.skippedModels,
+      busyAtDispatch: kind !== 'spawn' && kind !== 'task' && ctx.get('agents')?.get?.(sessionId)?.status === 'running',
+    })
+    if (operation.retryOf && prior?.operationId === operation.retryOf) prior.nextOperationId = operation.operationId
+    if (mode === 'steer' && operation.busyAtDispatch) {
+      for (const other of state.operations.values()) {
+        if (other !== operation && other.sessionId === sessionId && !other.endedAt) {
+          (other.steers ??= []).push({ id: operation.requestId, after: before })
+          state.heads?.delete(other.operationId)
+        }
+      }
+    }
+    const remainingBudget = flow?.budget == null ? Infinity : flow.budget - (flow.spent ?? 0)
+    const budget = Math.min(settings.taskBudget ?? Infinity, options.budget ?? Infinity, remainingBudget)
+    if (Number.isFinite(budget)) operation.budget = budget
     delete record.outcome
     delete record.dispatchError
     Object.assign(record, { requestId: operation.requestId, operationId: operation.operationId, dispatchState: 'dispatching', updatedAt: Date.now() })
+    record.createdByBridge = true
+    state.owned.add(sessionId)
     state.workers.set(record.taskName, record)
     markDispatched(sessionId, before)
+    attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId))
     const rollback = (status = 'rejected') => {
+      releaseTools(state, operation)
+      releaseQuestions(state, operation)
+      if (!previous.dispatched) state.owned.delete(sessionId)
       /* A concurrent close wins over the state captured before the request. */
       const closed = record.status === 'closed'
       if (previous.record === undefined) state.workers.delete(record.taskName)
@@ -84,13 +180,22 @@ export function createApi(ctx, state, settings) {
         if (value === undefined) map.delete(sessionId)
         else map.set(sessionId, value)
       }
+      if (mode === 'steer') {
+        for (const other of state.operations.values()) {
+          if (other.steers) other.steers = other.steers.filter(s => s.id !== operation.requestId)
+        }
+      }
       finishOperation(operation, { status })
     }
     const unknown = async (error) => {
       record.dispatchState = 'unknown'
       record.dispatchError = String(error?.message ?? error)
       record.updatedAt = Date.now()
-      finishOperation(operation, { status: 'unknown' })
+      operation.status = 'unknown'
+      operation.wasUncertain = true
+      releaseTools(state, operation)
+      releaseQuestions(state, operation)
+      refresh(ctx, state, settings, operation, state.earlyEnds?.get(operation))
       await saveWorkers(settings, state)
       return new Error(`dispatch outcome is unknown for session ${sessionId}, request ${operation.requestId}; inspect it before retrying: ${record.dispatchError}`)
     }
@@ -99,13 +204,31 @@ export function createApi(ctx, state, settings) {
       else {
         record.dispatchState = result?.accepted === true ? 'accepted' : 'unknown'
         record.updatedAt = Date.now()
-        finishOperation(operation, { status: record.dispatchState })
+        operation.status = record.dispatchState
+        if (operation.status === 'unknown') {
+          operation.wasUncertain = true
+          releaseTools(state, operation)
+          releaseQuestions(state, operation)
+        }
+        if (!operation.workflowId && operation.remaining?.length && options.message && operation.status === 'accepted') {
+          messages.set(operation, { message: options.message, type: operation.type, budget: options.budget, reasoningEffort: options.reasoningEffort })
+        }
+        const earlyEnd = state.earlyEnds?.get(operation)
+        if (earlyEnd || operation.queued || operation.busyAtDispatch || operation.remaining?.length) refresh(ctx, state, settings, operation, earlyEnd)
       }
     }
-    return { operation, rollback, unknown, accepted }
+    const checkActive = () => {
+      if (state.disposed) {
+        rollback('cancelled')
+        throw new Error('Bridge stopped')
+      }
+    }
+    return { operation, rollback, unknown, accepted, checkActive }
   }
 
-  return {
+  const api = {
+    ...management(ctx, state, settings),
+    codexHooks: codexHooks(settings, state),
     async listSessions() {
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
@@ -113,7 +236,7 @@ export function createApi(ctx, state, settings) {
       const listed = await service.list({}, undefined)
       const items = Array.isArray(listed) ? listed : Array.isArray(listed?.items) ? listed.items : []
       const titleService = ctx.get('sessionTitle')
-      return items.map((item) => {
+      return items.filter(item => state.owned.has(item.sessionId)).map((item) => {
         /* A live session folds its title from the log; cold rows simply have none. */
         const live = sessions()?.get?.(item.sessionId)
         const derived = live === undefined || live === null ? undefined : safeTitle(titleService, live)
@@ -129,37 +252,44 @@ export function createApi(ctx, state, settings) {
       })
     },
 
-    async spawn({ taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team }) {
+    async spawn({ taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team, type, budget, isolation, workflowId }) {
+      checkBudget(state, settings, budget)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
       state.reserved ??= new Map()
       if (state.workers.has(taskName) || state.reserved.has(taskName)) throw new Error(`task_name ${JSON.stringify(taskName)} is already in use`)
       const root = typeof cwd === 'string' && cwd !== '' ? cwd : forkTurns === 'all' ? `fork:${String(from)}` : '(default)'
-      guardDepth(state, settings, 0, 'dsh_spawn')
+      if (isolation === 'worktree' && forkTurns === 'all') throw new Error('Fork and worktree isolation cannot be combined')
+      let tree, sessionId, admissionAttempted, release
       state.reserved.set(taskName, root)
       try {
         assertCapacity(state, settings, taskName)
         takeDispatchSlot(state, settings)
         let placed
-        let sessionId
+        const plan = await prepareRoute(ctx, state, settings, root, { type, model, reasoningEffort })
         if (forkTurns === 'all') {
+          requireOwned(from)
           sessionId = (await service.fork({ sessionId: from }))?.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') throw new Error('forking returned no session id')
         } else {
-          sessionId = (await service.create(createRequest(cwd, agentPreset)))?.sessionId
+          if (isolation === 'worktree') tree = await createTree(settings, cwd)
+          sessionId = (await service.create(createRequest(tree?.path ?? cwd, agentPreset)))?.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') throw new Error('session controller did not return a session id')
-          placed = await attachToWorkspace(ctx, sessionId, cwd, workspaceOptions(workspace))
         }
-        const appliedModel = await applyModelSpec(ctx, sessionId, model, reasoningEffort)
+        release = claimDispatch(sessionId, true)
+        const { appliedModel, remaining, skippedModels } = await routeModel(ctx, state, settings, sessionId, root, { plan, reasoningEffort })
         if (team === true) await enableTeamMode(ctx, sessionId)
-        attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId))
+        if (forkTurns !== 'all') placed = await attachToWorkspace(ctx, sessionId, cwd, workspaceOptions(workspace))
         const before = Number(sessions()?.get?.(sessionId)?.seq ?? 0)
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
         const record = newRecord(sessionId, root, taskName, true)
-        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode)
+        if (tree) record.worktree = tree
+        if (workflowId) record.workflowId = workflowId
+        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
         /* The registry now holds the slot; do not count the reservation twice. */
         state.reserved.delete(taskName)
         await saveWorkers(settings, state)
+        transaction.checkActive()
         if (record.status === 'closed') {
           transaction.rollback('cancelled')
           await saveWorkers(settings, state)
@@ -167,8 +297,10 @@ export function createApi(ctx, state, settings) {
         }
         let accepted
         try {
+          scopeTools(ctx, state, transaction.operation)
+          admissionAttempted = true
           accepted = await service.prompt(
-            { sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: withAssumptionPolicy(settings, message) }] },
+            { sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: record.workflowId ? message : withAssumptionPolicy(settings, message) }] },
             AbortSignal.timeout(30000),
           )
         } catch (error) { throw await transaction.unknown(error) }
@@ -180,14 +312,21 @@ export function createApi(ctx, state, settings) {
           ...(placed === undefined ? {} : { workspace: placed }),
           ...operationReport(transaction.operation), ...warning(),
         }
-      } finally { state.reserved.delete(taskName) }
+      } finally {
+        release?.()
+        state.reserved.delete(taskName)
+        if (!admissionAttempted && forkTurns !== 'all') await archiveUnused(ctx, sessionId)
+        if (tree && !state.workers.has(taskName)) await inspectTree(tree, { action: 'cleanup', confirm: true }).catch(() => {})
+      }
     },
 
-    async followup({ worker, message, model, reasoningEffort, mode }) {
+    async followup({ worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }) {
+      checkBudget(state, settings, budget)
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
+      protectWorkflow(target.record, workflowId)
       const release = claimDispatch(target.sessionId)
       const existing = target.record
       const previous = existing === undefined ? undefined : { ...existing }
@@ -195,16 +334,18 @@ export function createApi(ctx, state, settings) {
       let transaction
       try {
         /* Retain main's reopen behavior, but roll it back if no prompt is accepted. */
-        if (record.status === 'closed' && record.countsTowardLimit !== false) assertCapacity(state, settings)
+        if (record.worktree?.removed) throw new Error('Worktree has been removed')
+        if (needsSlot(record, settings)) assertCapacity(state, settings)
         takeDispatchSlot(state, settings)
         record.status = 'open'
         record.updatedAt = Date.now()
-        const appliedModel = await applyModelSpec(ctx, target.sessionId, model, reasoningEffort)
+        const { appliedModel, remaining, skippedModels } = await routeModel(ctx, state, settings, target.sessionId, record.root, { type, model, reasoningEffort, remaining: retry?.remaining })
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
         const before = Number(sessions()?.get?.(target.sessionId)?.seq ?? 0)
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
-        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous)
+        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
         await saveWorkers(settings, state)
+        transaction.checkActive()
         if (record.status === 'closed') {
           transaction.rollback('cancelled')
           await saveWorkers(settings, state)
@@ -212,8 +353,9 @@ export function createApi(ctx, state, settings) {
         }
         let accepted
         try {
+          scopeTools(ctx, state, transaction.operation)
           accepted = await service.prompt(
-            { sessionId: target.sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: withAssumptionPolicy(settings, message) }] },
+            { sessionId: target.sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: record.workflowId ? message : withAssumptionPolicy(settings, message) }] },
             AbortSignal.timeout(30000),
           )
         } catch (error) { throw await transaction.unknown(error) }
@@ -237,6 +379,9 @@ export function createApi(ctx, state, settings) {
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
       if (target.record !== undefined) {
+        checkQuestions(target.sessionId)
+        state.questionAnswerers?.get(target.sessionId)?.()
+        state.questionAnswerers?.delete(target.sessionId)
         target.record.status = 'closed'
         target.record.updatedAt = Date.now()
         await saveWorkers(settings, state)
@@ -244,59 +389,58 @@ export function createApi(ctx, state, settings) {
       return { worker: target.taskName ?? target.sessionId, sessionId: target.sessionId, status: 'closed' }
     },
 
-    async listWorkers() {
-      const rows = []
-      for (const record of state.workers.values()) {
-        const status = record.status === 'closed' ? 'closed' : workerStatus(ctx, record.sessionId, state, settings)
-        if (record.status !== 'closed') await rememberOutcome(settings, state, record.sessionId, status)
-        rows.push({
-          task_name: record.taskName, sessionId: record.sessionId, root: record.root ?? '(default)', status,
-          ...(record.dispatchState === 'unknown' || record.dispatchState === 'dispatching'
-            ? { dispatchState: record.dispatchState, requestId: record.requestId, operationId: record.operationId,
-                ...(record.dispatchError === undefined ? {} : { dispatchError: record.dispatchError }) } : {}),
-          ...warning(),
-        })
-      }
-      return rows
-    },
-
-    async task({ prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal }) {
+    async task({ prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }) {
+      checkBudget(state, settings, budget)
+      if (isolation === 'worktree' && sessionId) throw new Error('Isolation requires a new session')
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
       if (signal?.aborted) throw new Error('caller cancelled before dispatch')
       const seconds = Math.min(MAX_BLOCKING_SECONDS,
         Math.max(1, Number.isFinite(timeoutSeconds) ? timeoutSeconds : Number.isFinite(settings.taskTimeoutSeconds) ? settings.taskTimeoutSeconds : MAX_BLOCKING_SECONDS))
-      guardDepth(state, settings, 0, 'dsh_task')
       takeDispatchSlot(state, settings)
       const started = Date.now()
       let placed
-      let targetId = sessionId
+      let targetId = sessionId, tree, plan, admissionAttempted
       const created = targetId === undefined
       if (created) {
-        targetId = (await service.create(createRequest(cwd, agentPreset)))?.sessionId
+        plan = await prepareRoute(ctx, state, settings, cwd || '(default)', { type, model, reasoningEffort, remaining: retry?.remaining })
+        if (isolation === 'worktree') tree = await createTree(settings, cwd)
+        try {
+          targetId = (await service.create(createRequest(tree?.path ?? cwd, agentPreset)))?.sessionId
+          if (!targetId) throw new Error('session controller did not return a session id')
+        } catch (error) {
+          if (tree) await inspectTree(tree, { action: 'cleanup', confirm: true }).catch(() => {})
+          throw error
+        }
         if (typeof targetId !== 'string' || targetId === '') throw new Error('session controller did not return a session id')
-        placed = await attachToWorkspace(ctx, targetId, cwd, workspaceOptions(workspace))
       } else if (mode !== 'steer' && ctx.get('agents')?.get?.(targetId)?.status === 'running') {
         throw new Error('that session is running; pass mode:"steer" to insert into that turn, or use dsh_dispatch plus dsh_read_result')
       }
-      const release = claimDispatch(targetId)
+      protectWorkflow(resolveWorker(state, targetId)?.record)
+      const release = claimDispatch(targetId, created)
       const existing = resolveWorker(state, targetId)?.record
       const record = existing ?? newRecord(targetId, typeof cwd === 'string' && cwd !== '' ? cwd : '(default)')
       const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
-      let appliedModel, transaction, before, finished, accepted
+      let transaction, before, finished, accepted
       const waitController = new AbortController()
       try {
         if (record.status === 'closed') throw new Error('that worker is closed; reopen it with dsh_followup')
-        appliedModel = await applyModelSpec(ctx, targetId, model, reasoningEffort)
+        if (needsSlot(record, settings)) {
+          assertCapacity(state, settings)
+          record.updatedAt = Date.now()
+        }
+        if (tree) record.worktree = tree
+        const { appliedModel, remaining, skippedModels } = await routeModel(ctx, state, settings, targetId, record.root, { plan, type, model, reasoningEffort, remaining: retry?.remaining })
         if (team === true) await enableTeamMode(ctx, targetId)
         if (signal?.aborted) throw new Error('caller cancelled before dispatch')
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
-        attachQuestionAnswerer(state, ctx.get('agents')?.get?.(targetId))
+        if (created) placed = await attachToWorkspace(ctx, targetId, cwd, workspaceOptions(workspace))
         const turnBefore = lastTurn(ctx, targetId)
         const waitAfter = deliveryMode === 'steer' ? Math.max(0, turnBefore - 1) : turnBefore
         before = Number(sessions()?.get?.(targetId)?.seq ?? 0)
-        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing })
+        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing }, { type, appliedModel, remaining, skippedModels, budget, retry })
         await saveWorkers(settings, state)
+        transaction.checkActive()
         if (signal?.aborted || record.status === 'closed') {
           transaction.rollback('cancelled')
           await saveWorkers(settings, state)
@@ -305,6 +449,7 @@ export function createApi(ctx, state, settings) {
         const waitSignal = signal === undefined ? waitController.signal : AbortSignal.any([signal, waitController.signal])
         finished = waitForTurnEnd(ctx, targetId, waitAfter, seconds * 1000, waitSignal)
         try {
+          admissionAttempted = true
           const promptSignal = signal === undefined ? AbortSignal.timeout(30000) : AbortSignal.any([signal, AbortSignal.timeout(30000)])
           accepted = await service.prompt(
             { sessionId: targetId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: withAssumptionPolicy(settings, prompt) }] },
@@ -317,19 +462,38 @@ export function createApi(ctx, state, settings) {
       } catch (error) {
         waitController.abort()
         throw error
-      } finally { release() }
-      const end = await finished
+      } finally {
+        release()
+        if (created && !admissionAttempted) await archiveUnused(ctx, targetId)
+        if (tree && !state.workers.has(record.taskName)) await inspectTree(tree, { action: 'cleanup', confirm: true }).catch(() => {})
+      }
+      let end = await finished
+      if (end?.question) end = undefined
       const answerFrom = deliveryMode === 'steer' ? firstDeliveredMessageSeq(ctx, targetId, before) : before
-      const collected = accepted?.accepted === false ? { text: '', truncated: false } : finalAnswer(ctx, targetId, answerFrom, settings)
-      const turnReason = end?.reason?.kind ?? null
-      const status = accepted?.accepted === false ? 'not-accepted' : end === undefined ? (signal?.aborted ? 'cancelled' : 'timeout') : turnReason === 'completed' ? 'completed' : `turn-${String(turnReason)}`
-      const report = operationReport(finishOperation(transaction.operation, {
-        status, seqEnd: Number(sessions()?.get?.(targetId)?.seq ?? 0), text: collected.text,
-        model: modelInWindow(ctx, targetId, before), usage: sumUsage(ctx, targetId, before),
-      }))
+      const op = transaction.operation
+      if (accepted?.accepted === true) {
+        refresh(ctx, state, settings, op, end && { seq: end.seq, data: end })
+        if (op.endedAt) await saveWorkers(settings, state)
+      }
+      const asked = !op.endedAt && !op.queued ? pendingQuestion(ctx, targetId, state) : undefined
+      const nextRoute = fallbackFor(op)
+      const timeLeft = seconds - (Date.now() - started) / 1000
+      if (nextRoute && !signal?.aborted && timeLeft >= 1 && record.operationId === op.operationId &&
+          record.status === 'open' && sessions()?.get?.(targetId)?.seq === op.endCursor) {
+        const next = await api.task({ prompt, sessionId: targetId, type, reasoningEffort, retry: nextRoute, budget, signal, timeoutSeconds: timeLeft })
+        return { ...next, created, ...(placed && { workspace: placed }), durationMs: Date.now() - started }
+      }
+      const collected = accepted?.accepted !== true || op.queued ? { text: '', truncated: false } : op.endedAt ? op : finalAnswer(ctx, targetId, answerFrom, settings)
+      const status = accepted?.accepted === false ? 'not-accepted' : asked && !op.endedAt ? 'waiting' : !op.endedAt ? (signal?.aborted ? 'cancelled' : 'timeout')
+        : op.status === 'completed' ? 'completed' : 'turn-' + op.status
+      const report = operationReport(op)
+      if (op.endedAt && op.worktree && !op.worktree.removed) {
+        const { changes, changesWarning } = await api.status({ operationId: op.operationId })
+        Object.assign(report, { changes, changesWarning })
+      }
       return {
         sessionId: targetId, created, status,
-        ...(status === 'timeout' ? {
+        ...(status === 'waiting' ? { running: true, pendingQuestion: asked, next: 'Use dsh_answer then dsh_wait.' } : status === 'timeout' ? {
           running: true,
           next: `the worker is still running; do not end the turn. Call dsh_wait({targets:["${targetId}"],timeoutMs:${String(MAX_BLOCKING_SECONDS * 1000)}}) and repeat until it is not "running".`,
         } : status === 'cancelled' ? {
@@ -337,7 +501,6 @@ export function createApi(ctx, state, settings) {
           next: 'waiting was cancelled; the worker may continue. Check it with dsh_wait before retrying.',
         } : {}),
         ...report,
-        ...(appliedModel === undefined ? {} : { model: appliedModel }),
         ...(placed === undefined ? {} : { workspace: placed }),
         mode: deliveryMode, text: collected.text, truncated: collected.truncated, turns: lastTurn(ctx, targetId),
         accepted: accepted?.accepted === true, durationMs: Date.now() - started, ...warning(),
@@ -347,30 +510,39 @@ export function createApi(ctx, state, settings) {
     async wait({ targets, timeoutMs, signal }) {
       const budget = Math.min(
         MAX_BLOCKING_SECONDS * 1000,
-        Math.max(1000, Number.isFinite(timeoutMs) ? timeoutMs : settings.waitTimeoutMs),
+        Math.max(1000, Number.isFinite(timeoutMs) ? timeoutMs : (settings.waitTimeoutMs ?? 240000)),
       )
       const started = Date.now()
       const reports = {}
       for (;;) {
         if (signal?.aborted === true) throw new Error('cancelled by the caller')
         const status = {}
+        const ids = []
         let settled = false
         for (const target of targets) {
           const resolved = resolveWorker(state, target)
-          if (resolved !== undefined) attachQuestionAnswerer(state, ctx.get('agents')?.get?.(resolved.sessionId))
           const sessionId = resolved === undefined ? target : resolved.sessionId
-          const value = resolved === undefined ? 'not_found' : workerStatus(ctx, sessionId, state, settings)
-          if (resolved !== undefined) {
+          ids.push(sessionId)
+          let op = state.operations.get(resolved?.record?.operationId)
+          if (op && refresh(ctx, state, settings, op)) await saveWorkers(settings, state)
+          if (op && !op.endedAt && !op.queued && resolved.record?.status !== 'closed')
+            attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId))
+          while (pendingFallbacks.has(op)) {
+            await pendingFallbacks.get(op)
+            op = state.operations.get(resolved.record.operationId)
+          }
+          let value
+          if (!resolved) value = 'not_found'
+          else if (resolved.record?.status === 'closed') value = 'closed'
+          else if (op && !op.endedAt) value = !sessions()?.get?.(sessionId) ? 'offline' :
+            ctx.get('agents')?.get?.(sessionId)?.status === 'running' ? 'running' : 'pending'
+          else value = outcome(op) ?? resolved.record?.outcome ?? workerStatus(ctx, sessionId, state, settings)
+          if (resolved && typeof value !== 'string') {
             await rememberOutcome(settings, state, sessionId, value)
-            if (typeof value !== 'string') {
-              const record = resolved.record ?? [...state.workers.values()].find((candidate) => candidate.sessionId === sessionId)
-              const operation = record?.operationId === undefined ? undefined : state.operations?.get(record.operationId)
-              const sinceSeq = operation?.seqStart ?? Number(state.baseline.get(sessionId) ?? 0)
-              reports[target] = {
-                ...(operation === undefined ? {} : { operationId: operation.operationId, requestId: operation.requestId, seqStart: operation.seqStart }),
-                ...(modelInWindow(ctx, sessionId, sinceSeq) === undefined ? {} : { model: modelInWindow(ctx, sessionId, sinceSeq) }),
-                ...(sumUsage(ctx, sessionId, sinceSeq) === undefined ? {} : { usage: sumUsage(ctx, sessionId, sinceSeq) }),
-              }
+            reports[target] = operationReport(op) ?? {}
+            if (op?.worktree && !op.worktree.removed) {
+              const { changes, changesWarning } = await api.status({ operationId: op.operationId })
+              Object.assign(reports[target], { changes, changesWarning })
             }
           }
           status[target] = value
@@ -380,12 +552,12 @@ export function createApi(ctx, state, settings) {
         }
         const waitedMs = Date.now() - started
         const asked = askable(state, ctx, targets)
-        if (settled) {
+        if (settled || asked) {
           return {
             status,
             timedOut: false,
             waitedMs,
-            ...(asked === undefined ? {} : { pendingQuestion: asked }),
+            ...(asked === undefined ? {} : { pendingQuestion: asked, next: 'Answer with dsh_answer, then call dsh_wait.' }),
             ...(reports === undefined ? {} : { report: reports }),
           }
         }
@@ -407,16 +579,23 @@ export function createApi(ctx, state, settings) {
                 }),
           }
         }
-        await sleep(Math.min(300, budget - waitedMs))
+        await nextActivity(ctx, ids, budget - waitedMs, signal)
       }
     },
 
     async answer({ worker, sessionId, answers }) {
       const target = worker === undefined ? sessionId : (resolveWorker(state, worker)?.sessionId ?? worker)
       if (typeof target !== 'string' || target === '') throw new Error('name a worker or a sessionId')
+      requireOwned(target)
+      const op = questionOperation(state, target)
+      if (!op || refresh(ctx, state, settings, op) || op.queued) throw new Error('No active Bridge question for this worker')
       const open = state.openQuestions?.get(target)
       if (open !== undefined) {
         /* The tool call is still blocked, so hand the batch straight to its waiter. */
+        const ids = new Set(answers.map(a => a.id))
+        if (answers.length !== open.questions.length || !open.questions.every(q => ids.has(q.id))) {
+          throw new Error('Supply each question id exactly once')
+        }
         open.settle({ answers })
         return { answered: true, callId: `open:${target}`, sessionId: target }
       }
@@ -432,20 +611,23 @@ export function createApi(ctx, state, settings) {
     },
 
     async dispatch({ sessionId, text, mode }) {
+      checkBudget(state, settings)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
-      guardDepth(state, settings, 0, 'dsh_dispatch')
+      protectWorkflow(resolveWorker(state, sessionId)?.record)
       const release = claimDispatch(sessionId)
       try {
         const existing = resolveWorker(state, sessionId)?.record
         const previous = existing === undefined ? undefined : { ...existing }
         const record = existing ?? newRecord(sessionId, '(default)')
-        if (record.status === 'closed' && record.countsTowardLimit !== false) assertCapacity(state, settings)
+        if (record.worktree?.removed) throw new Error('Worktree has been removed')
+        if (needsSlot(record, settings)) assertCapacity(state, settings)
         takeDispatchSlot(state, settings)
         record.status = 'open'
         const before = Number(sessions()?.get?.(sessionId)?.seq ?? 0)
         const transaction = prepareDispatch(record, before, 'dispatch', mode, previous)
         await saveWorkers(settings, state)
+        transaction.checkActive()
         if (record.status === 'closed') {
           transaction.rollback('cancelled')
           await saveWorkers(settings, state)
@@ -477,7 +659,14 @@ export function createApi(ctx, state, settings) {
       const budgetMs = Math.min(MAX_WAIT_SECONDS, seconds) * 1000
       const started = Date.now()
       for (;;) {
-        const snapshot = readOnce(ctx, sessionId, sinceSeq, settings)
+        const windows = []
+        for (const op of state.operations.values()) {
+          if (op.sessionId !== sessionId) continue
+          if (!op.endedAt && refresh(ctx, state, settings, op)) await saveWorkers(settings, state)
+          if (!op.queued && (Number.isFinite(op.seqEnd) || op.status === 'accepted'))
+            windows.push([op.readFrom ?? op.seqStart, op.seqEnd ?? Infinity])
+        }
+        const snapshot = readOnce(ctx, sessionId, sinceSeq, settings, windows)
         const waitedMs = Date.now() - started
         if (snapshot.text !== '' || (!snapshot.running && Number(snapshot.lastSeq) > sinceSeq)) {
           return { ...snapshot, timedOut: false, waitedMs }
@@ -485,59 +674,9 @@ export function createApi(ctx, state, settings) {
         const remaining = budgetMs - waitedMs
         if (remaining <= 0) return { ...snapshot, timedOut: true, waitedMs }
         if (signal?.aborted === true) return { ...snapshot, timedOut: true, waitedMs, aborted: true }
-        await sleep(Math.min(300, remaining))
-      }
-    },
-
-    async dispatchClaude(args, exec) {
-      const prompt = requireString(args?.prompt, 'prompt')
-      const depth = guardDepth(state, settings, callerDepth(state, exec?.agent?.id), 'claude_dispatch')
-      takeDispatchSlot(state, settings)
-      const cwd = await resolveCwd(ctx, args?.cwd, exec)
-      enterChain(state, depth, settings.claudeTimeoutMs + 5000)
-      try {
-        return await runClaude({
-          bin: resolveClaude(settings.claudeBin),
-          prompt,
-          cwd,
-          resume: typeof args?.resume === 'string' && args.resume !== '' ? args.resume : undefined,
-          model: typeof args?.model === 'string' && args.model !== '' ? args.model : settings.claudeModel,
-          timeoutMs: settings.claudeTimeoutMs,
-          signal: exec?.signal,
-          children: state.children,
-        })
-      } finally {
-        leaveChain(state)
-      }
-    },
-
-    async dispatchCodex(args, exec) {
-      const prompt = requireString(args?.prompt, 'prompt')
-      const depth = guardDepth(state, settings, callerDepth(state, exec?.agent?.id), 'codex_dispatch')
-      takeDispatchSlot(state, settings)
-      const cwd = await resolveCwd(ctx, args?.cwd, exec)
-      enterChain(state, depth, settings.codexTimeoutMs + 5000)
-      try {
-        return await runCodex({
-        bin: resolveCodex(settings.codexBin),
-        prompt,
-        cwd,
-        resume: typeof args?.resume === 'string' && args.resume !== '' ? args.resume : undefined,
-        sandbox: typeof args?.sandbox === 'string' ? args.sandbox : settings.codexSandbox,
-        timeoutMs: settings.codexTimeoutMs,
-          signal: exec?.signal,
-          children: state.children,
-        })
-      } finally {
-        leaveChain(state)
+        await nextActivity(ctx, [sessionId], remaining, signal)
       }
     },
   }
+  return Object.assign(api, workflows(api, state, settings))
 }
-
-/**
- * Highest turn number a session has started.
- * @param ctx - Host context.
- * @param sessionId - session to inspect.
- * @returns the turn number, or 0 when nothing has started.
- */
