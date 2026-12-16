@@ -4,8 +4,8 @@ import { finishOperation, operationReport } from './operations.js'
 import { account, dayKey, estimate } from './routing.js'
 import { saveWorkers } from './registry.js'
 import { pendingQuestion, releaseQuestions } from './questions.js'
+import { isHostContext, requestIdOf as rpcId } from './sessions.js'
 
-const rpcId = (event) => event.data?.source?.rpcId ?? event.data?.requestId ?? event.data?.message?.source?.rpcId
 const activity = (event) =>
   ({
     'turn/start': 'started',
@@ -37,7 +37,7 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
   // last event number instead. Retain the public cursor in host units.
   const offset = events[0]?.seq === 0 ? 1 : 0
   const start = op.seqStart - offset
-  const tail = events.filter((e) => e.seq > start)
+  const tail = events.filter((e) => e.seq > start && !isHostContext(e))
   const delivery = tail.find((e) => e.type === 'user/message' && rpcId(e) === op.requestId)
   const hasRpc = events.some((e) => e.type === 'user/message' && rpcId(e))
   // Check for a manual takeover even if our next message is still queued.
@@ -107,7 +107,7 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
     if (selection?.provider && selection?.model && (boundary == null || e.seq < boundary)) {
       if (e.seq > start || !op.selectedModel) model = { provider: selection.provider, model: selection.model }
     }
-    if (e.seq < floor || e.seq <= start) continue
+    if (e.seq < floor || e.seq <= start || isHostContext(e)) continue
     const label = activity(e)
     if (label) logs.push({ seq: e.seq, event: e.type, label: String(label).slice(0, 120), step: e.data?.step })
     if (boundary != null && e.seq > boundary) continue
@@ -239,7 +239,7 @@ export function describe(ctx, state, op) {
 
 export function onSessionEvent(ctx, state, settings, session, event) {
   if (state.disposed || !state.dispatched.has(session.id)) return
-  if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type)) return
+  if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type) || isHostContext(event)) return
   let changed = false
   for (const op of state.operations.values()) {
     if (op.sessionId !== session.id || op.endedAt) continue

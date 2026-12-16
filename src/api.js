@@ -11,7 +11,7 @@ import { beginOperation, finishOperation, operationReport } from './operations.j
 import { withAssumptionPolicy } from './policy.js'
 import { askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
-import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
+import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, isHostContext, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
 import { scopeTools, releaseTools } from './context.js'
 
 
@@ -57,7 +57,7 @@ export function createApi(ctx, state, settings) {
       throw new Error('Cannot verify an offline session. Start a new worker.')
     refresh(ctx, state, settings, op)
     if (record.handedOff || op.handedOff || (op.endedAt && live?.snapshotEvents().some(e =>
-      e.seq > op.seqEnd && (e.type === 'user/message' || e.type === 'turn/start')))) {
+      e.seq > op.seqEnd && (e.type === 'user/message' || e.type === 'turn/start') && !isHostContext(e)))) {
       throw new Error('Session continued outside the Bridge. Start a new worker.')
     }
   }

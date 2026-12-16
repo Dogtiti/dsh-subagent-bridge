@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-**Release candidate `1.0.0-rc.7`** adds a task panel, model routing and optional Codex hooks. Existing users should read the [upgrade notes](#upgrade-notes).
+**Release candidate `1.0.0-rc.8`** includes the task panel, model routing and optional Codex hooks. Existing users should read the [upgrade notes](#upgrade-notes).
 
 The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It uses the host’s session, model and workspace services without reading DSH credentials.
 
@@ -195,7 +195,9 @@ If a worker does ask, `dsh_wait` reports it:
 
 ## Upgrade notes
 
-When upgrading from `0.24.x` or an earlier release candidate to RC7, let active tasks finish and back up `workers.json`. Back it up again before a rollback because older versions can overwrite workflow history.
+When upgrading from `0.24.x` or an earlier release candidate, let active tasks finish and back up `workers.json`. Back it up again before a rollback because older versions can overwrite workflow history.
+
+RC8 fixes a false `interrupted` status when DSH adds workspace instructions, runtime context, a skill catalog or time information. For an interrupted task from an earlier version, check the DSH session and any file changes before retrying. The worker may have continued.
 
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
