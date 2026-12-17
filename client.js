@@ -2,8 +2,17 @@ window.__ModuleLoader__.load({
   id: 'dsh-subagent-bridge',
   factory(require) {
     const React = require('react')
+    const language = () => /^zh(?:-|$)/i.test(document.documentElement.lang || navigator.language) ? 'zh' : 'en'
     function Entry() {
       const [visible, show] = React.useState(false)
+      const [lang, setLang] = React.useState(language)
+      React.useEffect(() => {
+        // DSH mirrors its active locale on <html>, including changes made after mount.
+        const observer = new MutationObserver(() => setLang(language()))
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+        setLang(language())
+        return () => observer.disconnect()
+      }, [])
       React.useEffect(() => {
         const controller = new AbortController()
         // The route appears only after this instance wins startup ownership.
@@ -27,11 +36,11 @@ window.__ModuleLoader__.load({
         }
       }, [])
       if (!visible) return null
-      const label = (document.documentElement.lang || navigator.language).startsWith('zh') ? '任务' : 'Tasks'
+      const label = lang === 'zh' ? '任务' : 'Tasks'
       return React.createElement(
         'a',
         {
-          href: 'api/subagent-bridge',
+          href: 'api/subagent-bridge?lang=' + lang,
           target: '_blank',
           rel: 'noopener noreferrer',
           title: 'DSH Bridge · ' + label,

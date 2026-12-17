@@ -6,6 +6,8 @@
 
 在 DSH 输入区点「任务」，会打开当前 DSH 实例的任务页面。进入「模型分工」，把负责人保留为「当前主会话（Codex）」，选一个 DSH 执行模型，保存。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
 
+在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从输入区重新打开面板。
+
 ### 一次配置 Codex Hook
 
 1. 完成 [Codex MCP 连接](README.zh-CN.md#codex)，确保 DSH 和本机 Codex 使用同一个用户目录。本地 Hook 需要独立的 Node.js，建议 22 或更高版本。
@@ -151,13 +153,15 @@ dsh_worktree({ operationId, action: "cleanup", confirm: true })
 
 Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. The bundled patch enables **Tasks** in the DSH composer. If the button is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
 
+When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen the panel from the composer.
+
 ### Verify the Codex hooks
 
 The local installer requires standalone Node.js (22+ recommended). It backs up any existing `$CODEX_HOME/hooks.json`, merges the two [command hooks](https://learn.chatgpt.com/docs/hooks) into that file and writes a helper under `$CODEX_HOME/dsh-subagent-bridge/`. You still need to register the MCP server and trust the hooks in Codex.
 
-After trusting both hooks, send a request in a new Codex conversation. Return to the third tab of the task panel and click the first button in the **Codex Hook** section to refresh the status. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
+After trusting both hooks, send a request in a new Codex conversation. Return to **Model roles** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
-Before uninstalling DSH, use the red button in the **Codex Hook** section to remove the hooks.
+Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
 ### Orchestration modes
 

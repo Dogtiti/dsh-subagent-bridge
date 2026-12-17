@@ -40,7 +40,7 @@ export function apply(ctx, config = {}) {
       if (state.disposed) return
       ctx.on('session/event', (session, event) => onSessionEvent(ctx, state, settings, session, event))
       if (settings.dashboard) ctx.inject(['connection'], host => {
-        host.effect(() => host.connection.fetch.register(dashboardRoute(ctx, api, ready)))
+        host.effect(() => host.connection.fetch.register(dashboardRoute(host, api, ready)))
       })
       online = true
       ctx.logger?.info?.(`subagent-bridge: MCP endpoint on http://127.0.0.1:${bridge.port}/mcp`)

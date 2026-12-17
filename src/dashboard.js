@@ -3,6 +3,25 @@ import { readFile } from 'node:fs/promises'
 // The Host's authenticated owner-only fetch channel serves both the page and
 // its small allowlist of actions. Never expose the MCP endpoint or token here.
 export function dashboardRoute(ctx, api, ready) {
+  // Desktop may open the panel in another browser. Cache only the language
+  // and invalidate it when DSH changes the preference, not on every refresh.
+  let preference
+  ctx.on?.('settings/document-updated', (ns) => {
+    if (ns === 'locale') preference = undefined
+  })
+  function locale() {
+    if (preference !== undefined) return preference
+    try {
+      const settings = ctx.get?.('settings')
+      const value = settings?.describe?.({ redactSecrets: true }).find((item) => item.ns === 'locale')?.value
+      const lang = value?.preference
+      preference = typeof lang === 'string' && lang ? (/^zh(?:-|$)/i.test(lang) ? 'zh' : 'en') : null
+      return preference
+    } catch {
+      // Older hosts may not expose settings. The entry also passes the active language.
+      return null
+    }
+  }
   const headers = {
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
@@ -21,9 +40,16 @@ export function dashboardRoute(ctx, api, ready) {
       if (request.method === 'GET') {
         const key = url.searchParams.get('asset') ?? 'index.html'
         if (key === 'probe') return json({ enabled: true })
-        const assets = { 'index.html': 'text/html', 'app.js': 'text/javascript', 'style.css': 'text/css' }
+        if (key === 'locale') return json({ locale: locale() })
+        const assets = {
+          'index.html': 'text/html',
+          'app.js': 'text/javascript',
+          'i18n.js': 'text/javascript',
+          'style.css': 'text/css',
+        }
         if (!Object.hasOwn(assets, key)) return json({ error: 'Unknown resource' }, 404)
-        const body = await readFile(new URL('../panel/' + key, import.meta.url))
+        let body = await readFile(new URL('../panel/' + key, import.meta.url), 'utf8')
+        if (key === 'index.html') body = body.replace('data-locale=""', `data-locale="${locale() ?? ''}"`)
         return new Response(body, { headers: { ...headers, 'content-type': assets[key] + '; charset=utf-8' } })
       }
       if (
@@ -51,6 +77,7 @@ export function dashboardRoute(ctx, api, ready) {
         }
         if (action === 'snapshot')
           return json({
+            locale: locale(),
             workers: await api.listWorkers({ limit: 200 }),
             workflows: await api.workflow({}),
             usage: await api.usage(),
