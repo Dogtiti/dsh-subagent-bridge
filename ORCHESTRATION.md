@@ -149,11 +149,21 @@ dsh_worktree({ operationId, action: "cleanup", confirm: true })
 
 ## English
 
-Open **Tasks → 模型分工** in the DSH composer. Select the current caller as planner and one or more DSH models as executors. Save once. The bundled patch enables the panel. For an older configuration, add `dashboard: true`. The owner-only page lives under the host's `api/subagent-bridge` route. The panel is currently in Chinese.
+Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. The bundled patch enables **Tasks** in the DSH composer. If the button is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
 
-After [connecting MCP](README.md#codex), use the local **Codex Hook → 一键配置** action. Review and trust both [command hooks](https://learn.chatgpt.com/docs/hooks) in Codex Settings → Hooks or CLI `/hooks`. Open a fresh conversation, send a request and use **检查状态**. “已写入” indicates a file change. “已收到调用” records a policy lookup since DSH started. The installer requires standalone Node.js (22+ recommended), merges and backs up the user's `$CODEX_HOME/hooks.json` and writes a helper under `$CODEX_HOME/dsh-subagent-bridge/`. Use **移除** before uninstalling DSH. MCP registration and Codex trust remain separate.
+### Verify the Codex hooks
+
+The local installer requires standalone Node.js (22+ recommended). It backs up any existing `$CODEX_HOME/hooks.json`, merges the two [command hooks](https://learn.chatgpt.com/docs/hooks) into that file and writes a helper under `$CODEX_HOME/dsh-subagent-bridge/`. You still need to register the MCP server and trust the hooks in Codex.
+
+After trusting both hooks, send a request in a new Codex conversation. Return to the third tab of the task panel and click the first button in the **Codex Hook** section to refresh the status. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
+
+Before uninstalling DSH, use the red button in the **Codex Hook** section to remove the hooks.
+
+### Orchestration modes
 
 Mode defaults to `auto`. The hook queries policy for the working directory on prompt submission and matching tool events. It sends only the directory and event type. Codex decides which tasks to delegate, with no trigger phrase for development requests. Use `manual` for explicit activation or `off` to disable new orchestration. In `strict`, PreToolUse rejects ordinary edits, native subagents, direct dispatch shortcuts and most shell commands. Offline checks use saved project preferences and installation defaults. Coverage depends on Codex events, trust and a working hook runtime. These checks cannot replace OS permissions. Without hooks, request orchestration explicitly. No personal skill is required. Use the [example](#一次完整的调用) with a project root and an array of tasks. Omit tasks to request a plan from a configured DSH planner. In caller mode this returns planning instructions.
+
+### Running and reviewing tasks
 
 The bridge's [original prompts](src/prompts.js) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 

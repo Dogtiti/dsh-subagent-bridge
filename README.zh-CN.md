@@ -13,7 +13,13 @@
 
 ## 编排模式
 
-连接下文的 Codex MCP 后，在本机 DSH 输入区点 **任务 → 模型分工**，选好执行模型并保存。默认使用**自动**模式。点 **Codex Hook → 一键配置**，在 Codex 的 **设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 Hook。然后直接说“给登录页加验证码，补测试”。无需维护个人调度 Skill。未安装 Hook 时，仍可明确要求“用编排模式”。
+由当前 Codex 会话制定方案、验收结果，DSH 使用你选定的模型执行任务。
+
+1. [将 Codex 连接到 MCP 服务](#codex)，在本机 DSH 输入区点 **任务**。
+2. 打开 **模型分工**，负责人保留为 **当前主会话（Codex）**，选择一个或多个执行模型，点 **保存分工**。
+3. 如需自动派发，在 **Codex Hook** 区域点 **一键配置**。在 Codex 的 **设置 → Hooks** 中或通过命令行的 `/hooks` 检查并信任两项 Hook。
+
+信任 Hook 后，默认使用**自动**模式，直接说“给登录页加验证码，补测试”即可。未安装 Hook 时，可以明确要求“用编排模式”，或选择 MCP 提示词 `orchestrate`。两种方式都无需维护个人调度 Skill。
 
 [查看分工、任务面板、批量编排、费用与 Git 隔离指南](ORCHESTRATION.md#中文)
 
@@ -157,13 +163,9 @@ dsh_followup({ worker: "w1", message: "接下来只改 src 下的文件", mode: 
 
 ### 无人值守
 
-调用 `ask_user_question` 的 worker 会等人回答。调用方是另一个 agent 时，没有人在这。因此桥给每个派发的任务追加一条常驻指令：
+执行模型调用 `ask_user_question` 后会等待人工回复。为避免无人值守时任务停在这一步，插件会在派发时追加一条英文指令。其含义如下。
 
-```
-(If information is missing, or a choice between options is required, pick the most
- reasonable default, finish the task, and state the assumption in one line. Do not
- hand the decision back to the user and do not call ask_user_question.)
-```
+> 如果缺少信息或需要在多个选项中做决定，请采用最合理的默认方案，完成任务，并用一行说明你的假设。请自行做决定，不要调用 `ask_user_question`。
 
 普通派发默认开启（`assumeDefaults: false` 可关闭）。编排、批量工作流及已提到 `ask_user_question` 的消息不追加这条指令。
 
@@ -304,25 +306,25 @@ npm run test:codex
 `npm test` 检查桥的行为和 MCP 工具契约。`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.3.0-rc.1、0.3.0-rc.2 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
 
 ```
-index.js              wiring: apply() + re-exports
-src/constants.js      versions, limits, policy text
-src/utils.js          JSON-RPC helpers, argument validation, sleep
-src/settings.js       defaults and config resolution
-src/tools.js          tool schemas
-src/policy.js         the standing instruction
-src/questions.js      ask_user_question takeover and reporting
-src/sessions.js       session reads, waits, model and workspace placement
-src/guards.js         dispatch rate limits
-src/registry.js       worker registry persistence and capacity
-src/workflows.js      dependencies, ownership, revisions and review
-src/routing.js        project settings, model candidates and costs
-src/tracking.js       operation boundaries and usage
-src/worktrees.js      isolated Git changes
-src/checks.js         observed test and build outcomes
-src/codex-hooks.js    Codex hook configuration
-panel/                local task dashboard
-src/http.js           loopback server, JSON-RPC, tool dispatch
-src/api.js            the bridge API the tools call
+index.js              插件入口、apply() 和模块导出
+src/constants.js      版本、限制和策略文本
+src/utils.js          JSON-RPC 辅助函数、参数校验和延时
+src/settings.js       默认值与配置解析
+src/tools.js          工具参数定义
+src/policy.js         无人值守指令
+src/questions.js      接管并上报 ask_user_question 提问
+src/sessions.js       读取会话、等待结果、选择模型和工作区
+src/guards.js         派发速率限制
+src/registry.js       执行会话登记、持久化和容量管理
+src/workflows.js      任务依赖、文件归属、返工和评审
+src/routing.js        项目配置、候选模型和费用估算
+src/tracking.js       单次操作的起止判定和用量统计
+src/worktrees.js      使用 Git 工作树隔离改动
+src/checks.js         记录测试和构建结果
+src/codex-hooks.js    Codex Hook 配置
+panel/                本机任务面板
+src/http.js           本机回环服务、JSON-RPC 和工具派发
+src/api.js            供工具调用的桥接接口
 ```
 
 测试覆盖 MCP 工具契约、并发派发、问答、用户接手、模型路由、取消与恢复、升级和端口冲突。

@@ -13,7 +13,13 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 ## Orchestration mode
 
-Choose **Tasks → 模型分工** in the DSH composer. Keep planning and acceptance in your current Codex conversation and choose DSH execution models once. After connecting the MCP server below, select **Codex Hook → 一键配置** in the local panel and review both hooks in **Codex Settings → Hooks** or CLI `/hooks`. The default mode is **auto**. Ask for development work in plain language. Without the hook, request orchestration explicitly or select the MCP prompt `orchestrate`. No personal skill is required.
+Codex plans the work and reviews the results. DSH runs the tasks on the models you choose.
+
+1. [Connect Codex to the MCP server](#codex), then open **Tasks** in the DSH composer. The task panel currently uses Chinese.
+2. Open the third tab for model settings. Keep the current Codex conversation as the planner, select one or more DSH models to run tasks, and save with the blue button at the bottom.
+3. For automatic delegation, click the blue button in the **Codex Hook** section. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
+
+With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
 [Routing, workflows, task panel, budgets and Git isolation](ORCHESTRATION.md#english)
 
@@ -167,11 +173,11 @@ A worker that calls `ask_user_question` waits for a human. When the caller is an
 
 On by default (`assumeDefaults: false` disables it). Batch and orchestration workflows skip this instruction, as do prompts that already mention `ask_user_question`.
 
-Replace the wording with `assumptionPolicy` — Chinese, for instance:
+Use `assumptionPolicy` to customize the instruction.
 
 ```yaml
 config:
-  assumptionPolicy: "如果缺少必要信息，直接采用最合理的默认做法做完，并在结果里用一行说明你的假设。"
+  assumptionPolicy: "If information is missing, choose a reasonable default, finish the task, and state your assumption in one line."
 ```
 
 ### Questions (`pendingQuestion`)
