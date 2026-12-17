@@ -27,6 +27,10 @@ With trusted hooks and the default `auto` mode, describe the work in plain langu
 
 - **One tool call, one answer.** `dsh_task` opens a session, delivers the message, blocks until the turn ends, and returns only the final assistant text.
 - **Parallel workers.** `dsh_spawn` returns immediately; `dsh_wait` blocks until any of them settles.
+- **Idempotent dispatch.** A client `request_id` makes retries return the same task/session instead of sending a second turn.
+- **Automation-sized lists.** `dsh_list_workers({ include_text: false })` returns a bounded list that stays under 64 KB for 200 workers.
+- **Honest usage.** Terminal results report DSH token usage when it exists, and explicit nulls plus `usageSource: "unavailable"` when it does not.
+- **Recoverable ambiguity.** `dispatchState` plus `dsh_abort` clear a lost dispatch and unlock an explicit retry.
 - **Per-call model and project.** Pin a worker to `provider/model` and file it under a named workspace without touching profile defaults.
 - **Queue or steer.** Choose whether a follow-up waits for the running turn or is inserted into it.
 - **Unattended by default.** Workers are told to assume a reasonable default instead of stopping to ask.
@@ -98,13 +102,14 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 | `dsh_batch` | Schedule independent or dependent tasks |
 | `dsh_status` / `dsh_result` / `dsh_logs` | Check progress, results and activity |
 | `dsh_cancel` / `dsh_worktree` / `dsh_usage` | Cancel work, inspect isolated changes and estimate spending |
-| `dsh_task` | Synchronous dispatch: create session, deliver, block to end of turn, return the final answer, plus `operationId`, `requestId`, `usage` and the model the worker actually used |
-| `dsh_spawn` | Asynchronous dispatch: returns `task_name` + `sessionId` immediately |
+| `dsh_task` | Synchronous dispatch: create session, deliver, block to end of turn, return the final answer, plus `operationId`, `requestId`, `usage` and the model the worker actually used; accepts `request_id`/`retry` |
+| `dsh_spawn` | Asynchronous dispatch: returns `task_name` + `sessionId` immediately; accepts `request_id`/`retry` |
 | `dsh_followup` | Another round on an existing worker, reusing its context |
-| `dsh_wait` | Wait on several workers at once; returns when any reaches a terminal state |
-| `dsh_close` | Close a worker and free its slot (the session stays) |
+| `dsh_wait` | Wait on several workers at once; returns when any reaches a terminal state, with a per-worker `usage` block |
+| `dsh_abort` | Clear an unknown/ambiguous dispatch (cancel the live turn when the Host allows it), keeping the session for an explicit retry |
+| `dsh_close` | Close a worker, free its slot, and clear any unknown dispatch state (the session stays) |
 | `dsh_answer` | Answer a worker's question (limited — see below) |
-| `dsh_list_workers` | List workers started by this bridge and their live status |
+| `dsh_list_workers` | List workers started by this bridge and their live status; `include_text: false` for a compact bounded list |
 | `dsh_dispatch` | Deliver one message to a Bridge-created session and return `requestId` and `seqAtDispatch` |
 | `dsh_read_result` | Long-poll the assistant text produced after `seqAtDispatch` |
 | `dsh_list_sessions` | List session metadata only (id, title, cwd, running, last activity) |
@@ -112,6 +117,61 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 Starting in RC6, MCP lists, continues, targets and forks only sessions created by this Bridge. Earlier records without proof of creation retain their saved receipts. Start a new worker if the session is offline or a user has continued it in DSH. Answer a pending question before closing a worker or dispatching another task to it. `dsh_read_result` returns text within retained dispatch windows. Workflows reuse matching DSH projects by default. Pass `workspace: true` to create one.
 
 Startup claims exclusive access to the endpoint and worker files and binds the port before restoring jobs. Conflicts leave the running endpoint intact. Back up and inspect the worker file if the plugin reports an unreadable or unsupported format.
+
+### Idempotency and correlation
+
+`dsh_task` and `dsh_spawn` accept `request_id`, a client key persisted beside the worker registry:
+
+```js
+const first = await dsh_task({ prompt: "Review src/api.js", request_id: "cairn-7f3a" })
+const again = await dsh_task({ prompt: "Review src/api.js", request_id: "cairn-7f3a" })
+// again.sessionId === first.sessionId, again.replayed === true, and no second turn was sent
+```
+
+- Repeating the same key with the same payload returns the same `sessionId`/`task_name` and the stored answer. Concurrent calls with one key join the in-flight attempt.
+- Reusing the key for a different tool, message, session, cwd, model, mode, or workspace is refused with `request_id conflict`; nothing is dispatched.
+- The first attempt sends the key as the Host prompt `requestId`, so DSH logs correlate. A retry after recovery uses a fresh internal prompt id while every response still echoes the client key as `requestId`.
+- Worker rows report the latest request ID when known. Replay requires a retained record (target 200 keys) and a successful registry write. Check `persistenceWarning` before relying on recovery after restart.
+- `retry: true` forces a fresh attempt for an existing key. Prefer the explicit `dsh_abort` path below for ambiguous outcomes.
+
+### Compact worker lists
+
+Automation that polls many workers should pass `include_text: false`:
+
+```js
+dsh_list_workers({ include_text: false })
+```
+
+Regular queries keep the 50-worker default and preview completed answers. Use `includeResults: true` to request full results. Compact queries default to 200 workers and respect `limit` and `offset`. Compact rows omit answer text, bound task names, session ids, roots and request ids, and render terminal state as `status: "completed"` with `hasResult: true` (or `status: "errored"` plus a short `error`). The 200-worker test fixture fits in 64 KiB. Escaped and multibyte values can increase the size, so use smaller pages for strict transport limits.
+
+### Usage
+
+`dsh_task`, `dsh_spawn`, `dsh_wait` (per-worker `report`), `dsh_read_result` and `dsh_followup` return a usage block:
+
+```jsonc
+{
+  "usage": {
+    "tokens": { "inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540 },
+    "tokenUsage": { "inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540 },
+    "toolCalls": 7,
+    "turns": 1,
+    "durationMs": 18234,
+    "usageSource": "dsh"
+  }
+}
+```
+
+`tokens` and `tokenUsage` are aliases holding exactly the counters DSH reported inside this dispatch's event window; `toolCalls` and `turns` are counted from the same window; `durationMs` is bridge-measured wall time. When the session reports no token counters, the counters are explicitly `null` and `usageSource` is `"unavailable"` — the bridge never estimates tokens. A spawn usually returns before its first turn finishes, so its usage can be unavailable even though a later `dsh_wait` reports it.
+
+### Recovery after an ambiguous dispatch
+
+A lost prompt response leaves `dispatchState: "unknown"` on the worker record and its request mapping. The bridge never retries that implicitly:
+
+1. `dsh_list_workers` (and the tool error) shows `dispatchState`, `requestId`, and `sessionId`.
+2. `dsh_abort({ worker })` or `dsh_abort({ request_id })` asks the Host to cancel a running turn when possible, clears the unknown state, and marks the key retryable. Clearing succeeds even if the Host exposes no cancel API.
+3. Retry with the same `request_id`. The bridge reuses the original session and sends exactly one new turn. `dsh_close` also clears unknown state when the worker is finished for good.
+
+An unknown key repeated without aborting is refused, so a lost response cannot silently become a duplicate turn. `retry: true` forces a fresh attempt when a previous attempt already settled.
 
 ### Model
 
@@ -290,7 +350,8 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## Reliability and recovery
 
-- Every prompt records its session and request ID before dispatch. A lost response is reported as an unknown outcome; inspect `dsh_list_workers` and the existing session before retrying. Explicit refusals restore the previous worker state and do not consume a new slot.
+- Every prompt records its session and request ID before dispatch. A lost response is reported as `dispatchState: "unknown"` with `requestId`/`sessionId`; repeated `request_id` calls are refused until `dsh_abort` clears it. Inspect `dsh_list_workers`, abort, then retry with the same key. Explicit refusals restore the previous worker state and do not consume a new slot.
+- `request_id` replays are persisted, so a restarted Host returns the stored result instead of sending the task twice. `dsh_close` clears unknown state as well.
 - Closing releases a slot. A follow-up can reopen the worker after capacity checks; a close during preparation prevents that pending prompt from being sent.
 - Cancelling `dsh_task` cancels its wait, not necessarily the Host's ongoing turn. Use `dsh_wait` to inspect the existing task rather than dispatching it again.
 - Result cursors cannot read assistant text before this bridge's first dispatch to the session. Later cursors can still revisit earlier bridge-dispatched results.
@@ -327,6 +388,7 @@ src/codex-hooks.js    Codex hook configuration
 panel/                local task dashboard
 src/http.js           loopback server, JSON-RPC, tool dispatch
 src/api.js            the bridge API the tools call
+src/idempotency.js    request-id normalization, fingerprint, replay pruning
 ```
 
 Tests cover the MCP contract, concurrent dispatch, questions, manual takeover, routing, cancellation, recovery, upgrades and port conflicts.

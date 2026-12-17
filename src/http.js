@@ -6,7 +6,7 @@ import { MAX_BODY_BYTES, PACKAGE_VERSION, PROTOCOL_VERSIONS } from './constants.
 import { requireTaskName } from './registry.js'
 import { BRIDGE_INSTRUCTIONS, ORCHESTRATOR } from './prompts.js'
 import { TOOLS } from './tools.js'
-import { errorResponse, ok, requireString, text } from './utils.js'
+import { errorResponse, ok, requireString, text, textCompact } from './utils.js'
 
 export function createBridgeServer({ api, token, host = '127.0.0.1', port, isReady = () => true }) {
   const handler = createHandler(api, token)
@@ -236,6 +236,8 @@ export async function callTool(id, params, api, signal) {
               model: typeof args.model === 'string' && args.model !== '' ? args.model : undefined,
               reasoningEffort:
                 typeof args.reasoningEffort === 'string' && args.reasoningEffort !== '' ? args.reasoningEffort : undefined,
+              requestId: args.request_id === undefined ? undefined : requireString(args.request_id, 'request_id'),
+              retry: args.retry === true,
             }),
           ),
         )
@@ -262,6 +264,12 @@ export async function callTool(id, params, api, signal) {
         const worker = requireString(args.worker, 'worker')
         return ok(id, text(await api.close({ worker })))
       }
+      case 'dsh_abort': {
+        const worker = args.worker === undefined ? undefined : requireString(args.worker, 'worker')
+        const requestId = args.request_id === undefined ? undefined : requireString(args.request_id, 'request_id')
+        if (worker === undefined && requestId === undefined) throw new Error('name a worker or a request_id')
+        return ok(id, text(await api.abort({ worker, requestId, cancel: args.cancel !== false })))
+      }
       case 'dsh_answer': {
         const worker = requireString(args.worker, 'worker')
         if (!Array.isArray(args.answers) || args.answers.length === 0) throw new Error('answers must be a non-empty array')
@@ -276,8 +284,10 @@ export async function callTool(id, params, api, signal) {
         })
         return ok(id, text(await api.answer({ worker, answers })))
       }
-      case 'dsh_list_workers':
-        return ok(id, text(await api.listWorkers(args)))
+      case 'dsh_list_workers': {
+        const includeText = args.include_text !== false
+        return ok(id, includeText ? text(await api.listWorkers(args)) : textCompact(await api.listWorkers(args)))
+      }
       case 'dsh_wait': {
         if (!Array.isArray(args.targets) || args.targets.length === 0) throw new Error('targets must be a non-empty array')
         const targets = args.targets.map((target, index) => requireString(target, `targets[${index}]`))
@@ -311,6 +321,8 @@ export async function callTool(id, params, api, signal) {
                 typeof args.reasoningEffort === 'string' && args.reasoningEffort !== '' ? args.reasoningEffort : undefined,
               timeoutSeconds,
               signal,
+              requestId: args.request_id === undefined ? undefined : requireString(args.request_id, 'request_id'),
+              retry: args.retry === true,
             }),
           ),
         )
@@ -336,7 +348,14 @@ export async function callTool(id, params, api, signal) {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return ok(id, { content: [{ type: 'text', text: message }], isError: true })
+    const detail = {}
+    if (typeof error?.dispatchState === 'string') detail.dispatchState = error.dispatchState
+    if (typeof error?.requestId === 'string') detail.requestId = error.requestId
+    if (typeof error?.sessionId === 'string') detail.sessionId = error.sessionId
+    if (typeof error?.operationId === 'string') detail.operationId = error.operationId
+    if (typeof error?.worker === 'string') detail.worker = error.worker
+    const suffix = Object.keys(detail).length === 0 ? '' : `\n\n${JSON.stringify(detail)}`
+    return ok(id, { content: [{ type: 'text', text: `${message}${suffix}` }], isError: true, ...(Object.keys(detail).length === 0 ? {} : { structuredContent: detail }) })
   }
 }
 

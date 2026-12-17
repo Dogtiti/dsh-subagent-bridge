@@ -7,13 +7,14 @@ import { PACKAGE_VERSION } from '../src/constants.js'
 // Required fields carry a bang. Keep the baseline independent of TOOLS.
 const contract = {
   dsh_task:
-    'agentPreset budget cwd isolation mode model prompt! reasoningEffort sessionId team timeoutSeconds type workspace',
+    'agentPreset budget cwd isolation mode model prompt! reasoningEffort request_id retry sessionId team timeoutSeconds type workspace',
   dsh_spawn:
-    'agentPreset budget cwd fork_turns from isolation message! mode model reasoningEffort task_name! team type workspace',
+    'agentPreset budget cwd fork_turns from isolation message! mode model reasoningEffort request_id retry task_name! team type workspace',
   dsh_followup: 'budget message! mode model reasoningEffort type worker!',
   dsh_close: 'worker!',
   dsh_answer: 'answers! worker!',
-  dsh_list_workers: 'includeResults limit offset root status',
+  dsh_abort: 'cancel request_id worker',
+  dsh_list_workers: 'includeResults include_text limit offset root status',
   dsh_dispatch: 'mode sessionId! text!',
   dsh_wait: 'targets! timeoutMs',
   dsh_read_result: 'sessionId! sinceSeq! waitSeconds',

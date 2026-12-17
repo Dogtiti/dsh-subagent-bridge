@@ -42,6 +42,16 @@ export const TOOLS = [
             'Enable DSH Team mode for this worker before its first message, so it gets the shared task board and teammate tools. Requires a Host that composes @deepseek-ai/dsh-agent-team. Omit for the Host default (Team off).',
         },
         timeoutSeconds: { type: 'number', description: 'How long to wait for the turn to finish. Default and maximum 240.' },
+        request_id: {
+          type: 'string',
+          description:
+            'Optional client idempotency key. Repeating the same key with the same arguments returns the same task/session (and its stored answer) without sending a second turn; reusing it for different arguments is rejected. The response echoes it as requestId.',
+        },
+        retry: {
+          type: 'boolean',
+          description:
+            'Explicitly retry an existing request_id after dsh_abort, or force a fresh attempt for a completed/unknown one. Without it, a repeated key is replayed or refused, never silently dispatched twice.',
+        },
       },
       required: ['prompt'],
       additionalProperties: false,
@@ -87,6 +97,16 @@ export const TOOLS = [
         },
 
         reasoningEffort: { type: 'string', description: 'Reasoning level for `model`, when that model offers levels.' },
+        request_id: {
+          type: 'string',
+          description:
+            'Optional client idempotency key. Repeating the same key with the same arguments returns the same task_name/sessionId without sending a second turn; reusing it for different arguments is rejected. The response echoes it as requestId.',
+        },
+        retry: {
+          type: 'boolean',
+          description:
+            'Explicitly retry an existing request_id after dsh_abort, or force a fresh attempt for a completed/unknown one. Without it, a repeated key is replayed or refused, never silently dispatched twice.',
+        },
       },
       required: ['task_name', 'message'],
       additionalProperties: false,
@@ -129,6 +149,23 @@ export const TOOLS = [
     },
   },
   {
+    name: 'dsh_abort',
+    description:
+      'Abort a worker whose dispatch outcome is unknown (or whose turn is still running), clear the uncertain dispatch state, and unlock an explicit retry with the same request_id. This is the recovery path after a lost prompt response; it never deletes the session. dsh_close also clears unknown state when the worker is finished for good.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worker: { type: 'string', description: 'task_name or session id. Optional when request_id is given.' },
+        request_id: { type: 'string', description: 'The request_id carried by the uncertain dispatch.' },
+        cancel: {
+          type: 'boolean',
+          description: 'Ask the Host to cancel a running turn (default true). Clearing the dispatch state succeeds even when the Host exposes no cancel API.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'dsh_answer',
     description:
       'Answer a question a worker is blocked on (ask_user_question) on the user behalf. dsh_wait reports such a question as pendingQuestion; every question id in it must appear exactly once in answers.',
@@ -161,8 +198,18 @@ export const TOOLS = [
   },
   {
     name: 'dsh_list_workers',
-    description: 'List the workers this bridge started, with their task_name, session id, and live status.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description:
+      'List the workers this bridge started, with their task_name, session id, requestId, and live status. Pass include_text:false for automation: final answer text is omitted, fields are bounded, and the default page size increases from 50 to 200.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        include_text: {
+          type: 'boolean',
+          description: 'Include final answer text (default true, kept for compatibility). false returns a compact bounded list without answer text.',
+        },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: 'dsh_dispatch',
@@ -186,7 +233,7 @@ export const TOOLS = [
   {
     name: 'dsh_wait',
     description:
-      'Wait until any of the given workers reaches a final state, then return per-worker status. A finished worker carries its final answer only. Long waits beat polling: pass timeoutMs: 240000, and when the reply still lists "running" workers, call this again instead of ending the turn.',
+      'Wait until any of the given workers reaches a final state, then return per-worker status. A finished worker carries its final answer only. Each report includes a usage block: tokens/tokenUsage, toolCalls, turns and durationMs, with usageSource "dsh"; when DSH reports no token usage the fields are null and usageSource is "unavailable". Long waits beat polling: pass timeoutMs: 240000, and when the reply still lists "running" workers, call this again instead of ending the turn.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -241,7 +288,7 @@ const schema = (properties, required = []) => ({ type: 'object', properties, req
 for (const tool of TOOLS) {
   if (['dsh_spawn', 'dsh_task', 'dsh_followup'].includes(tool.name)) Object.assign(tool.inputSchema.properties, route)
   if (['dsh_spawn', 'dsh_task'].includes(tool.name)) tool.inputSchema.properties.isolation = isolation
-  if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ root: string, status: string, offset: number, limit: number, includeResults: bool })
+  if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ ...tool.inputSchema.properties, root: string, status: string, offset: number, limit: number, includeResults: bool })
 }
 const tasks = { type: 'array', minItems: 1, maxItems: 24, items: schema({
   name: string, type: string, message: string, model: string, reasoningEffort: string, dependsOn: strings,

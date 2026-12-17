@@ -93,6 +93,7 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
     : op.chargeUntil
   const checks = new Map()
   let producedWork = false
+  let toolCalls = 0, turns = 0
   const usage = {}
   let text = '',
     cost = 0,
@@ -112,6 +113,8 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
     if (label) logs.push({ seq: e.seq, event: e.type, label: String(label).slice(0, 120), step: e.data?.step })
     if (boundary != null && e.seq > boundary) continue
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
+    if (e.type === 'tool/call') toolCalls++
+    if (e.type === 'turn/start') turns++
     observeCheck(checks, e)
     if (e.type !== 'assistant/message') continue
     const blocks = e.data?.message?.content
@@ -123,7 +126,7 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
         .trim()
       if (message) text = message
     }
-    const u = e.data?.usage
+    const u = e.data?.usage ?? e.data?.tokenUsage ?? e.usage
     const price = estimate(settings, model, u)
     if (price === null) priced = false
     else cost += price
@@ -137,6 +140,8 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
   op.checks = observed.slice(-40).map(c => ({ ...c }))
   op.model = model
+  op.toolCalls = toolCalls
+  op.turns = turns
   op.usage = Object.keys(usage).length ? usage : undefined
   op.estimatedCost = priced && op.usage ? cost : null
   op.currency = settings.currency ?? 'USD'

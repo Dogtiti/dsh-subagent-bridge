@@ -25,6 +25,7 @@ export function beginOperation(state, input) {
   const operation = {
     operationId: `op-${randomUUID()}`,
     requestId: input.requestId,
+    ...(input.promptRequestId === undefined ? {} : { promptRequestId: input.promptRequestId }),
     sessionId: input.sessionId,
     kind: input.kind,
     mode: input.mode,
@@ -84,6 +85,63 @@ export function sumUsage(ctx, sessionId, fromSeq, toSeq) {
 }
 
 /**
+ * The usage shape every terminal result reports.
+ *
+ * DSH exposes token counters on `assistant/message` events and tool/turn events in the
+ * session log. When no token counter exists the block still exists, with explicit `null`s
+ * and `usageSource: "unavailable"`, so a consumer never has to guess whether a missing
+ * number means zero or "not reported".
+ * @param ctx - Host context.
+ * @param sessionId - session to read.
+ * @param fromSeq - first sequence to include (exclusive).
+ * @param toSeq - last sequence to include, when known.
+ * @param durationMs - bridge-measured wall time for the dispatch, when known.
+ * @returns the normalized usage block.
+ */
+export function usageBlock(ctx, sessionId, fromSeq, toSeq, durationMs) {
+  const duration = Number.isFinite(durationMs) ? durationMs : null
+  const unknown = {
+    tokens: null,
+    tokenUsage: null,
+    toolCalls: null,
+    turns: null,
+    durationMs: duration,
+    usageSource: 'unavailable',
+  }
+  const session = ctx.get('sessions')?.get?.(sessionId)
+  if (session === undefined || session === null) return unknown
+  const tokens = {}
+  let toolCalls = 0
+  let turns = 0
+  let seenUsage = false
+  for (const event of session.snapshotEvents()) {
+    const seq = Number(event.seq)
+    if (seq <= fromSeq) continue
+    if (toSeq !== undefined && seq > toSeq) continue
+    if (event.type === 'tool/call') toolCalls += 1
+    if (event.type === 'turn/start') turns += 1
+    /* Providers have used both spellings; accept either without double counting. */
+    const usage = event.data?.usage ?? event.data?.tokenUsage ?? event.usage
+    if (usage === undefined || usage === null || typeof usage !== 'object') continue
+    for (const [key, value] of Object.entries(usage)) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue
+      tokens[key] = (tokens[key] ?? 0) + value
+      seenUsage = true
+    }
+  }
+  if (!seenUsage) return unknown
+  return {
+    ...tokens,
+    tokens,
+    tokenUsage: tokens,
+    toolCalls,
+    turns,
+    durationMs: duration,
+    usageSource: 'dsh',
+  }
+}
+
+/**
  * The provider and model the session actually used inside a window.
  * @param ctx - Host context.
  * @param sessionId - session to read.
@@ -113,7 +171,11 @@ export function operationReport(operation) {
   if (operation === undefined) return undefined
   return {
     operationId: operation.operationId,
-    requestId: operation.requestId,
+    requestId: operation.clientKey ?? operation.requestId,
+    ...(operation.clientKey && operation.clientKey !== operation.requestId && { promptRequestId: operation.requestId }),
+    ...(operation.promptRequestId === undefined || operation.promptRequestId === operation.requestId
+      ? {}
+      : { promptRequestId: operation.promptRequestId }),
     seqStart: operation.seqStart,
     ...(operation.workflowId && { workflowId: operation.workflowId }),
     ...(operation.failedChecks && { failedChecks: true }),
@@ -130,6 +192,13 @@ export function operationReport(operation) {
     ...(operation.seqEnd === undefined ? {} : { seqEnd: operation.seqEnd }),
     ...(operation.durationMs === undefined ? {} : { durationMs: operation.durationMs }),
     ...(operation.model === undefined ? {} : { model: operation.model }),
-    ...(operation.usage === undefined ? {} : { usage: operation.usage }),
+    usage: {
+      ...operation.usage,
+      tokens: operation.usage ?? null, tokenUsage: operation.usage ?? null,
+      toolCalls: operation.usage ? operation.toolCalls ?? null : null,
+      turns: operation.usage ? operation.turns ?? null : null,
+      durationMs: operation.durationMs ?? null,
+      usageSource: operation.usage ? 'dsh' : 'unavailable',
+    },
   }
 }

@@ -7,7 +7,8 @@ import { workflows } from './workflows.js'
 import { randomUUID } from 'node:crypto'
 import { MAX_BLOCKING_SECONDS, MAX_WAIT_SECONDS } from './constants.js'
 import { takeDispatchSlot } from './guards.js'
-import { beginOperation, finishOperation, operationReport } from './operations.js'
+import { cloneJson, normalizeRequestId, requestFingerprint } from './idempotency.js'
+import { beginOperation, finishOperation, operationReport, usageBlock } from './operations.js'
 import { withAssumptionPolicy } from './policy.js'
 import { askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
@@ -23,9 +24,17 @@ function createRequest(cwd, agentPreset) {
   return request
 }
 
+/** Shorten a string for a bounded list row. */
+function bounded(value, max) {
+  const string = String(value ?? '')
+  return string.length <= max ? string : `${string.slice(0, max - 1)}…`
+}
+
 export function createApi(ctx, state, settings) {
   /* Callers may hand in a bare bookkeeping object; fill in what the api needs. */
   state.dispatched = state.dispatched ?? new Set()
+  state.requests ??= new Map()
+  state.inflightRequests ??= new Map()
   state.owned ??= new Set()
   state.baseline = state.baseline ?? new Map()
   state.readFloor ??= new Map()
@@ -132,7 +141,11 @@ export function createApi(ctx, state, settings) {
     if (flow?.budget != null && estimate(settings, selection, { inputTokens: 1, outputTokens: 1 }) == null) {
       throw new Error('Workflow budget requires prices for every selected model')
     }
-    const operation = beginOperation(state, { sessionId, requestId: randomUUID(), kind, mode, seqStart: before })
+    const operation = beginOperation(state, { sessionId, requestId: options.promptId ?? randomUUID(), kind, mode, seqStart: before })
+    if (options.clientKey) {
+      operation.clientKey = options.clientKey
+      Object.assign(state.requests.get(options.clientKey), { sessionId, taskName: record.taskName, operationId: operation.operationId })
+    }
     operation.status = 'dispatching'
     operation.queued = !!prior && !prior.endedAt
     Object.assign(operation, {
@@ -157,7 +170,7 @@ export function createApi(ctx, state, settings) {
     if (Number.isFinite(budget)) operation.budget = budget
     delete record.outcome
     delete record.dispatchError
-    Object.assign(record, { requestId: operation.requestId, operationId: operation.operationId, dispatchState: 'dispatching', updatedAt: Date.now() })
+    Object.assign(record, { requestId: operation.clientKey ?? operation.requestId, operationId: operation.operationId, dispatchState: 'dispatching', updatedAt: Date.now() })
     record.createdByBridge = true
     state.owned.add(sessionId)
     state.workers.set(record.taskName, record)
@@ -197,7 +210,9 @@ export function createApi(ctx, state, settings) {
       releaseQuestions(state, operation)
       refresh(ctx, state, settings, operation, state.earlyEnds?.get(operation))
       await saveWorkers(settings, state)
-      return new Error(`dispatch outcome is unknown for session ${sessionId}, request ${operation.requestId}; inspect it before retrying: ${record.dispatchError}`)
+      const failure = new Error(`dispatch outcome is unknown for session ${sessionId}, request ${operation.requestId}; inspect it before retrying: ${record.dispatchError}`)
+      return Object.assign(failure, { dispatchState: 'unknown', sessionId, operationId: operation.operationId,
+        requestId: operation.clientKey ?? operation.requestId })
     }
     const accepted = (result) => {
       if (result?.accepted === false) rollback()
@@ -226,7 +241,236 @@ export function createApi(ctx, state, settings) {
     return { operation, rollback, unknown, accepted, checkActive }
   }
 
+
+  /**
+   * Run a dispatch behind a client request id.
+   *
+   * The key mapping is created before the first await, so two concurrent calls with the same
+   * key join one in-flight attempt instead of opening two turns. A completed attempt is
+   * replayed from the persisted response; an ambiguous one is not retried implicitly.
+   */
+  const idempotent = async (kind, key, fingerprint, retry, run) => {
+    const existing = state.requests.get(key)
+    if (existing !== undefined) {
+      if (existing.kind !== kind || existing.fingerprint !== fingerprint) {
+        const conflict = new Error(
+          `request_id conflict: ${JSON.stringify(key)} was already used for a different ${existing.kind} payload; ` +
+            'use a new request_id, or clear an uncertain attempt with dsh_abort before retrying the same one',
+        )
+        conflict.code = 'REQUEST_ID_CONFLICT'
+        conflict.requestId = key
+        throw conflict
+      }
+      if (existing.status === 'dispatching') {
+        const inflight = state.inflightRequests.get(key)
+        if (inflight !== undefined) {
+          if (retry) throw new Error(`request_id ${JSON.stringify(key)} is still in flight; wait for its result before retrying`)
+          const result = await inflight
+          return { ...cloneJson(result), requestId: key, idempotent: true, replayed: true }
+        }
+        if (!retry) throw unknownReplay(existing)
+      } else if (existing.status === 'unknown' && !retry) {
+        throw unknownReplay(existing)
+      } else if (existing.status !== 'aborted' && existing.status !== 'unknown' && !retry) {
+        return replay(existing)
+      }
+    }
+    const previous = existing === undefined ? undefined : {
+      operationId: existing.operationId,
+      taskName: existing.taskName,
+      status: existing.status,
+      response: existing.response,
+      sessionId: existing.sessionId,
+      dispatchState: existing.dispatchState,
+      dispatchError: existing.dispatchError,
+      updatedAt: existing.updatedAt,
+      attempts: existing.attempts,
+    }
+    const request = existing ?? {
+      requestId: key,
+      kind,
+      fingerprint,
+      createdAt: Date.now(),
+    }
+    Object.assign(request, {
+      kind,
+      fingerprint,
+      status: 'dispatching',
+      updatedAt: Date.now(),
+      attempts: Number(request.attempts ?? 0) + 1,
+    })
+    delete request.dispatchState
+    delete request.dispatchError
+    state.requests.set(key, request)
+
+    const attempt = (async () => {
+      try {
+        const result = await run({
+          retrySessionId: existing?.sessionId,
+          reopen: previous?.status === 'aborted' || previous?.status === 'unknown',
+          firstAttempt: existing === undefined,
+        })
+        const response = { ...result, requestId: key }
+        request.sessionId = typeof response.sessionId === 'string' ? response.sessionId : request.sessionId
+        request.taskName = typeof response.task_name === 'string' ? response.task_name : request.taskName
+        request.operationId = typeof response.operationId === 'string' ? response.operationId : request.operationId
+        request.status = kind === 'spawn'
+          ? response.accepted === true ? 'accepted' : 'not-accepted'
+          : typeof response.status === 'string' ? response.status : response.accepted === true ? 'accepted' : 'not-accepted'
+        request.updatedAt = Date.now()
+        request.response = cloneJson(response)
+        await saveWorkers(settings, state)
+        return response
+      } catch (error) {
+        if (error?.dispatchState === 'unknown') {
+          request.status = 'unknown'
+          request.dispatchState = 'unknown'
+          request.sessionId = typeof error.sessionId === 'string' ? error.sessionId : request.sessionId
+          request.operationId = typeof error.operationId === 'string' ? error.operationId : request.operationId
+          request.dispatchError = bounded(error.message, 240)
+          request.updatedAt = Date.now()
+          delete request.response
+        } else if (previous === undefined) {
+          state.requests.delete(key)
+        } else {
+          Object.assign(request, previous)
+          request.updatedAt = Date.now()
+        }
+        await saveWorkers(settings, state)
+        throw error
+      }
+    })()
+
+    state.inflightRequests.set(key, attempt)
+    try {
+      return await attempt
+    } finally {
+      state.inflightRequests.delete(key)
+    }
+  }
+
+  const replay = (request) => {
+    const stored = request.response
+    if (stored === undefined || stored === null) throw unknownReplay(request)
+    return {
+      ...cloneJson(stored),
+      requestId: request.requestId,
+      ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
+      idempotent: true,
+      replayed: true,
+    }
+  }
+
+  const unknownReplay = (request) => {
+    const failure = new Error(
+      `request_id ${JSON.stringify(request.requestId)} refers to a dispatch with unknown outcome; ` +
+        'the bridge will not send it twice. Inspect it with dsh_list_workers, clear it with dsh_abort, then retry with the same request_id ' +
+        '(or pass retry:true to force a new attempt).',
+    )
+    failure.code = 'DISPATCH_UNKNOWN'
+    failure.dispatchState = 'unknown'
+    failure.requestId = request.requestId
+    failure.sessionId = request.sessionId
+    return failure
+  }
+
+  const clearUnknown = (record, requestKey) => {
+    if (record === undefined && requestKey === undefined) return false
+    let cleared = false
+    if (record !== undefined) {
+      const uncertain = record.dispatchState === 'unknown' || record.dispatchState === 'dispatching'
+      if (uncertain) {
+        const operation = record.operationId === undefined ? undefined : state.operations?.get(record.operationId)
+        if (operation !== undefined) finishOperation(operation, { status: 'aborted' })
+        delete record.dispatchState
+        delete record.dispatchError
+        delete record.outcome
+        record.updatedAt = Date.now()
+        record.recoveredAt = Date.now()
+        cleared = true
+      }
+    }
+    for (const request of state.requests.values()) {
+      if (request.status !== 'dispatching' && request.status !== 'unknown') continue
+      if (state.inflightRequests.has(request.requestId)) continue
+      if (record && request.operationId && record.operationId !== request.operationId) continue
+      if (requestKey !== undefined && request.requestId !== requestKey) {
+        if (record === undefined || request.sessionId !== record.sessionId) continue
+      } else if (requestKey === undefined && record !== undefined && request.sessionId !== record.sessionId && request.requestId !== record.requestId) {
+        continue
+      }
+      request.status = 'aborted'
+      request.dispatchState = 'cleared'
+      request.dispatchError = undefined
+      request.updatedAt = Date.now()
+      delete request.response
+      cleared = true
+    }
+    return cleared
+  }
+
+  const abortImpl = async ({ worker, requestId, cancel }) => {
+    let target
+    if (worker !== undefined) {
+      target = resolveWorker(state, worker)
+      if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
+    } else if (requestId !== undefined) {
+      const key = normalizeRequestId(requestId)
+      const request = state.requests.get(key)
+      if (request === undefined) throw new Error(`unknown request_id ${JSON.stringify(key)}`)
+      target = resolveWorker(state, request.sessionId) ?? { sessionId: request.sessionId }
+    } else {
+      throw new Error('name a worker or a request_id')
+    }
+    const sessionId = target.sessionId
+    const record = target.record ?? [...state.workers.values()].find((candidate) => candidate.sessionId === sessionId)
+    const request = requestId === undefined ? undefined : state.requests.get(normalizeRequestId(requestId))
+    if (requestId !== undefined && (!request || request.sessionId !== sessionId ||
+        (record && request.operationId && record.operationId !== request.operationId)))
+      throw new Error('Request does not match the current worker operation')
+    if (state.pendingDispatch.has(sessionId)) throw new Error('Dispatch still in flight')
+    protectWorkflow(record)
+    const wasUnknown = record?.dispatchState === 'unknown' || record?.dispatchState === 'dispatching' ||
+      request?.status === 'unknown' || request?.status === 'dispatching'
+    let cancelled = false
+    let cancelError
+    const running = ctx.get('agents')?.get?.(sessionId)?.status === 'running'
+    if (cancel !== false && running && record) {
+      requireOwned(sessionId)
+      try {
+        cancelled = (await api.cancel({ operationId: record.operationId })).accepted
+      } catch (error) {
+        cancelError = String(error?.message ?? error)
+      }
+    }
+    const cleared = clearUnknown(record, requestId === undefined ? undefined : normalizeRequestId(requestId))
+    if (record !== undefined || cleared) await saveWorkers(settings, state)
+    return {
+      worker: target.taskName ?? sessionId,
+      sessionId,
+      status: record?.status ?? 'open',
+      dispatchState: cleared ? 'cleared' : record?.dispatchState ?? 'none',
+      cleared,
+      ...(wasUnknown ? { recovered: true } : {}),
+      cancelled,
+      ...(cancelError === undefined ? {} : { cancelError }),
+      ...(record?.requestId === undefined ? {} : { requestId: record.requestId }),
+    }
+  }
+
+  const dispatchOnce = (kind, args, run) => {
+    const raw = args.requestId ?? args.request_id
+    if (raw === undefined) return run(args)
+    const key = normalizeRequestId(raw)
+    return idempotent(kind, key, requestFingerprint(kind, args), args.retry === true, context =>
+      run({ ...args, clientKey: key, promptId: context.firstAttempt ? key : randomUUID(),
+        retrySessionId: context.retrySessionId, reopen: context.reopen }))
+  }
+
   const api = {
+    abort: abortImpl,
+    spawn: args => dispatchOnce('spawn', args, api.spawnImpl),
+    task: args => dispatchOnce('task', args, api.taskImpl),
     ...management(ctx, state, settings),
     codexHooks: codexHooks(settings, state),
     async listSessions() {
@@ -252,10 +496,16 @@ export function createApi(ctx, state, settings) {
       })
     },
 
-    async spawn({ taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team, type, budget, isolation, workflowId }) {
+    async spawnImpl({ clientKey, promptId, retrySessionId, taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team, type, budget, isolation, workflowId }) {
       checkBudget(state, settings, budget)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
+      if (retrySessionId) {
+        const target = resolveWorker(state, retrySessionId)
+        if (target?.record?.taskName !== taskName) throw new Error('Original worker unavailable')
+        const result = await api.followup({ worker: taskName, message, model, reasoningEffort, mode, type, budget, clientKey, promptId })
+        return { ...result, task_name: taskName, fork_turns: forkTurns }
+      }
       state.reserved ??= new Map()
       if (state.workers.has(taskName) || state.reserved.has(taskName)) throw new Error(`task_name ${JSON.stringify(taskName)} is already in use`)
       const root = typeof cwd === 'string' && cwd !== '' ? cwd : forkTurns === 'all' ? `fork:${String(from)}` : '(default)'
@@ -285,7 +535,7 @@ export function createApi(ctx, state, settings) {
         const record = newRecord(sessionId, root, taskName, true)
         if (tree) record.worktree = tree
         if (workflowId) record.workflowId = workflowId
-        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
+        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { clientKey, promptId, type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
         /* The registry now holds the slot; do not count the reservation twice. */
         state.reserved.delete(taskName)
         await saveWorkers(settings, state)
@@ -320,7 +570,7 @@ export function createApi(ctx, state, settings) {
       }
     },
 
-    async followup({ worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }) {
+    async followup({ clientKey, promptId, worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }) {
       checkBudget(state, settings, budget)
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
@@ -343,7 +593,7 @@ export function createApi(ctx, state, settings) {
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
         const before = Number(sessions()?.get?.(target.sessionId)?.seq ?? 0)
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
-        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
+        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { clientKey, promptId, type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
         await saveWorkers(settings, state)
         transaction.checkActive()
         if (record.status === 'closed') {
@@ -378,18 +628,20 @@ export function createApi(ctx, state, settings) {
     async close({ worker }) {
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
+      let cleared = false
       if (target.record !== undefined) {
         checkQuestions(target.sessionId)
         state.questionAnswerers?.get(target.sessionId)?.()
         state.questionAnswerers?.delete(target.sessionId)
+        if (!target.record.workflowId && !state.pendingDispatch.has(target.sessionId)) cleared = clearUnknown(target.record)
         target.record.status = 'closed'
         target.record.updatedAt = Date.now()
         await saveWorkers(settings, state)
       }
-      return { worker: target.taskName ?? target.sessionId, sessionId: target.sessionId, status: 'closed' }
+      return { worker: target.taskName ?? target.sessionId, sessionId: target.sessionId, status: 'closed', ...(cleared && { dispatchState: 'cleared' }) }
     },
 
-    async task({ prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }) {
+    async taskImpl({ clientKey, promptId, retrySessionId, reopen, prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }) {
       checkBudget(state, settings, budget)
       if (isolation === 'worktree' && sessionId) throw new Error('Isolation requires a new session')
       const service = controller()
@@ -400,7 +652,7 @@ export function createApi(ctx, state, settings) {
       takeDispatchSlot(state, settings)
       const started = Date.now()
       let placed
-      let targetId = sessionId, tree, plan, admissionAttempted
+      let targetId = retrySessionId ?? sessionId, tree, plan, admissionAttempted
       const created = targetId === undefined
       if (created) {
         plan = await prepareRoute(ctx, state, settings, cwd || '(default)', { type, model, reasoningEffort, remaining: retry?.remaining })
@@ -424,6 +676,7 @@ export function createApi(ctx, state, settings) {
       let transaction, before, finished, accepted
       const waitController = new AbortController()
       try {
+        if (reopen && retrySessionId && record.status === 'closed') record.status = 'open'
         if (record.status === 'closed') throw new Error('that worker is closed; reopen it with dsh_followup')
         if (needsSlot(record, settings)) {
           assertCapacity(state, settings)
@@ -438,7 +691,7 @@ export function createApi(ctx, state, settings) {
         const turnBefore = lastTurn(ctx, targetId)
         const waitAfter = deliveryMode === 'steer' ? Math.max(0, turnBefore - 1) : turnBefore
         before = Number(sessions()?.get?.(targetId)?.seq ?? 0)
-        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing }, { type, appliedModel, remaining, skippedModels, budget, retry })
+        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing }, { clientKey, promptId, type, appliedModel, remaining, skippedModels, budget, retry })
         await saveWorkers(settings, state)
         transaction.checkActive()
         if (signal?.aborted || record.status === 'closed') {
@@ -667,6 +920,8 @@ export function createApi(ctx, state, settings) {
             windows.push([op.readFrom ?? op.seqStart, op.seqEnd ?? Infinity])
         }
         const snapshot = readOnce(ctx, sessionId, sinceSeq, settings, windows)
+        const latest = state.operations.get(resolveWorker(state, sessionId)?.record?.operationId)
+        snapshot.usage = operationReport(latest)?.usage ?? usageBlock(ctx, sessionId, 0, 0, null)
         const waitedMs = Date.now() - started
         if (snapshot.text !== '' || (!snapshot.running && Number(snapshot.lastSeq) > sinceSeq)) {
           return { ...snapshot, timedOut: false, waitedMs }

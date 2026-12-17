@@ -24,6 +24,14 @@ export const MAX_BLOCKING_SECONDS = 240
 
 export const MAX_PERSISTED_WORKERS = 200
 
+/** Client request-id mappings kept on disk; the oldest settle first. */
+
+export const MAX_REQUEST_RECORDS = 200
+
+/** Longest accepted `request_id` client key. */
+
+export const MAX_REQUEST_ID_CHARS = 200
+
 /** Largest result body returned from one session read. */
 
 export const MAX_RESULT_CHARS = 20000
