@@ -62,7 +62,8 @@ export function apply(ctx, config = {}) {
 }
 
 export { createApi } from './src/api.js'
+export { normalizeRequestId, requestFingerprint } from './src/idempotency.js'
 export { createBridgeServer, handleJsonRpc } from './src/http.js'
 export { pendingQuestion } from './src/questions.js'
-export { operationReport, sumUsage } from './src/operations.js'
+export { operationReport, sumUsage, usageBlock } from './src/operations.js'
 export { saveWorkers, loadWorkers } from './src/registry.js'

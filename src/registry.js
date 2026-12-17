@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { MAX_PERSISTED_WORKERS } from './constants.js'
+import { MAX_PERSISTED_WORKERS, MAX_REQUEST_RECORDS } from './constants.js'
+import { pruneRequestRecords } from './idempotency.js'
 import { MAX_OPERATIONS } from './operations.js'
 
 function prune(state, settings) {
@@ -46,6 +47,7 @@ export function saveWorkers(settings, state) {
   if (state.disposed || state.registryError) return Promise.resolve()
   prune(state, settings)
   if (typeof settings.workersFile !== 'string' || settings.workersFile === '') return Promise.resolve()
+  pruneRequestRecords(state, MAX_REQUEST_RECORDS)
   const payload = JSON.stringify({
     operations: [...(state.operations?.values() ?? [])],
     daily: state.daily,
@@ -57,6 +59,7 @@ export function saveWorkers(settings, state) {
     workers: [...state.workers.values()],
     baselines: Object.fromEntries(state.baseline ?? new Map()),
     readFloors: Object.fromEntries(state.readFloor ?? new Map()),
+    requests: [...(state.requests ?? new Map()).values()],
   }, null, 2) + '\n'
   const write = async () => {
     /* Write beside the target and rename: a crash mid-write must not leave a truncated
@@ -163,6 +166,30 @@ export async function loadWorkers(settings, state) {
   for (const [sessionId, seq] of Object.entries(parsed?.readFloors ?? {})) {
     const value = Number(seq)
     if (Number.isFinite(value) && value >= 0) state.readFloor.set(sessionId, value)
+  }
+  state.requests ??= new Map()
+  for (const entry of Array.isArray(parsed?.requests) ? parsed.requests : []) {
+    if (typeof entry?.requestId !== 'string' || entry.requestId === '') continue
+    if (typeof entry?.fingerprint !== 'string') continue
+    if (entry.kind !== 'task' && entry.kind !== 'spawn') continue
+    /* A process that died mid-dispatch left no proof the Host accepted it: surface the
+     * attempt as unknown and let dsh_abort unlock an explicit retry. */
+    const interrupted = entry.status === 'dispatching'
+    state.requests.set(entry.requestId, {
+      requestId: entry.requestId,
+      kind: entry.kind,
+      fingerprint: entry.fingerprint,
+      status: interrupted ? 'unknown' : typeof entry.status === 'string' ? entry.status : 'unknown',
+      ...(typeof entry.sessionId === 'string' ? { sessionId: entry.sessionId } : {}),
+      ...(typeof entry.taskName === 'string' ? { taskName: entry.taskName } : {}),
+      ...(typeof entry.operationId === 'string' ? { operationId: entry.operationId } : {}),
+      ...(interrupted || entry.dispatchState === 'unknown' ? { dispatchState: 'unknown' } : {}),
+      ...(typeof entry.dispatchError === 'string' ? { dispatchError: entry.dispatchError } : {}),
+      createdAt: Number(entry.createdAt ?? Date.now()),
+      updatedAt: Number(entry.updatedAt ?? Date.now()),
+      attempts: Number.isInteger(entry.attempts) ? entry.attempts : 1,
+      ...(entry.response !== null && typeof entry.response === 'object' ? { response: entry.response } : {}),
+    })
   }
   // Upgrade retained rc.2 receipts before admitting more budgeted work.
   for (const flow of state.workflows.values()) {

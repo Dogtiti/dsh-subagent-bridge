@@ -27,6 +27,10 @@
 
 - **一次调用，一个答案。** `dsh_task` 开会话、投递消息、阻塞到这一轮结束，只返回最终的助手文本。
 - **并行 worker。** `dsh_spawn` 立即返回；`dsh_wait` 阻塞到其中任意一个到达终态。
+- **幂等派发。** 客户端 `request_id` 让重试返回同一个 task/会话，而不是重复发一轮。
+- **面向自动化的列表。** `dsh_list_workers({ include_text: false })` 返回有界字段，200 个 worker 仍小于 64 KB。
+- **诚实的用量。** DSH 提供 token 用量时如实返回；不提供时显式 null 并标记 `usageSource: "unavailable"`。
+- **可恢复的歧义。** `dispatchState` 加 `dsh_abort` 清理丢失的派发，并解锁显式重试。
 - **按次指定模型与项目。** 把 worker 钉在 `provider/model` 上、归入指定项目，且不改动 profile 默认值。
 - **排队或插话。** 由调用方决定后续消息是等当前回合，还是插进当前回合。
 - **默认无人值守。** worker 被告知采用合理默认继续，而不是停下来提问。
@@ -98,13 +102,14 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_batch` | 按依赖关系和文件归属调度任务 |
 | `dsh_status` / `dsh_result` / `dsh_logs` | 查看进度、结果和事件 |
 | `dsh_cancel` / `dsh_worktree` / `dsh_usage` | 请求取消、检查隔离变更、汇总费用 |
-| `dsh_task` | 同步派活：开会话、投递、阻塞到回合结束，返回最终回答，外加 `operationId`、`requestId`、`usage` 和实际使用的模型 |
-| `dsh_spawn` | 异步派活：立刻返回 `task_name` + `sessionId` |
+| `dsh_task` | 同步派活：开会话、投递、阻塞到回合结束，返回最终回答，外加 `operationId`、`requestId`、`usage` 和实际使用的模型；支持 `request_id`/`retry` |
+| `dsh_spawn` | 异步派活：立刻返回 `task_name` + `sessionId`；支持 `request_id`/`retry` |
 | `dsh_followup` | 在已有 worker 上再派一轮，复用其上下文 |
-| `dsh_wait` | 一次等多个 worker，任一到达终态即返回 |
-| `dsh_close` | 关闭 worker 并释放名额（会话保留） |
+| `dsh_wait` | 一次等多个 worker，任一到达终态即返回，并带每个 worker 的 `usage` 块 |
+| `dsh_abort` | 清理未知/歧义派发（Host 允许时取消运行中的回合），保留会话供显式重试 |
+| `dsh_close` | 关闭 worker、释放名额并清理未知派发状态（会话保留） |
 | `dsh_answer` | 回答 worker 提出的问题（有已知限制，见下） |
-| `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
+| `dsh_list_workers` | 列出本桥开的 worker 及实时状态；`include_text: false` 返回紧凑有界列表 |
 | `dsh_dispatch` | 向本桥创建的会话投递一条消息，返回 `requestId` 与 `seqAtDispatch` |
 | `dsh_read_result` | 长轮询读取 `seqAtDispatch` 之后产生的助手文本 |
 | `dsh_list_sessions` | 只列会话元数据（id、标题、cwd、是否运行、最后活动时间） |
@@ -112,6 +117,61 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 从 RC6 开始，MCP 只能列出、续接、派发或分叉本桥创建的会话。旧版只保留派发记录、无法确认创建来源时，仍可读取已保存的回执。会话离线或用户在 DSH 接手后，请另开 Worker。Worker 等待提问时，请先回答再续派或关闭。`dsh_read_result` 只返回保留的派发窗口内的回复。编排默认复用已有项目，只有显式传入 `workspace: true` 才会新建项目。
 
 启动时插件独占端点文件和任务记录文件，成功监听后才恢复任务。端口或文件冲突时，新实例停止启动并记录原因，保留原实例的连接信息。遇到损坏或不支持的记录格式，先备份并检查任务文件。
+
+### 幂等与关联
+
+`dsh_task` 和 `dsh_spawn` 接受 `request_id`（客户端幂等键），映射与 worker 注册表一起持久化：
+
+```js
+const first = await dsh_task({ prompt: "审一下 src/api.js", request_id: "cairn-7f3a" })
+const again = await dsh_task({ prompt: "审一下 src/api.js", request_id: "cairn-7f3a" })
+// again.sessionId === first.sessionId，again.replayed === true，且没有发第二轮
+```
+
+- 相同 key + 相同参数返回同一个 `sessionId`/`task_name` 和已存答案；并发调用会合并到同一次在飞尝试。
+- 相同 key 换了工具、消息、会话、cwd、模型、mode 或 workspace 会以 `request_id conflict` 拒绝，不会派发。
+- 第一次尝试把该 key 作为 Host prompt 的 `requestId`，便于在 DSH 日志中关联；恢复后的重试使用新的内部 prompt id，但响应仍以客户端 key 作为 `requestId`。
+- 响应和每个 `dsh_list_workers` 行都带 `requestId` 与 `sessionId`。
+- `retry: true` 会为已有 key 强制开新一轮；结果未知时优先走下面的 `dsh_abort` 恢复路径。
+
+### 紧凑 worker 列表
+
+需要轮询大量 worker 的自动化请传 `include_text: false`：
+
+```js
+dsh_list_workers({ include_text: false })
+```
+
+常规查询默认返回 50 条记录和回答预览，指定 `includeResults: true` 可获取完整结果。紧凑查询默认返回 200 条记录，支持 `limit` 和 `offset`。紧凑行省略回答文本，对 task 名、session id、root 与 request id 做长度上限，终态表示为 `status: "completed"` + `hasResult: true`（或 `status: "errored"` + 简短 `error`）。测试中的 200 条记录小于 64 KiB。转义字符和多字节字符可能增加响应大小，传输限制严格时请减小每页记录数。
+
+### 用量
+
+`dsh_task`、`dsh_spawn`、`dsh_wait`（每个 worker 的 `report`）、`dsh_read_result` 与 `dsh_followup` 都会返回 usage 块：
+
+```jsonc
+{
+  "usage": {
+    "tokens": { "inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540 },
+    "tokenUsage": { "inputTokens": 1200, "outputTokens": 340, "totalTokens": 1540 },
+    "toolCalls": 7,
+    "turns": 1,
+    "durationMs": 18234,
+    "usageSource": "dsh"
+  }
+}
+```
+
+`tokens` 与 `tokenUsage` 是别名，内容严格等于 DSH 在该次派发事件窗口内上报的计数；`toolCalls`、`turns` 从同一窗口统计；`durationMs` 是桥测量的实际耗时。会话没有上报 token 计数时，计数显式为 `null`，`usageSource` 为 `"unavailable"`——桥不估算 token。`dsh_spawn` 通常在首轮结束前就返回，所以它的 usage 可能暂时不可用，后续 `dsh_wait` 才会拿到。
+
+### 派发结果未知后的恢复
+
+prompt 响应丢失时，worker 记录与请求映射会留下 `dispatchState: "unknown"`。桥不会隐式重试：
+
+1. `dsh_list_workers`（以及工具错误）会显示 `dispatchState`、`requestId`、`sessionId`。
+2. `dsh_abort({ worker })` 或 `dsh_abort({ request_id })` 在 Host 支持时取消运行中的回合，清理未知状态，并把该 key 标记为可重试。即使 Host 没有 cancel API，清理也会成功。
+3. 用同一个 `request_id` 重试：桥复用原会话，只发一轮新消息。`dsh_close` 也会在彻底结束时清理未知状态。
+
+未 abort 就重复未知 key 会被拒绝，因此丢失的响应不会悄悄变成重复回合。若上一次尝试已经落定，可在重试调用上传 `retry: true` 强制新尝试。
 
 ### 指定模型
 
@@ -288,7 +348,8 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## 可靠性与恢复
 
-- 派发前保存会话和请求 ID。响应丢失时标记为结果未知，请先查看 `dsh_list_workers` 和原会话，再决定是否重试。明确拒绝会恢复原记录，并释放新占用的名额。
+- 派发前保存会话和请求 ID。响应丢失时标记为 `dispatchState: "unknown"` 并带出 `requestId`/`sessionId`；在 `dsh_abort` 清理前，重复的 `request_id` 会被拒绝。先看 `dsh_list_workers`，abort，再用同一 key 重试。明确拒绝会恢复原记录，并释放新占用的名额。
+- `request_id` 的回放记录会持久化，重启后的 Host 返回已存结果而不是再发一次任务。`dsh_close` 同样会清理未知状态。
 - 关闭 worker 会释放名额；后续 follow-up 可以在容量检查后重新打开。准备过程中发生关闭时，不再发送该次待派发消息。
 - 取消 `dsh_task` 会结束等待，但 Host 中的任务可能仍在运行。应使用 `dsh_wait` 查看原任务，避免重复派发。
 - 读取结果的游标不能越过本 bridge 首次派发的历史基线，但可回看此前由 bridge 派发产生的结果。
@@ -325,6 +386,7 @@ src/codex-hooks.js    Codex Hook 配置
 panel/                本机任务面板
 src/http.js           本机回环服务、JSON-RPC 和工具派发
 src/api.js            供工具调用的桥接接口
+src/idempotency.js    请求标识校验、指纹计算和重放记录清理
 ```
 
 测试覆盖 MCP 工具契约、并发派发、问答、用户接手、模型路由、取消与恢复、升级和端口冲突。

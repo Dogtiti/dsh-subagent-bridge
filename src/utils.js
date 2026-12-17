@@ -3,6 +3,16 @@ export function text(value) {
 }
 
 /**
+ * Wrap a JSON value as compact MCP text content, for bounded list payloads where the
+ * pretty-printer's whitespace would eat into the size budget.
+ * @param value - JSON-serializable value.
+ * @returns the tool result.
+ */
+export function textCompact(value) {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }] }
+}
+
+/**
  * Build a JSON-RPC success response.
  * @param id - request id.
  * @param result - result payload.

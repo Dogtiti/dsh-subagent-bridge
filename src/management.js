@@ -4,6 +4,43 @@ import { workerStatus } from './sessions.js'
 import { describe, nextActivity, outcome, refresh, refreshStored } from './tracking.js'
 import { inspectTree } from './worktrees.js'
 
+/** Shorten a string for a bounded list row. */
+function bounded(value, max) {
+  const string = String(value ?? '')
+  return string.length <= max ? string : `${string.slice(0, max - 1)}…`
+}
+
+/** Turn the per-worker status into a bounded string for the compact list. */
+function compactStatus(status) {
+  if (typeof status === 'string') return { status }
+  if (status !== null && typeof status === 'object') {
+    if (typeof status.completed === 'string') return { status: 'completed', hasResult: true }
+    if (status.errored !== undefined) return { status: 'errored', error: bounded(status.errored, 48) }
+  }
+  return { status: 'unknown' }
+}
+
+/** Bound the compact rows, shrinking optional fields if 200 long rows would exceed 64 KB. */
+function shrinkCompactRows(rows) {
+  // Cairn matches all three identifiers exactly. Drop display fields first.
+  const fits = () => Buffer.byteLength(JSON.stringify({ text: JSON.stringify(rows) })) < 65000
+  for (const field of ['root', 'error', 'updatedAt']) {
+    if (fits()) return rows
+    for (const row of rows) delete row[field]
+  }
+  // Unusually large escaped or multibyte values can exceed the transport limit.
+  if (!fits()) {
+    for (const row of rows) {
+      for (const field of ['task_name', 'requestId', 'sessionId']) {
+        if (row[field] && Buffer.byteLength(JSON.stringify(row[field])) > 50)
+          row[field] = bounded(row[field], 12)
+      }
+    }
+  }
+  return rows
+}
+
+
 const size = (value, fallback, maximum) => (Number.isInteger(value) && value > 0 ? Math.min(value, maximum) : fallback)
 
 export function management(ctx, state, settings) {
@@ -107,7 +144,7 @@ export function management(ctx, state, settings) {
     async usage(args = {}) {
       return usageReport(state, settings, args)
     },
-    async listWorkers({ status, root, offset = 0, limit = 50, includeResults = false } = {}) {
+    async listWorkers({ status, root, offset = 0, limit, includeResults = false, include_text, includeText = include_text } = {}) {
       const rows = []
       let changed = false
       for (const record of [...state.workers.values()].reverse()) {
@@ -128,9 +165,20 @@ export function management(ctx, state, settings) {
                 ? 'errored'
                 : 'completed'
         if (status && (status === 'closed' ? !closed : phase !== status)) continue
+        if (includeText === false) {
+          rows.push({
+            task_name: bounded(record.taskName, 48), sessionId: bounded(record.sessionId, 48),
+            root: bounded(record.root ?? '(default)', 40), ...compactStatus(value),
+            ...(record.requestId && { requestId: bounded(record.requestId, 48) }),
+            updatedAt: record.updatedAt ?? record.createdAt ?? null,
+            ...(['unknown', 'dispatching'].includes(record.dispatchState) && { dispatchState: record.dispatchState }),
+          })
+          continue
+        }
         const { pendingQuestion, checks, ...meta } = info
         rows.push({
           ...meta,
+          ...(record.requestId && { requestId: record.requestId }),
           task_name: record.taskName,
           sessionId: record.sessionId,
           root: record.root ?? '(default)',
@@ -153,7 +201,8 @@ export function management(ctx, state, settings) {
       }
       if (changed) await saveWorkers(settings, state)
       const start = Number.isInteger(offset) && offset > 0 ? offset : 0
-      return rows.slice(start, start + size(limit, 50, 200))
+      const page = rows.slice(start, start + size(limit, includeText === false ? 200 : 50, 200))
+      return includeText === false ? shrinkCompactRows(page) : page
     },
   }
 }
