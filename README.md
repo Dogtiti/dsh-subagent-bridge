@@ -307,7 +307,11 @@ npm run test:compat
 npm run test:codex
 ```
 
-`npm test` exercises the bridge and the MCP tool contract. `npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5, 0.3.0-rc.1 and 0.3.0-rc.2. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
+`npm test` exercises the bridge and the MCP tool contract. A regression test limits the default `dsh_list_workers` response to 42 KiB for 50 simulated workers with short replies and usage counters. It measures UTF-8 bytes as a proxy for token cost.
+
+`npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5 and 0.3.0-rc.1 through rc.3. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
+
+GitHub Actions runs `tests (22)` and `tests (24)` on pull requests, pushes to `main` and `v*` tags. Both jobs test the extracted package. Node 24 also runs the DSH compatibility suite. To check a proposed tag locally, run `RELEASE_TAG=vX.Y.Z npm run pack:release` with the version in `package.json`. CI checks the tag and archive before manual publication. It never publishes to npm.
 
 ```
 index.js              wiring: apply() + re-exports

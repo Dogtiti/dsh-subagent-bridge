@@ -1,23 +1,43 @@
 name: Bridge compatibility
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      - run: npm test
-      - run: |
+          package-manager-cache: false
+      - name: Test the bridge and MCP response size
+        run: npm test
+      - name: Verify the release archive and run packaged smoke tests
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
           mkdir -p output/validation
-          npm run --silent pack:release
-          tar -xzf output/dsh-subagent-bridge-*.tgz -C output/validation
+          npm run --silent pack:release > output/validation/pack.json
+          archive=$(node -p "require('./output/validation/pack.json').filename")
+          tar -xzf "output/$archive" -C output/validation
           BRIDGE_PACKAGE=output/validation/package node --test test/instance.test.mjs
-      - if: matrix.node == 24
+      - name: Test the packaged bridge against DSH
+        if: matrix.node == 24
         run: BRIDGE_PACKAGE=output/validation/package npm run test:compat

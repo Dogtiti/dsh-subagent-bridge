@@ -11,6 +11,15 @@ const plugin = await import(pathToFileURL(join(root, 'index.js')))
 const { apply } = plugin
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 
+if (process.env.BRIDGE_PACKAGE) {
+  test('the extracted release matches the source package and versioned modules', async () => {
+    const source = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+    assert.equal(manifest.name, source.name)
+    assert.equal(manifest.version, source.version)
+    assert.ok(manifest.files.includes(`src-${source.version}/**/*.js`))
+  })
+}
+
 async function fixture(t) {
   const dir = await mkdtemp(join(process.cwd(), '.bridge-instance-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
