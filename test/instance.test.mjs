@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -66,8 +67,10 @@ test('normal plugin entry, panel, exclusive files, failed port bind, reload and 
   const assets = await first.registered[2].fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=app.js'))
   const app = await assets.text()
   assert.doesNotMatch(app, /reverseSession|bindReverseSettings/)
-  const { Script } = await import('node:vm')
-  new Script(app)
+  const i18n = await first.registered[2].fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=i18n.js'))
+  assert.match(i18n.headers.get('content-type'), /javascript/)
+  for (const input of [app, await i18n.text()])
+    execFileSync(process.execPath, ['--check', '--input-type=module'], { input })
   const original = await readFile(options.endpointFile, 'utf8')
   const endpoint = JSON.parse(original)
   await check(endpoint)

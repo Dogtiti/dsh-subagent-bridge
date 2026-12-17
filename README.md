@@ -15,9 +15,11 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 Codex plans the work and reviews the results. DSH runs the tasks on the models you choose.
 
-1. [Connect Codex to the MCP server](#codex), then open **Tasks** in the DSH composer. The task panel currently uses Chinese.
-2. Open the third tab for model settings. Keep the current Codex conversation as the planner, select one or more DSH models to run tasks, and save with the blue button at the bottom.
-3. For automatic delegation, click the blue button in the **Codex Hook** section. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
+1. [Connect Codex to the MCP server](#codex), then open **Tasks** in the DSH composer.
+2. Open **Model roles**. Keep the current Codex conversation as the planner, select one or more DSH models to run tasks, then choose **Save model roles**.
+3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
+
+The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 panel is Chinese-only.
 
 With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 

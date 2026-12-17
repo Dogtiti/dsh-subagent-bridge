@@ -139,6 +139,16 @@ nav [aria-current] {
 #sync {
   margin-left: auto;
 }
+#quotaOptions:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+#remaining {
+  margin: 0;
+}
 small,
 p {
   color: var(--muted);
@@ -221,6 +231,11 @@ h3 {
   font-size: 12px;
   padding-block: 10px;
   background: var(--bg);
+}
+@media (min-width: 721px) {
+  :lang(en) .row {
+    grid-template-columns: minmax(0, 2fr) 145px minmax(0, 1.45fr) 80px 100px;
+  }
 }
 .phase {
   color: var(--muted);
@@ -498,6 +513,27 @@ pre {
 @media (max-width: 720px) {
   #hooks {
     padding: 16px;
+  }
+}
+@media (max-width: 420px) {
+  .bar b span {
+    display: none;
+  }
+  nav {
+    flex: 1;
+    justify-content: space-evenly;
+  }
+  .scope,
+  .filters {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .filters select {
+    max-width: none;
+  }
+  .filters input {
+    flex: none;
   }
 }
 

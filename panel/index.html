@@ -1,138 +1,134 @@
 <!doctype html>
-<html lang="zh-CN">
+<html data-locale="">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>任务 · DSH Bridge</title>
+    <title data-i18n="title"></title>
     <link rel="stylesheet" href="?asset=style.css" />
     <script type="module" src="?asset=app.js"></script>
   </head>
-  <body>
+  <body hidden>
     <header>
       <div class="bar">
-        <b
-          ><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+        <b>
+          <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
             <rect width="24" height="24" rx="7" fill="#2f6fed" />
             <g fill="none" stroke="white" stroke-width="1.8">
               <path d="M5 12h4m6 0h4" />
               <circle cx="12" cy="12" r="3" />
               <circle cx="5" cy="12" r="1" />
               <circle cx="19" cy="12" r="1" />
-            </g></svg
-          >DSH Bridge</b
-        >
-        <nav aria-label="导航">
-          <button data-page="runs" aria-current="page">任务</button><button data-page="usage">用量</button
-          ><button data-page="settings">模型分工</button>
+            </g>
+          </svg>
+          <span>DSH Bridge</span>
+        </b>
+        <nav data-label="navigation">
+          <button data-page="runs" aria-current="page" data-i18n="tasks"></button
+          ><button data-page="usage" data-i18n="usage"></button><button data-page="settings" data-i18n="roles"></button>
         </nav>
-        <small id="sync" aria-live="polite">正在连接…</small>
+        <small id="sync" aria-live="polite" data-i18n="connecting"></small>
       </div>
     </header>
     <main>
       <p id="error" role="alert" hidden></p>
       <section id="runs">
         <div class="head">
-          <h1>任务调度</h1>
-          <button id="refresh">刷新</button>
+          <h1 data-i18n="taskList"></h1>
+          <button id="refresh" data-i18n="refresh"></button>
         </div>
         <div class="filters">
-          <input id="query" type="search" placeholder="搜索任务、项目或模型" aria-label="搜索任务、项目或模型" />
-          <select id="phase" aria-label="任务状态">
-            <option value="">所有状态</option>
+          <input id="query" type="search" data-placeholder="search" data-label="search" />
+          <select id="phase" data-label="taskStatus">
+            <option value="" data-i18n="all"></option>
           </select>
         </div>
         <div id="flows"></div>
         <div class="head">
-          <h2>执行记录</h2>
+          <h2 data-i18n="runs"></h2>
           <small id="count"></small>
         </div>
         <div id="workers"></div>
       </section>
       <section id="usage" hidden>
-        <h1>用量与费用</h1>
+        <h1 data-i18n="usageCosts"></h1>
         <p id="daily"></p>
         <div id="breakdown"></div>
         <div id="quotaOptions" hidden>
-          <select id="provider" aria-label="供应商"></select>
-          <button id="quota">通过 dsh-quota-meter 查询余额</button>
+          <select id="provider" data-label="provider"></select>
+          <button id="quota" data-i18n="quota"></button>
           <p id="remaining" role="status"></p>
         </div>
-        <p>按保留的任务统计。今日费用以 UTC 日期结算，未配置价格的用量不计入预估费用。</p>
+        <p data-i18n="costNote"></p>
       </section>
       <section id="settings" hidden>
-        <h1>模型分工</h1>
-        <p>连接 Codex 后，开发任务按项目分工执行。已派发的任务保留原执行者。</p>
+        <h1 data-i18n="roles"></h1>
+        <p data-i18n="rolesHelp"></p>
         <section id="hooks" aria-labelledby="hookTitle">
           <div class="head">
             <div class="hookTitle">
               <h2 id="hookTitle">Codex Hook</h2>
-              <span id="hookState" class="phase" role="status">检查中</span>
+              <span id="hookState" class="phase" role="status" data-i18n="checking"></span>
             </div>
             <div class="actions">
-              <button id="checkHooks" type="button">检查状态</button>
-              <button id="installHooks" type="button" class="primary" disabled>一键配置</button>
-              <button id="removeHooks" type="button" class="danger" hidden>移除</button>
+              <button id="checkHooks" type="button" data-i18n="checkHooks"></button>
+              <button id="installHooks" type="button" class="primary" disabled data-i18n="installHooks"></button>
+              <button id="removeHooks" type="button" class="danger" hidden data-i18n="remove"></button>
             </div>
           </div>
           <p id="hookHelp"></p>
           <details>
-            <summary>配置范围与权限</summary>
-            <p>
-              在本机 Codex 用户目录的 hooks.json 中添加 UserPromptSubmit 和
-              PreToolUse，保留已有配置并备份原文件。脚本只向本机桥发送工作目录与事件名称，不发送对话或命令。移除只会撤销本插件的
-              Hook。
-            </p>
-            <p>
-              请先连接 DSH 的 MCP 服务。首次配置或更新后，在 Codex 设置 → Hooks 中检查并信任这两项，或在 CLI 中打开
-              /hooks。若未收到调用，请检查连接与信任状态并新建会话。
-            </p>
+            <summary data-i18n="permissions"></summary>
+            <p data-i18n="hookScope"></p>
+            <p data-i18n="hookSetup"></p>
           </details>
         </section>
         <form id="profile">
           <div class="scope">
-            <label>应用范围<input id="project" placeholder="全部项目，或输入项目绝对路径" /></label
-            ><button id="load" type="button">读取配置</button>
+            <label><span data-i18n="scope"></span><input id="project" data-placeholder="projectPath" /></label
+            ><button id="load" type="button" data-i18n="load"></button>
           </div>
           <fieldset>
-            <legend>编排模式</legend>
+            <legend data-i18n="mode"></legend>
             <div class="modes">
-              <label><input type="radio" name="mode" value="off" />关闭</label>
-              <label><input type="radio" name="mode" value="manual" />手动</label>
-              <label><input type="radio" name="mode" value="auto" checked />自动</label>
-              <label><input type="radio" name="mode" value="strict" />强制</label>
+              <label><input type="radio" name="mode" value="off" /><span data-i18n="off"></span></label>
+              <label><input type="radio" name="mode" value="manual" /><span data-i18n="manual"></span></label>
+              <label><input type="radio" name="mode" value="auto" checked /><span data-i18n="auto"></span></label>
+              <label><input type="radio" name="mode" value="strict" /><span data-i18n="strict"></span></label>
             </div>
             <p id="modeHelp" aria-live="polite"></p>
           </fieldset>
           <fieldset>
-            <legend>方案与验收</legend>
+            <legend data-i18n="planning"></legend>
             <label
-              >负责人<select id="leader">
-                <option value="caller">当前主会话（Codex）</option>
-                <option value="model">指定 DSH 模型</option>
-              </select></label
-            >
+              ><span data-i18n="lead"></span
+              ><select id="leader">
+                <option value="caller" data-i18n="caller"></option>
+                <option value="model" data-i18n="chooseModel"></option></select
+            ></label>
             <div id="planner"></div>
           </fieldset>
           <fieldset>
-            <legend>执行</legend>
-            <p>每项任务选择一个 DSH 模型。返工沿用原会话。</p>
+            <legend data-i18n="execution"></legend>
+            <p data-i18n="executionHelp"></p>
             <div id="executor"></div>
           </fieldset>
           <details>
-            <summary>高级设置 · 按任务分配模型、并发与返工</summary>
-            <p>
-              留空时使用默认执行池。选模失败或模型在输出、调用工具前明确返回限流等服务错误时，依次尝试其他候选和备用模型。
-            </p>
+            <summary data-i18n="advanced"></summary>
+            <p data-i18n="routingHelp"></p>
             <div id="routes"></div>
             <div class="pair">
-              <label>并发上限<input id="concurrency" type="number" min="1" max="32" required /></label
-              ><label>最多返工次数<input id="revisions" type="number" min="0" max="5" required /></label>
+              <label
+                ><span data-i18n="concurrency"></span
+                ><input id="concurrency" type="number" min="1" max="32" required /></label
+              ><label
+                ><span data-i18n="revisions"></span><input id="revisions" type="number" min="0" max="5" required
+              /></label>
             </div>
-            <label class="check"><input type="checkbox" id="independent" />验收前增加独立审查</label>
-            <label class="check"><input type="checkbox" id="escalate" />返工达到上限时，允许难题模型再尝试一次</label>
+            <label class="check"><input type="checkbox" id="independent" /><span data-i18n="independent"></span></label>
+            <label class="check"><input type="checkbox" id="escalate" /><span data-i18n="escalate"></span></label>
           </details>
           <div class="actions">
-            <button class="primary" id="save">保存分工</button><span role="status" id="notice"></span>
+            <button class="primary" id="save" data-i18n="save"></button><span role="status" id="notice"></span>
           </div>
         </form>
         <datalist id="models"></datalist>
@@ -140,8 +136,8 @@
     </main>
     <dialog id="detail" aria-labelledby="detailTitle">
       <div class="head">
-        <h2 id="detailTitle">任务详情</h2>
-        <button id="dismiss">关闭</button>
+        <h2 id="detailTitle" data-i18n="detailTitle"></h2>
+        <button id="dismiss" data-i18n="dismiss"></button>
       </div>
       <div id="content"></div>
     </dialog>
