@@ -608,7 +608,9 @@ function workerHost(options = {}) {
               : calls.prompt.filter((call) => call.sessionId === request.sessionId).length
             const base = session.seq
             session.events.push({ seq: base + 1, type: 'turn/start', data: { turn } })
-            session.events.push({ seq: base + 2, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: `第${String(turn)}轮结果` }] } } })
+            session.events.push({ seq: base + 2, type: 'assistant/message', data: {
+              usage: options.usage, message: { content: [{ type: 'text', text: `第${String(turn)}轮结果` }] },
+            } })
             session.events.push({ seq: base + 3, type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
             session.seq = base + 3
             for (const listener of listeners) {
@@ -634,6 +636,29 @@ function workerHost(options = {}) {
   })
   return { api, calls, sessions, ctx, make, state }
 }
+
+test('dsh_list_workers keeps a default page with usage within 42 KiB', async t => {
+  const usage = { inputTokens: 12, outputTokens: 5, totalTokens: 17 }
+  const { api } = workerHost({ maxWorkers: 50, usage })
+  for (let i = 0; i < 50; i++) await api.task({ prompt: 'work' })
+  const reply = await handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dsh_list_workers', arguments: {} },
+  }, api)
+  const { content } = reply.result
+  assert.equal(content.length, 1)
+  const rows = JSON.parse(content[0].text)
+  assert.equal(rows.length, 50)
+  assert.equal(new Set(rows.map(row => row.sessionId)).size, 50)
+  for (const row of rows) {
+    assert.ok(row.sessionId)
+    assert.equal(row.phase, 'completed')
+    for (const key of Object.keys(usage)) assert.equal(row.usage[key], usage[key])
+  }
+  // Measure the text sent to the model, independent of the tokenizer.
+  const bytes = Buffer.byteLength(content[0].text)
+  t.diagnostic(`dsh_list_workers returned ${bytes} bytes for 50 workers`)
+  assert.ok(bytes <= 42 * 1024, `Default worker list grew to ${bytes} bytes. Check for duplicated usage fields.`)
+})
 
 test('dsh_spawn returns immediately and registers the worker', async () => {
   const { api, calls } = workerHost()

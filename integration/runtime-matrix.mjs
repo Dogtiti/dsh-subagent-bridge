@@ -1,9 +1,9 @@
-// Opt-in integration tests. Keep the two host dependency trees separate
+// Opt-in integration tests. Keep host dependency trees separate
 // and out of the plugin package. No user profile or model account is used.
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
-for (const version of ['0.2.1-rc.5', '0.3.0-rc.1', '0.3.0-rc.2']) {
+for (const version of ['0.2.1-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) {
   const legacy = version.startsWith('0.2.')
   const modules = ['agent', 'session', 'llm', 'scope', ...(legacy ? [] : ['error', 'session-store', 'session-data'])]
   execFileSync(
