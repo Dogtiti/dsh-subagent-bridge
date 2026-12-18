@@ -1,6 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
 import { collaboration } from './collaboration.js'
+import { hasActiveWork, panelEvents } from './panel-events.js'
+
+function projects(state, settings) {
+  const roots = new Set([...Object.keys(state.preferences ?? {}), ...Object.keys(settings?.projectRoutes ?? {})])
+  for (const job of state.workflows?.values() ?? []) roots.add(job.cwd)
+  for (const worker of state.workers?.values() ?? []) roots.add(worker.root)
+  return [...roots].filter(path => path && path !== '*' && path !== '(default)').sort()
+}
 
 function localHookRequest(ctx, request) {
   // DSH adapts the URL to dsh.internal. Check the original Host and Origin.
@@ -20,11 +28,15 @@ function localHookRequest(ctx, request) {
 
 // The Host's authenticated owner-only fetch channel serves both the page and
 // its small allowlist of actions. Never expose the MCP endpoint or token here.
-export function dashboardRoute(ctx, api, ready, state, settings) {
+export function dashboardRoute(ctx, api, ready, state = {}, settings) {
+  const updates = state.panelEvents ??= panelEvents()
   // Standalone clients can use the host preference without receiving other settings.
   let preference
   ctx.on?.('settings/document-updated', (ns) => {
-    if (ns === 'locale') preference = undefined
+    if (ns === 'locale') {
+      preference = undefined
+      updates.touch()
+    }
   })
   function locale() {
     if (preference !== undefined) return preference
@@ -58,9 +70,19 @@ export function dashboardRoute(ctx, api, ready, state, settings) {
         const key = url.searchParams.get('asset') ?? 'index.html'
         if (key === 'probe') return json({ enabled: true })
         if (key === 'locale') return json({ locale: locale() })
+        if (key === 'rev') return json({ rev: updates.rev, active: hasActiveWork(state) })
+        if (key === 'events') return new Response(updates.stream(request.signal), {
+          headers: { ...headers, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' },
+        })
         const assets = {
           'index.html': 'text/html',
           'app.js': 'text/javascript',
+          'common.js': 'text/javascript',
+          'sync.js': 'text/javascript',
+          'board.js': 'text/javascript',
+          'detail.js': 'text/javascript',
+          'settings.js': 'text/javascript',
+          'usage.js': 'text/javascript',
           'i18n.js': 'text/javascript',
           'style.css': 'text/css',
           'space.js': 'text/javascript',
@@ -87,6 +109,16 @@ export function dashboardRoute(ctx, api, ready, state, settings) {
         return json({ error: 'Forbidden' }, 403)
       try {
         const { action, args = {} } = await request.json()
+        // Capture before any asynchronous read so a concurrent change cannot
+        // be acknowledged by an older snapshot.
+        const rev = updates.rev
+        const view = data => Response.json({ locale: locale(), ...data }, {
+          headers: { ...headers, 'x-bridge-rev': String(rev), 'x-bridge-active': String(hasActiveWork(state)) },
+        })
+        if (action === 'projects') return view({ projects: projects(state, settings) })
+        if (action === 'usage') return view({
+          usage: await api.usage(), priced: Object.keys(settings?.prices ?? {}).length > 0,
+        })
         if (action === 'codexHooks') {
           if (!localHookRequest(ctx, request)) {
             return json({ error: '请从本机 DSH 打开面板配置 Codex Hook。' }, 403)
@@ -96,8 +128,9 @@ export function dashboardRoute(ctx, api, ready, state, settings) {
         }
         if (action === 'collaboration') {
           await state.reconcile?.()
-          return json({ locale: locale(), ...collaboration(state, args.workflowId) })
+          return view(collaboration(state, args.workflowId, ctx))
         }
+        if (action === 'board') return view(await boardSnapshot(ctx, state, settings))
         if (action === 'snapshot')
           return json({
             locale: locale(),

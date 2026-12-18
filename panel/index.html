@@ -230,7 +230,8 @@
         <dialog id="scopeDialog" aria-labelledby="scopeTitle">
           <form id="scopeForm">
             <h2 id="scopeTitle" data-i18n="scope"></h2>
-            <input id="project" data-label="scope" data-placeholder="projectPath" autofocus />
+            <datalist id="knownProjects"></datalist>
+            <input id="project" list="knownProjects" data-label="scope" data-placeholder="projectPath" autofocus />
             <div class="actions">
               <button type="button" data-i18n="discard"></button>
               <button id="load" class="primary" data-i18n="load"></button>

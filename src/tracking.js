@@ -239,6 +239,7 @@ export function describe(ctx, state, op) {
 
 export function onSessionEvent(ctx, state, settings, session, event) {
   if (state.disposed || !state.dispatched.has(session.id)) return
+  state.panelEvents?.touch()
   if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type) || isHostContext(event)) return
   let changed = false
   for (const op of state.operations.values()) {

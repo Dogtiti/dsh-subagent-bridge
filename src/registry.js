@@ -44,6 +44,7 @@ export function needsSlot(record, settings) {
 
 export function saveWorkers(settings, state) {
   if (state.disposed || state.registryError) return Promise.resolve()
+  state.panelEvents?.touch()
   prune(state, settings)
   if (typeof settings.workersFile !== 'string' || settings.workersFile === '') return Promise.resolve()
   const payload = JSON.stringify({

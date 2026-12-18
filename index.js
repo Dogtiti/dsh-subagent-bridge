@@ -40,7 +40,14 @@ export function apply(ctx, config = {}) {
       if (state.disposed) return
       ctx.on('session/event', (session, event) => onSessionEvent(ctx, state, settings, session, event))
       if (settings.dashboard) ctx.inject(['connection'], host => {
-        host.effect(() => host.connection.fetch.register(dashboardRoute(host, api, ready, state, settings)))
+        host.effect(() => {
+          const unregister = host.connection.fetch.register(dashboardRoute(host, api, ready, state, settings))
+          return () => {
+            state.panelEvents?.close()
+            state.panelEvents = undefined
+            unregister?.()
+          }
+        })
       })
       online = true
       ctx.logger?.info?.(`subagent-bridge: MCP endpoint on http://127.0.0.1:${bridge.port}/mcp`)
@@ -51,6 +58,7 @@ export function apply(ctx, config = {}) {
     })
     return async () => {
       state.disposed = true
+      state.panelEvents?.close()
       for (const off of state.scopedTools?.values() ?? []) off()
       state.scopedTools?.clear()
       for (const waiter of state.openQuestions.values()) waiter.fail(new Error('Bridge stopped'))

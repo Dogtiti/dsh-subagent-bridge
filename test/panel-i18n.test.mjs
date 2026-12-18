@@ -73,7 +73,7 @@ test('the panel reads only the DSH language from redacted settings and refreshes
 
 test('all panel labels have matching Chinese and English templates', async () => {
   const html = await readFile(new URL('../panel/index.html', import.meta.url), 'utf8')
-  const app = (await Promise.all(['app.js', 'space.js'].map(name =>
+  const app = (await Promise.all(['app.js', 'common.js', 'board.js', 'detail.js', 'settings.js', 'usage.js', 'space.js'].map(name =>
     readFile(new URL('../panel/' + name, import.meta.url), 'utf8'),
   ))).join('\n')
   for (const [, key] of [

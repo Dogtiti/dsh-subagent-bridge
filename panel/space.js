@@ -1,4 +1,5 @@
 import { locale, t } from './subagent-bridge?asset=i18n.js'
+import { $, el, button, stageName, typeName } from './subagent-bridge?asset=common.js'
 import { orbit } from './subagent-bridge?asset=orbit.js'
 import { hub, indexAt, position, timeline } from './subagent-bridge?asset=replay.js'
 
@@ -23,7 +24,7 @@ function glyph(path) {
   return svg
 }
 
-export function createSpace({ $, el, button, stageName, typeName, refreshSpace, show }) {
+export function createSpace({ refreshSpace, show }) {
   const picker = $('flowPicker'), scrub = $('scrub'), play = $('playSpace')
   const paint = orbit($('orbit')), reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let space, track, cursor, selected, signature, requested, roster, members

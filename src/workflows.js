@@ -317,6 +317,7 @@ export function workflows(api, state, settings) {
     if (!['running', 'uncertain'].includes(job.status) || !job.operationId) return
     const result = await api.result({ operationId: job.operationId })
     if (job.operationId !== result.operationId || !['running', 'uncertain'].includes(job.status)) return
+    if (JSON.stringify(job.pendingQuestion) !== JSON.stringify(result.pendingQuestion)) state.panelEvents?.touch()
     job.pendingQuestion = result.pendingQuestion
     if (!result.endedAt) {
       if (['unknown', 'offline'].includes(result.status)) job.status = 'uncertain'
