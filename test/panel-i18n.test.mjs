@@ -73,7 +73,9 @@ test('the panel reads only the DSH language from redacted settings and refreshes
 
 test('all panel labels have matching Chinese and English templates', async () => {
   const html = await readFile(new URL('../panel/index.html', import.meta.url), 'utf8')
-  const app = await readFile(new URL('../panel/app.js', import.meta.url), 'utf8')
+  const app = (await Promise.all(['app.js', 'space.js'].map(name =>
+    readFile(new URL('../panel/' + name, import.meta.url), 'utf8'),
+  ))).join('\n')
   for (const [, key] of [
     ...html.matchAll(/data-(?:i18n|label|placeholder)="([^"]+)"/g),
     ...app.matchAll(/\b(?:t|msg|invalid)\('([^']+)'/g),
@@ -130,23 +132,18 @@ async function client(fetch, services = {}) {
   const root = { lang: 'zh-CN' }
   let dispose,
     retry,
-    tab,
-    frame,
     failed = false
+  const slots = new Map()
   const events = new EventTarget()
   const react = {
     createElement: (type, props, ...children) =>
       typeof type === 'function' ? type(props ?? {}) : { type, ...props, children },
-    useState: (initial) => [
-      typeof initial === 'function' ? initial() : failed,
+    useState: () => [
+      failed,
       (value) => {
         failed = value
       },
     ],
-    useRef: () => ({ current: null }),
-    useEffect() {},
-    useSyncExternalStore: (_, read) => read(),
-    Fragment: 'fragment',
   }
   const ctx = {
     get: (name) => services[name],
@@ -155,21 +152,13 @@ async function client(fetch, services = {}) {
     },
     slots: {
       inject(name, fn) {
-        assert.ok(['conversation.view', 'conversation.hero.frame'].includes(name))
+        assert.ok(['main', 'sidebar.panellist'].includes(name))
         return fn()
       },
       register(options, render) {
-        if (options.name === 'conversation.hero.frame') {
-          frame = { options, render }
-          return () => {
-            frame = undefined
-          }
-        }
-        assert.equal(tab, undefined)
-        tab = { options, render }
-        return () => {
-          tab = undefined
-        }
+        assert.ok(!slots.has(options.name))
+        slots.set(options.name, { options, render })
+        return () => slots.delete(options.name)
       },
     },
   }
@@ -193,47 +182,53 @@ async function client(fetch, services = {}) {
     root,
     dispose,
     focus: () => events.dispatchEvent(new Event('focus')),
-    get frame() {
-      return frame
-    },
+    slots,
     get retry() {
       return retry
-    },
-    get tab() {
-      return tab
     },
   }
 }
 
-test('the owner gets a localized session tab that opens in place and recovers from a failed load', async () => {
+test('the owner gets one global sidebar entry that opens the board without a session', async () => {
   const app = await client(async (path) => {
     assert.equal(path, 'api/subagent-bridge?asset=probe')
     return Response.json({ enabled: true })
   })
-  const { options, render } = app.tab
-  const home = app.frame.render({ hero: true, children: 'draft' })
-  assert.equal(home.children[0], 'draft')
-  assert.equal(home.children[1].children[0].children[0], '任务')
-  assert.equal(app.frame.render({ hero: false, children: 'draft' }).children[1], false)
-  assert.equal(options.name, 'conversation.view')
+  assert.deepEqual([...app.slots.keys()], ['main', 'sidebar.panellist'])
+  const { options, render: icon } = app.slots.get('sidebar.panellist')
+  const { options: main, render } = app.slots.get('main')
   assert.equal(options.id, 'dsh-subagent-bridge')
-  assert.ok(options.order > 30 && options.order < 40)
-  assert.equal(options.label(), '任务')
+  assert.equal(main.key, options.id)
+  assert.equal(options.order, 30)
+  assert.equal(options.label(), '任务看板')
+  const svg = icon({ size: 18 })
+  assert.equal(svg.type, 'svg')
+  assert.equal(svg.width, 18)
+  assert.equal(svg.height, 18)
+  assert.equal(svg['aria-hidden'], true)
   const frame = render()
   assert.equal(frame.type, 'iframe')
   assert.equal(frame.src, 'api/subagent-bridge?embed=1')
-  assert.match(frame.title, /任务/)
+  assert.match(frame.title, /任务看板/)
+  assert.match(frame.style.marginTop, /--dsh-frame-top-clearance/)
   app.root.lang = 'en-US'
-  assert.equal(options.label(), 'Tasks')
+  assert.equal(options.label(), 'Task board')
   assert.equal(render().src, frame.src)
+  app.dispose()
+  assert.equal(app.slots.size, 0)
+})
+
+test('the global board can retry a failed load in place', async () => {
+  const app = await client(() => Response.json({ enabled: true }))
+  const { render } = app.slots.get('main')
+  const frame = render()
   frame.onLoad({ currentTarget: { contentDocument: null } })
   const error = render()
   assert.equal(error.role, 'alert')
   error.children.find((child) => child.type === 'button').onClick()
   assert.equal(render().type, 'iframe')
   app.dispose()
-  assert.equal(app.frame, undefined)
-  assert.equal(app.tab, undefined)
+  assert.equal(app.slots.size, 0)
 })
 
 test('the panel links to available DSH conversations only and rechecks when clicked', async () => {
@@ -245,7 +240,7 @@ test('the panel links to available DSH conversations only and rechecks when clic
     uiWorkspace: { openSession: (id) => opened.push(id) },
   })
   const frame = {}
-  app.tab.render().ref(frame)
+  app.slots.get('main').render().ref(frame)
   assert.equal(frame.bridgeSession('s1'), true)
   assert.equal(frame.bridgeSession('missing', true), false)
   assert.deepEqual(opened, [])
@@ -258,7 +253,7 @@ test('the panel links to available DSH conversations only and rechecks when clic
   assert.deepEqual(opened, ['s1'])
 })
 
-test('the tab is gated on the owner probe and never registers after client disposal', async () => {
+test('the sidebar and main page are gated on the owner probe and never registers after client disposal', async () => {
   for (const response of [
     Response.json({ enabled: false }),
     new Response(null, { status: 401 }),
@@ -271,8 +266,7 @@ test('the tab is gated on the owner probe and never registers after client dispo
     })
     app.focus()
     assert.equal(count, 1)
-    assert.equal(app.frame.render({ hero: true, children: 'draft' }).children[1], false)
-    assert.equal(app.tab, undefined)
+    assert.equal(app.slots.size, 0)
     assert.equal(app.retry, undefined)
     app.dispose()
   }
@@ -280,9 +274,9 @@ test('the tab is gated on the owner probe and never registers after client dispo
   const starting = await client(() =>
     ++attempts === 1 ? new Response(null, { status: 503 }) : Response.json({ enabled: true }),
   )
-  assert.equal(starting.tab, undefined)
+  assert.equal(starting.slots.size, 0)
   await starting.retry()
-  assert.ok(starting.tab)
+  assert.equal(starting.slots.size, 2)
   starting.dispose()
   const pending = Promise.withResolvers()
   let controller
@@ -294,7 +288,7 @@ test('the tab is gated on the owner probe and never registers after client dispo
   assert.equal(controller.aborted, true)
   pending.resolve(Response.json({ enabled: true }))
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(stale.tab, undefined)
+  assert.equal(stale.slots.size, 0)
 })
 
 test('a late host recovers once on focus after bounded startup retries', async () => {
@@ -304,12 +298,12 @@ test('a late host recovers once on focus after bounded startup retries', async (
   )
   for (let i = 0; i < 6; i++) await app.retry()
   assert.equal(count, 7)
-  assert.equal(app.tab, undefined)
+  assert.equal(app.slots.size, 0)
   app.focus()
   app.focus()
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(count, 8)
-  assert.ok(app.tab)
+  assert.equal(app.slots.size, 2)
   app.dispose()
   app.focus()
   assert.equal(count, 8)

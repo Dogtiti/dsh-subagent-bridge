@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
+import { collaboration } from './collaboration.js'
 
 function localHookRequest(ctx, request) {
   // DSH adapts the URL to dsh.internal. Check the original Host and Origin.
@@ -62,6 +63,10 @@ export function dashboardRoute(ctx, api, ready, state, settings) {
           'app.js': 'text/javascript',
           'i18n.js': 'text/javascript',
           'style.css': 'text/css',
+          'space.js': 'text/javascript',
+          'space.css': 'text/css',
+          'orbit.js': 'text/javascript',
+          'replay.js': 'text/javascript',
         }
         if (!Object.hasOwn(assets, key)) return json({ error: 'Unknown resource' }, 404)
         let body = await readFile(new URL('../panel/' + key, import.meta.url), 'utf8')
@@ -88,6 +93,10 @@ export function dashboardRoute(ctx, api, ready, state, settings) {
           }
           if (args.action !== 'status' && args.confirm !== true) return json({ error: '请确认 Hook 操作。' }, 400)
           return json(await api.codexHooks(args.action))
+        }
+        if (action === 'collaboration') {
+          await state.reconcile?.()
+          return json({ locale: locale(), ...collaboration(state, args.workflowId) })
         }
         if (action === 'snapshot')
           return json({

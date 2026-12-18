@@ -1,0 +1,95 @@
+// The hub is the dispatching conversation. Other indices refer to the
+// original workflow, including when a different group is on screen.
+export const hub = -1
+const review = a => a.role === 'review' || a.role === 'independent'
+
+function apply(agents, event) {
+  if (event.kind === 'revise') {
+    const dirty = new Set([event.task])
+    for (let n = 0; n !== dirty.size;) {
+      n = dirty.size
+      for (const a of agents) if (a.dependsOn?.some(dep => dirty.has(dep))) dirty.add(a.name)
+    }
+    for (const a of agents) if (dirty.has(a.name) || review(a)) {
+      a.status = review(a) ? 'pending' : 'queued'
+      a.checks = undefined
+    }
+  }
+  const job = agents[event.index]
+  if (job && ['start', 'finish'].includes(event.kind)) {
+    job.status = event.kind === 'start' ? 'running' : event.status
+    job.model = event.model
+    job.checks = event.checks
+  }
+}
+
+// A historical position must not inherit a later model, verdict or check.
+export function position(space, cursor) {
+  if (cursor == null) return space.agents
+  const agents = space.agents.map(a => ({
+    ...a, status: 'pending', checks: undefined, model: undefined, activity: undefined,
+  }))
+  for (let i = 0; i <= cursor; i++) apply(agents, space.events[i])
+  return agents
+}
+
+// The paths depict dependencies, not extra messages between workers.
+function routes(agents, event) {
+  const id = event.index ?? hub
+  const agent = agents[id]
+  if (event.kind === 'revise') {
+    const to = agents.findIndex(a => a.name && a.name === event.task)
+    return to === hub ? [] : [[id, to]]
+  }
+  if (event.kind === 'start' && agent) {
+    const sources = []
+    agents.forEach((a, i) => {
+      if (!a.role && i !== id && a.status === 'completed' &&
+          (review(agent) || agent.dependsOn?.includes(a.name))) sources.push(i)
+    })
+    return (sources.length ? sources : [hub]).map(from => [from, id])
+  }
+  if (!agent) return []
+  if (['suggest', 'accept'].includes(event.kind)) return [[id, hub]]
+  if (event.kind === 'finish' && !review(agent)) {
+    const hasNext = agents.some(review) || agents.some(a => a.dependsOn?.includes(agent.name))
+    if (!hasNext || event.status !== 'completed') return [[id, hub]]
+  }
+  return []
+}
+
+// Compress long waits, keep overlapping starts close together and leave
+// decisions on screen long enough to follow the return path.
+function spacing(prev, event) {
+  if (!prev) return 0
+  if (prev.kind === 'created') return 460
+  if (prev.kind === 'revise') return 1580
+  if (prev.kind === 'suggest' || prev.kind === 'accept') return 1740
+  if (prev.kind === 'finish') return event.kind === 'finish' ? 320 : 680
+  if (event.kind === 'start' && event.at - prev.at < 1000) return 200
+  return 1150 + Math.min(1050, Math.round(Math.sqrt(Math.max(0, event.at - prev.at)) * 5))
+}
+
+export function timeline(space) {
+  const agents = position(space, -1)
+  let time = 0
+  const cues = space.events.map((event, i) => {
+    time += spacing(space.events[i - 1], event)
+    const prev = space.events[i - 1]
+    const retry = prev?.kind === 'revise' && event.kind === 'start' && prev.task === agents[event.index]?.name
+    const paths = retry ? [] : routes(agents, event)
+    apply(agents, event)
+    return { time, event, paths }
+  })
+  return { cues, duration: time + 1700 }
+}
+
+export function indexAt(cues, time) {
+  let lo = 0, hi = cues.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (cues[mid].time > time) hi = mid
+    else lo = mid + 1
+  }
+  return lo - 1
+}

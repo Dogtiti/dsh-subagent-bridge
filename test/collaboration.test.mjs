@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { collaboration } from '../src/collaboration.js'
+import { dashboardRoute } from '../src/dashboard.js'
+
+function fixture() {
+  const flow = {
+    id: 'flow', createdAt: 1, goal: 'Preview', orchestrated: true, planner: 'caller',
+    stage: 'independent', status: 'completed', revisions: 1,
+    tasks: [{
+      name: 'edit', worker: 'code', operationId: 'second', files: ['page.css'], type: 'ui',
+      status: 'completed', message: 'private assignment', text: 'private reply',
+      history: [{ operationId: 'first', endedAt: 3 }, { operationId: 'second', endedAt: 10 }],
+    }],
+    reviews: [
+      { at: 6, role: 'independent', operationId: 'review', verdict: 'revise', revision: 0, task: 'edit', feedback: 'private' },
+      { at: 7, role: 'caller', operationId: 'review', verdict: 'revise', revision: 0, task: 'edit' },
+      { at: 11, role: 'caller', verdict: 'accept', revision: 1 },
+    ],
+  }
+  const operations = new Map()
+  for (const [id, taskName, model, start] of [
+    ['first', 'code', 'alpha', 2], ['second', 'code', 'beta', 9],
+    ['review', 'run_flow_bridge_independent_0', 'gamma', 4],
+  ]) operations.set(id, {
+    workflowId: flow.id, operationId: id, taskName, model: { model, secret: 'private' },
+    startedAt: start, endedAt: start + 1, status: 'completed', sessionId: 'private',
+    logs: [{ event: 'tool/call', label: 'private' }],
+    checks: [{ runner: 'node --test', status: 'passed', command: 'private', counts: { pass: 5, tests: 6 } }],
+  })
+  return { flow, operations, workflows: new Map([[flow.id, flow]]) }
+}
+
+test('retained attempts, control turns and caller decisions stay chronological and separate', () => {
+  const state = fixture()
+  const { space } = collaboration(state)
+  assert.deepEqual(space.events.map(e => e.at), [1, 2, 3, 4, 5, 6, 7, 9, 10, 11])
+  assert.deepEqual(space.agents.map(a => a.model), ['beta', 'gamma'])
+  assert.equal(space.events[1].model, 'alpha')
+  assert.equal(space.events[5].kind, 'suggest')
+  assert.equal(space.events[5].index, 1)
+  assert.equal(space.events[6].kind, 'revise')
+  assert.equal(space.events[6].index, undefined)
+  assert.equal(space.events[6].task, 'edit')
+  assert.deepEqual(space.events[8].checks, [{ runner: 'node --test', status: 'passed', passed: 5, total: 6 }])
+  assert.doesNotMatch(JSON.stringify(space), /private|workerId|operationId|sessionId|logs|feedback|command/)
+})
+
+test('current waiting agent uses coarse activity, not command or tool arguments', () => {
+  const state = fixture()
+  const job = state.flow.tasks[0]
+  state.flow.status = job.status = 'running'
+  job.pendingQuestion = { questions: [{ question: 'private' }] }
+  job.history.pop()
+  const op = state.operations.get('second')
+  delete op.endedAt
+  op.status = 'running'
+  const { space } = collaboration(state)
+  assert.equal(space.status, 'waiting')
+  assert.equal(space.agents[0].status, 'waiting')
+  assert.equal(space.agents[0].activity, 'usingTool')
+  assert.doesNotMatch(JSON.stringify(space), /private/)
+  op.handedOff = true
+  assert.equal(collaboration(state).space.agents[0].activity, undefined)
+})
+
+test('missing, pruned and foreign receipts cannot fabricate times or leak another model', () => {
+  const state = fixture()
+  state.operations.delete('first')
+  state.operations.get('second').workflowId = 'different'
+  state.operations.get('review').workflowId = 'other'
+  const { space } = collaboration(state)
+  assert.deepEqual(space.events.map(e => e.at), [1, 3, 6, 7, 11])
+  assert.doesNotMatch(JSON.stringify(space), /alpha|beta|gamma|private/)
+  assert.equal(collaboration(state, 'different').space, undefined)
+  state.workflows.clear()
+  assert.deepEqual(collaboration(state).items, [])
+})
+
+test('selecting a space favors running flows, supports explicit selection, and needs no MCP actions', async () => {
+  const state = fixture()
+  state.flow.status = 'running'
+  state.workflows.set('recent', { id: 'recent', tasks: [], stage: 'execute', status: 'cancelled' })
+  const route = dashboardRoute({}, {}, undefined, state)
+  const url = 'http://dsh.internal/api/subagent-bridge'
+  const request = (args, headers) => route.fetch(new Request(url, {
+    method: 'POST', headers, body: JSON.stringify({ action: 'collaboration', args }),
+  }))
+  assert.equal((await request({})).status, 403)
+  const headers = { 'x-bridge-panel': '1' }
+  assert.equal((await request({}, { ...headers, 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.equal((await (await request({}, headers)).json()).space.workflowId, 'flow')
+  assert.equal((await (await request({ workflowId: 'recent' }, headers)).json()).space.status, 'cancelled')
+  for (const asset of ['space.css', 'orbit.js', 'space.js', 'replay.js']) {
+    const res = await route.fetch(new Request(url + '?asset=' + asset))
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type'), /text\/(css|javascript)/)
+  }
+})
+
+
+test('replay follows dependencies and review results without leaking later evidence', async () => {
+  const { hub, timeline, position, indexAt } = await import('../panel/replay.js')
+  const space = {
+    agents: [
+      { name: 'code', status: 'completed', model: 'final', checks: [{ total: 8 }] },
+      { name: 'test', status: 'completed', dependsOn: ['code'] },
+      { role: 'independent', status: 'completed' },
+    ],
+    events: [
+      { at: 0, kind: 'created' },
+      { at: 20, kind: 'start', index: 0, model: 'first' },
+      { at: 12000, kind: 'finish', index: 0, status: 'completed', checks: [{ total: 2 }] },
+      { at: 12100, kind: 'start', index: 1 },
+      { at: 13100, kind: 'finish', index: 1, status: 'completed' },
+      { at: 13150, kind: 'start', index: 2 },
+      { at: 16300, kind: 'finish', index: 2, status: 'completed', checks: [{ total: 3 }] },
+      { at: 16301, kind: 'accept', index: 2, role: 'independent' },
+      { at: 18450, kind: 'revise', role: 'caller', task: 'code' },
+      { at: 18451, kind: 'start', index: 0, model: 'final' },
+    ],
+  }
+  const { cues, duration } = timeline(space)
+  assert.deepEqual(cues.map(c => c.paths), [
+    [], [[hub, 0]], [], [[0, 1]], [], [[0, 2], [1, 2]], [], [[2, hub]], [[hub, 0]], [],
+  ])
+  assert.equal(position(space, 0)[0].model, undefined)
+  assert.equal(position(space, 1)[0].model, 'first')
+  assert.equal(position(space, 1)[0].checks, undefined)
+  assert.equal(position(space, 3)[0].checks[0].total, 2)
+  assert.deepEqual(position(space, 8).map(a => a.status), ['queued', 'queued', 'pending'])
+  assert.ok(position(space, 8).every(a => !a.checks))
+  assert.equal(position(space)[0].checks[0].total, 8)
+  for (const [index, cue] of cues.entries()) {
+    assert.equal(indexAt(cues, cue.time), index)
+    assert.equal(indexAt(cues, cue.time - 1), index - 1)
+  }
+  assert.equal(indexAt(cues, duration), cues.length - 1)
+})
+
+test('parallel starts overlap and missing receipts cannot invent a dependency transfer', async () => {
+  const { hub, timeline, position } = await import('../panel/replay.js')
+  const space = {
+    agents: [{ name: 'one' }, { name: 'two' }, { name: 'three', dependsOn: ['one'] }],
+    events: [
+      { at: 100, kind: 'start', index: 0 },
+      { at: 100, kind: 'start', index: 1 },
+      { at: 120000, kind: 'finish', index: 0, status: 'failed' },
+      { at: 120050, kind: 'start', index: 2 },
+      { at: 120060, kind: 'revise', task: 'missing' },
+    ],
+  }
+  const { cues } = timeline(space)
+  assert.ok(cues[1].time < 500)
+  assert.ok(cues[2].time < 3000)
+  assert.deepEqual(position(space, 1).map(a => a.status), ['running', 'running', 'pending'])
+  assert.deepEqual(cues.map(c => c.paths), [[[hub, 0]], [[hub, 1]], [[0, hub]], [[hub, 2]], []])
+  assert.deepEqual(timeline({ agents: [], events: [] }).cues, [])
+})

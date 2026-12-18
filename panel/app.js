@@ -1,8 +1,31 @@
 import { diagnostic, language, locale, setLanguage, setText, t, translate } from './subagent-bridge?asset=i18n.js'
 
-// The conversation tab shares DSH's origin. Use the actual UI language, even
+// The embedded board shares DSH's origin. Use the actual UI language, even
 // when the saved locale follows the system. Keep the frame and form state alive.
 const host = window.frameElement?.ownerDocument.documentElement
+let space, spaceRequest = 0
+// DSH resolves "system" itself. An absent dark attribute in the frame's
+// parent means light, including when the OS prefers dark.
+const system = matchMedia('(prefers-color-scheme: dark)')
+function syncTheme() {
+  const dark = host ? host.ownerDocument.body.hasAttribute('data-ds-dark-theme') : system.matches
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  space?.themeChanged()
+}
+const themeObserver = new MutationObserver(syncTheme)
+function watchTheme() {
+  if (host) themeObserver.observe(host.ownerDocument.body, { attributeFilter: ['data-ds-dark-theme'] })
+  else system.addEventListener('change', syncTheme)
+  syncTheme()
+}
+watchTheme()
+window.addEventListener('pagehide', () => {
+  themeObserver.disconnect()
+  system.removeEventListener('change', syncTheme)
+})
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) watchTheme()
+})
 let preference = host?.lang || document.documentElement.dataset.locale || null
 const entry = new URLSearchParams(location.search).get('lang')
 setLanguage(preference || entry || navigator.language)
@@ -73,7 +96,9 @@ let page = 'runs',
   loaded = false,
   loading = false,
   selected
-async function navigate(next) {
+async function navigate(next, workflowId) {
+  spaceRequest++
+  if (page === 'space') space?.stop()
   page = next
   for (const tab of document.querySelectorAll('nav button')) {
     const current = tab.dataset.page === next
@@ -82,13 +107,14 @@ async function navigate(next) {
     else tab.removeAttribute('aria-current')
   }
   error()
+  if (page === 'space') return refreshSpace(workflowId)
   if (page === 'settings') void updateHooks('status')
   if (page === 'settings' && !loaded) {
     try {
       await loadProfile()
       loaded = true
-      const models = await call('models')
-      $('models').replaceChildren(...models.map((m) => new Option(m, m)))
+      catalog = await call('models')
+      if (editor.open) $('findModel').oninput()
     } catch (e) {
       error(e)
     }
@@ -98,37 +124,40 @@ for (const tab of document.querySelectorAll('nav button')) tab.onclick = () => n
 const lanes = ['running', 'awaiting_review', 'blocked', 'completed', 'cancelled']
 for (const key of lanes) $('phase').add(option(key))
 $('query').oninput = $('phase').onchange = $('projects').onchange = $('sort').onchange = () => renderBoard(true)
+$('emptyLanes').onchange = () => renderBoard(true)
 $('refresh').onclick = refresh
 const drawer = $('detail')
 $('dismiss').onclick = () => drawer.close()
 // Backdrop events target the dialog too. Both ends of the click must be
 // outside so selecting text or dragging a scrollbar cannot dismiss it.
-let pressedOutside = false
-function outside(event) {
-  if (event.target !== drawer || event.button !== 0) return false
-  const { left, right, top, bottom } = drawer.getBoundingClientRect()
-  return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
-}
-drawer.onpointerdown = (event) => {
-  pressedOutside = outside(event)
-}
-drawer.onpointercancel = () => {
-  pressedOutside = false
-}
-drawer.onclick = (event) => {
-  if (pressedOutside && outside(event)) drawer.close()
-  pressedOutside = false
-}
-drawer.onclose = () => {
-  pressedOutside = false
-  if (!drawer.open) selected = undefined
+for (const dialog of document.querySelectorAll('dialog')) {
+  let pressedOutside = false
+  function outside(event) {
+    if (event.target !== dialog || event.button !== 0) return false
+    const { left, right, top, bottom } = dialog.getBoundingClientRect()
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+  }
+  dialog.onpointerdown = (event) => { pressedOutside = outside(event) }
+  dialog.onpointercancel = () => { pressedOutside = false }
+  dialog.onclick = (event) => {
+    if (pressedOutside && outside(event)) dialog.close()
+    pressedOutside = false
+  }
+  dialog.onclose = () => {
+    pressedOutside = false
+    if (dialog === drawer && !drawer.open) selected = undefined
+  }
 }
 
-function cell(title, subtitle) {
+function cell(title, subtitle, tooltip) {
   const node = el('span')
   if (typeof title === 'string') node.title = title
   node.append(el('strong', title))
-  if (subtitle) node.append(el('small', subtitle))
+  if (subtitle) {
+    const detail = el('small', subtitle)
+    if (tooltip) detail.title = tooltip
+    node.append(detail)
+  }
   return node
 }
 function row(items, header = false) {
@@ -148,12 +177,23 @@ function taskCard(task) {
   const { workflowId, operationId, goal, title, task_name, root, models, status, lane, total, done } = task
   const card = button(null, () => show(workflowId ? { workflowId } : { operationId }), 'task-card')
   card.dataset.key = workflowId ? 'flow-' + workflowId : 'op-' + operationId
-  const heading = el('strong', goal || title || task_name || msg('directTask'))
-  heading.title = heading.textContent
-  const tags = el('span', null, 'tags')
+  const text = goal || title || task_name
+  const first = text?.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/, 1)[0]
+  const brief = first && first.length >= 6 && first.length < text.length
+  const heading = el('strong', brief ? first.replace(/[。.]+$/, '') : text || msg('directTask'))
+  heading.title = text || ''
+  const head = el('span', null, 'card-head')
   const repo = el('span', folder(root), 'repo')
   if (root !== '(default)') repo.title = root
-  tags.append(repo)
+  head.append(glyph('M2 16V4h6l2 2h8v10zM2 8h16'), repo)
+  card.append(head, heading)
+  if (brief && ['completed', 'cancelled'].includes(lane)) {
+    const rest = text.slice(first.length).trim()
+    // Board summaries can end mid-word. Prefer one complete sentence.
+    const sentence = rest.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/, 1)[0]
+    if (sentence) card.append(el('span', sentence + (sentence === rest && text.length === 120 ? '…' : ''), 'excerpt'))
+  }
+  const tags = el('span', null, 'tags')
   if (models.length) {
     const model = el('span', models[0], 'engine')
     model.title = models.join(', ')
@@ -164,7 +204,6 @@ function taskCard(task) {
       tags.append(more)
     }
   }
-  card.append(heading, tags)
   if (lane === 'blocked') {
     card.append(
       el(
@@ -187,6 +226,7 @@ function taskCard(task) {
     if (focus) card.append(el('span', focus, 'hint'))
   }
   const footer = el('span', null, 'meta')
+  if (models.length) footer.append(tags)
   if (total) {
     const meter = el('progress')
     meter.max = total
@@ -208,7 +248,7 @@ function taskCard(task) {
       })
     })
     stamp.dateTime = date.toISOString()
-    footer.append(stamp)
+    head.append(stamp)
   }
   if (footer.childElementCount) card.append(footer)
   return card
@@ -259,6 +299,8 @@ function renderBoard(reset = false) {
     )
     .sort((a, b) => order * (a.createdAt - b.createdAt))
   board.setAttribute('aria-busy', 'false')
+  const occupied = new Set(visible.map((task) => task.lane))
+  $('emptyLanes').parentElement.hidden = !!filter || !visible.length || occupied.size === lanes.length
   if (!visible.length) {
     const empty = el('div', null, 'empty')
     empty.append(
@@ -280,7 +322,7 @@ function renderBoard(reset = false) {
     [...board.querySelectorAll('.stack')].map((stack) => [stack.parentElement.dataset.lane, stack.scrollTop]),
   )
   board.replaceChildren(
-    ...(filter ? [filter] : lanes).map((key) => {
+    ...lanes.filter((key) => occupied.has(key) || (!filter && $('emptyLanes').checked)).map((key) => {
       const group = visible.filter((task) => task.lane === key)
       const lane = el('section', null, 'lane')
       lane.dataset.lane = key
@@ -302,13 +344,53 @@ function renderBoard(reset = false) {
       stack.scrollTop = positions.get(stack.parentElement.dataset.lane) ?? 0
 }
 
+function renderShares(groups) {
+  const totals = new Map()
+  let total = 0
+  for (const { model, totalTokens } of groups) {
+    if (!(totalTokens > 0)) continue
+    totals.set(model, (totals.get(model) || 0) + totalTokens)
+    total += totalTokens
+  }
+  const models = [...totals].sort((a, b) => b[1] - a[1])
+  const colors = ['blue', 'mint', 'violet', 'amber', 'rose', 'muted']
+  if (models.length > colors.length) {
+    const rest = models.splice(colors.length - 1)
+    models.push([null, rest.reduce((sum, [, n]) => sum + n, 0)])
+  }
+  const shares = $('shares')
+  shares.replaceChildren()
+  if (!total) shares.append(el('small', msg('noTokens')))
+  let start = 0
+  const stops = []
+  for (const [i, [model, tokens]] of models.entries()) {
+    const color = 'var(--' + colors[i] + ')'
+    const percent = (tokens / total) * 100
+    stops.push(color + ' ' + start + '% ' + (start + percent) + '%')
+    start += percent
+    const item = el('div', null, 'share')
+    item.style.setProperty('--swatch', color)
+    const name = model === null ? msg('otherModels') : model === '(unknown)' ? msg('unknownModel') : model
+    const label = el('span', name)
+    if (model) label.title = model
+    item.append(label, el('small', () => number(tokens)), el('strong', percent < .1 ? '<0.1%' : +percent.toFixed(1) + '%'))
+    shares.append(item)
+  }
+  $('shareRing').style.background = total ? 'conic-gradient(' + stops.join(',') + ')' : ''
+  setText($('tokenTotal'), () => {
+    $('tokenTotal').title = number(total)
+    return total.toLocaleString(locale, { notation: 'compact', maximumFractionDigits: 1 })
+  })
+}
+
 function render() {
   renderBoard()
   const { usage } = snapshot
-  setText($('daily'), () =>
+  renderShares(usage.groups)
+  setText($('daily'), () => money(usage.today, usage.currency))
+  setText($('pricing'), () =>
     [
-      t('today', money(usage.today, usage.currency)) +
-        (usage.dailyBudget == null ? '' : ' / ' + money(usage.dailyBudget, usage.currency)),
+      usage.dailyBudget != null && t('budget', money(usage.dailyBudget, usage.currency)),
       usage.todayPricedSubtotal != null && t('subtotal', money(usage.todayPricedSubtotal, usage.currency)),
       usage.todayUnpriced && t('missingPrice', usage.todayUnpriced),
     ]
@@ -332,7 +414,7 @@ function render() {
   for (const g of usage.groups)
     $('breakdown').append(
       row([
-        cell(g.model === '(unknown)' ? msg('unknownModel') : g.model, project(g.root)),
+        cell(g.model === '(unknown)' ? msg('unknownModel') : g.model, folder(g.root || '(default)'), g.root),
         () => (typeName(g.type) ?? '—') + ' × ' + number(g.count),
         cell(
           () => number(g.inputTokens) + ' / ' + number(g.outputTokens),
@@ -379,7 +461,34 @@ $('quota').onclick = async () => {
   }
 }
 
+async function refreshSpace(workflowId) {
+  const request = ++spaceRequest
+  try {
+    if (!space) {
+      const { createSpace } = await import('./subagent-bridge?asset=space.js')
+      if (request !== spaceRequest) return
+      space = createSpace({ $, el, button, stageName, typeName, refreshSpace, show })
+    }
+    if (workflowId) space.pick(workflowId)
+    const data = await call('collaboration', { workflowId: workflowId ?? space.id() })
+    if (request !== spaceRequest) return
+    syncLanguage(data.locale)
+    space.update(data)
+    if (selected && drawer.open && !pendingActions.has(selected)) await show(selected)
+    if (request !== spaceRequest) return
+    const updated = Date.now()
+    setText($('sync'), () => t('updated', time(updated)))
+    error()
+  } catch (e) {
+    if (request !== spaceRequest) return
+    space?.stop()
+    error(e)
+    setText($('sync'), msg('disconnected'))
+  }
+}
+
 async function refresh() {
+  if (page === 'space') return refreshSpace()
   if (loading) return
   loading = true
   try {
@@ -396,6 +505,7 @@ async function refresh() {
       return
     }
     const { locale: active, ...current } = await call('snapshot')
+    if (page === 'space') return
     syncLanguage(active)
     if (JSON.stringify(snapshot) !== JSON.stringify(current)) {
       snapshot = current
@@ -411,6 +521,7 @@ async function refresh() {
     setText($('sync'), () => t('updated', time(updated)))
     error()
   } catch (e) {
+    if (page === 'space') return
     error(e)
     setText($('sync'), msg('disconnected'))
   } finally {
@@ -528,6 +639,10 @@ async function show(args) {
     if (info.result) box.append(el('h3', msg('result')), el('p', info.result, 'answer'))
     conversationLinks(box, links)
     const actions = el('div', null, 'actions')
+    if (flow && page !== 'space') actions.append(button(msg('viewSpace'), () => {
+      drawer.close()
+      void navigate('space', args.workflowId)
+    }, 'primary'))
     if (info.canResume) actions.append(button(msg('resume'), () => change('workflow', { ...args, action: 'resume' })))
     if (flow && ['running', 'paused', 'blocked', 'awaiting_review'].includes(info.status))
       actions.append(button(msg('cancelFlow'), () => change('workflow', { ...args, action: 'cancel' }), 'danger'))
@@ -543,55 +658,206 @@ async function show(args) {
   }
 }
 
-function modelInput(parent, entry, removable = true) {
-  const r = el('div', null, 'model')
-  const input = el('input')
-  input.setAttribute('list', 'models')
-  input.dataset.label = 'dshModel'
-  input.dataset.placeholder = 'modelHint'
-  translate(input)
-  input.value = typeof entry === 'string' ? entry : (entry?.model ?? '')
-  const effort = el('select')
-  effort.dataset.label = 'effort'
-  translate(effort)
-  for (const key of new Set(['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', entry?.reasoningEffort ?? '']))
-    effort.add(option(key || 'defaultEffort', key))
-  effort.value = entry?.reasoningEffort ?? ''
-  r.append(input, effort)
-  if (removable) r.append(button(msg('remove'), () => r.remove()))
-  parent.append(r)
+// The overview shows the effective assignment. Only the open editor owns a
+// working copy. Closing it never changes the draft or writes a policy.
+const routeIcons = {
+  coding: 'm6 5-4 5 4 5m8-10 4 5-4 5M12 3 8 17',
+  ui: 'M3 3h14v14H3zM3 7h14m-9 0v10',
+  documentation: 'M4 2h8l4 4v12H4zM12 2v5h4M7 10h6m-6 4h4',
+  review: 'M10 2c2 2 5 2 7 3v5q0 5-7 8-7-3-7-8V5q4-1 7-3ZM7 10l2 2 4-4',
+  complex: 'm10 2 8 5-8 5-8-5zM2 11l8 5 8-5',
+  research: 'M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0ZM13 13l5 5',
+  other: 'M4 5h12M4 10h12M4 15h12',
 }
-function readModels(parent) {
-  return [...parent.querySelectorAll('.model')]
-    .map((r) => ({
-      model: r.querySelector('input').value.trim(),
-      reasoningEffort: r.querySelector('select').value || undefined,
-    }))
-    .filter((m) => m.model)
+function glyph(path) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 20 20')
+  svg.setAttribute('aria-hidden', 'true')
+  const line = document.createElementNS(ns, 'path')
+  line.setAttribute('d', path)
+  svg.append(line)
+  return svg
 }
-function pool(target, route, required) {
-  const entries = route?.pool ?? (Array.isArray(route) ? route : route ? [route] : [])
-  const models = el('div'),
-    fallback = el('div'),
-    strategy = el('select')
-  fallback.append(el('small', msg('fallback')))
-  fallback.className = 'fallback'
-  strategy.dataset.label = 'strategy'
-  translate(strategy)
-  strategy.add(option('round_robin'))
-  strategy.add(option('random'))
-  strategy.value = route?.strategy ?? 'round_robin'
-  for (const item of entries) modelInput(models, item)
-  if (required && !entries.length) modelInput(models)
-  for (const item of route?.fallback ?? []) modelInput(fallback, item)
-  const controls = el('div', null, 'actions')
-  controls.append(
-    button(msg('add'), () => modelInput(models)),
-    strategy,
-    button(msg('addFallback'), () => modelInput(fallback)),
-  )
-  target.replaceChildren(models, controls, fallback)
-  target.read = () => ({ pool: readModels(models), fallback: readModels(fallback), strategy: strategy.value })
+const shortName = (model) => model.slice(model.indexOf('/') + 1)
+const candidate = (entry) => typeof entry === 'string' ? { model: entry } : { ...entry }
+function pool(route) {
+  return {
+    pool: (route?.pool ?? (Array.isArray(route) ? route : route ? [route] : [])).map(candidate),
+    fallback: (route?.fallback ?? []).map(candidate),
+    strategy: route?.strategy === 'random' ? 'random' : 'round_robin',
+  }
+}
+let catalog = [], planner, executor, routes, scope, dirty
+const editor = $('editor')
+function changed() {
+  dirty = true
+  $('notice').className = ''
+  setText($('notice'), msg('unsaved'))
+}
+function assignment(node, route) {
+  const names = route.pool.map((m) => m.model)
+  node.title = names.join(', ')
+  setText(node, names.length ? shortName(names[0]) + (names.length > 1 ? '  +' + (names.length - 1) : '') : msg('pickExecutor'))
+}
+function renderRoles() {
+  if (planner === 'caller') {
+    setText($('planName'), msg('caller'))
+    $('planName').title = ''
+  } else assignment($('planName'), pool(planner))
+  assignment($('execName'), executor)
+  $('executor').classList.toggle('unset', !executor.pool.length)
+  for (const row of $('routes').children) {
+    const route = routes[row.dataset.route]
+    const inherited = !route.pool.length
+    row.querySelector('small').hidden = !inherited
+    if (inherited) row.title = executor.pool.map((m) => m.model).join(', ')
+    else row.removeAttribute('title')
+    const name = row.querySelector('strong')
+    name.hidden = inherited && !executor.pool.length
+    assignment(name, inherited ? executor : route)
+  }
+}
+function editRole(kind, key) {
+  const planning = kind === 'planner'
+  const data = pool(planning ? planner === 'caller' ? null : planner : key ? routes[key] : executor)
+  let list = data.pool
+  const search = $('findModel')
+  const choices = $('models')
+  setText($('editTitle'), key ? () => typeName(key) : msg(planning ? 'planning' : 'execution'))
+  $('poolTools').hidden = planning
+  $('resetRoute').hidden = !key
+  $('strategy').value = data.strategy
+  search.value = ''
+
+  function select(model) {
+    if (planning) list.length = 0
+    if (model) list.push({ model })
+    search.value = ''
+    renderSelection()
+    search.focus()
+  }
+  function filterModels() {
+    const query = search.value.trim()
+    const match = (name) => name.toLowerCase().includes(query.toLowerCase())
+    choices.replaceChildren()
+    function choice(model, name) {
+      const picked = model ? list.some(m => m.model === model) : !list.length
+      const option = button(null, () => select(model))
+      option.append(el('span', name), glyph(picked ? 'M3 10l5 5 9-10' : 'M4 10h12M10 4v12'))
+      option.disabled = picked || list.length >= 32
+      if (model) {
+        option.title = model
+        option.setAttribute('aria-label', model)
+      }
+      choices.append(option)
+    }
+    if (planning && match('codex ' + t('caller'))) choice(null, msg('caller'))
+    if (/^[^/\s]+\/\S+$/.test(query) && !catalog.includes(query)) choice(query, msg('useModel', query))
+    let provider
+    for (const model of catalog) {
+      if (!match(model)) continue
+      const next = model.split('/')[0]
+      if (next !== provider) choices.append(el('h3', next))
+      provider = next
+      choice(model, shortName(model))
+    }
+    if (!choices.childElementCount) choices.append(el('p', msg('modelHint')))
+    choices.scrollTop = 0
+  }
+  function renderSelection() {
+    const reserve = list === data.fallback
+    setText($('primaryPool'), () => [t('candidates'), data.pool.length || ''].join(' ').trim())
+    setText($('reservePool'), () => [t('reserves'), data.fallback.length || ''].join(' ').trim())
+    $('primaryPool').setAttribute('aria-pressed', String(!reserve))
+    $('reservePool').setAttribute('aria-pressed', String(reserve))
+    $('reservePool').disabled = !data.pool.length && !data.fallback.length
+    $('strategy').hidden = reserve || data.pool.length < 2
+    const selected = $('selectedModels')
+    selected.replaceChildren()
+    if (!list.length) selected.append(el('p', msg(planning ? 'caller' : reserve ? 'fallback' : key ? 'routeHint' : 'executionHelp')))
+    list.forEach((entry, index) => {
+      const row = el('div', null, 'model')
+      const name = el('span', entry.model)
+      name.title = entry.model
+      const effort = el('select')
+      effort.dataset.label = 'effort'
+      translate(effort)
+      for (const level of new Set(['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', entry.reasoningEffort ?? '']))
+        effort.add(option(level || 'defaultEffort', level))
+      effort.value = entry.reasoningEffort ?? ''
+      effort.onchange = () => { entry.reasoningEffort = effort.value || undefined }
+      const remove = button(null, () => {
+        list.splice(index, 1)
+        renderSelection()
+        search.focus()
+      }, 'remove')
+      remove.append(glyph('M5 5l10 10M15 5 5 15'))
+      remove.dataset.label = 'remove'
+      translate(remove)
+      row.append(name, effort, remove)
+      selected.append(row)
+    })
+    const missingPrimary = !data.pool.length && !!data.fallback.length
+    $('applyEdit').disabled = missingPrimary
+    $('poolWarning').hidden = !missingPrimary
+    filterModels()
+  }
+  for (const [id, items] of [['primaryPool', data.pool], ['reservePool', data.fallback]]) {
+    $(id).onclick = () => {
+      list = items
+      search.value = ''
+      renderSelection()
+    }
+  }
+  search.oninput = filterModels
+  editor.onkeydown = e => {
+    if (e.isComposing || (e.target !== search && !choices.contains(e.target))) return
+    const buttons = [...choices.querySelectorAll('button:enabled')]
+    if (e.target === search && e.key === 'Enter') {
+      e.preventDefault()
+      if (search.value.trim()) buttons[0]?.click()
+    } else if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault()
+      const next = buttons.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1)
+      const target = buttons[next] ?? search
+      target.focus()
+    }
+  }
+  function apply() {
+    data.strategy = $('strategy').value
+    if (planning) planner = data.pool[0] || 'caller'
+    else if (key) routes[key] = data
+    else executor = data
+    renderRoles()
+    changed()
+    editor.close()
+  }
+  $('resetRoute').onclick = () => {
+    data.pool.length = data.fallback.length = 0
+    apply()
+  }
+  $('applyEdit').onclick = apply
+  renderSelection()
+  editor.showModal()
+}
+$('closeEditor').onclick = $('cancelEdit').onclick = () => editor.close()
+$('planner').onclick = () => editRole('planner')
+$('executor').onclick = () => editRole('executor')
+$('profile').oninput = changed
+for (const input of document.querySelectorAll('.stepper input')) {
+  for (const increase of [false, true]) {
+    const control = button(null, () => {
+      if (increase) input.stepUp()
+      else input.stepDown()
+      changed()
+    })
+    control.append(glyph(increase ? 'M4 10h12M10 4v12' : 'M4 10h12'))
+    control.dataset.label = (increase ? 'increase' : 'decrease') + (input.id === 'revisions' ? 'Revisions' : 'Concurrency')
+    translate(control)
+    if (increase) input.after(control)
+    else input.before(control)
+  }
 }
 const modeInputs = $('profile').elements.namedItem('mode')
 function describeMode() {
@@ -641,38 +907,58 @@ $('checkHooks').onclick = () => updateHooks('status')
 $('installHooks').onclick = () => updateHooks('install')
 $('removeHooks').onclick = () => updateHooks('remove')
 
-let scope
-async function loadProfile() {
-  const cwd = $('project').value.trim()
+async function loadProfile(cwd = '') {
   const { profile: p } = await call('policy', { cwd })
+  displayProfile(p, cwd)
+}
+function displayProfile(p, cwd) {
   scope = cwd
+  dirty = false
+  setText($('scopeName'), scope ? folder(scope) : msg('allProjects'))
+  $('scopeName').title = scope
   modeInputs.value = p.mode ?? 'auto'
   describeMode()
   setText($('notice'), '')
-  $('leader').value = p.planner === 'caller' ? 'caller' : 'model'
-  $('planner').replaceChildren()
-  modelInput($('planner'), p.planner === 'caller' ? null : p.planner, false)
-  $('leader').onchange = () => {
-    $('planner').hidden = $('leader').value === 'caller'
-  }
-  $('leader').onchange()
-  pool($('executor'), p.executor, true)
+  planner = p.planner ?? 'caller'
+  executor = pool(p.executor)
+  routes = Object.create(null)
   $('routes').replaceChildren()
   for (const key of new Set([...types, ...Object.keys(p.routes)])) {
-    const container = el('div')
-    container.dataset.route = key
-    $('routes').append(
-      el('h3', () => typeName(key)),
-      container,
-    )
-    pool(container, p.routes[key], false)
+    routes[key] = pool(p.routes[key])
+    const row = button(null, () => editRole('route', key))
+    row.dataset.route = key
+    row.setAttribute('aria-haspopup', 'dialog')
+    row.append(glyph(routeIcons[key] ?? routeIcons.other), el('span', () => typeName(key)),
+      el('small', msg('defaultRoute')), el('strong'), glyph('m8 5 5 5-5 5'))
+    $('routes').append(row)
   }
+  renderRoles()
   $('revisions').value = p.maxRevisions
   $('concurrency').value = p.concurrency
   $('independent').checked = !!p.independentReview
   $('escalate').checked = !!p.escalate
+  $('save').disabled = false
+  $('profile').inert = false
 }
-$('load').onclick = () => loadProfile().catch(error)
+$('changeScope').onclick = () => {
+  $('project').value = scope ?? ''
+  $('scopeDialog').showModal()
+}
+$('scopeForm').querySelector('button').onclick = () => $('scopeDialog').close()
+$('scopeForm').onsubmit = async (e) => {
+  e.preventDefault()
+  if (dirty && !confirm(t('discardPrompt'))) return
+  $('load').disabled = true
+  try {
+    await loadProfile($('project').value.trim())
+    error()
+  } catch (e) {
+    error(e)
+  } finally {
+    $('load').disabled = false
+    $('scopeDialog').close()
+  }
+}
 $('profile').onsubmit = async (e) => {
   e.preventDefault()
   const notice = $('notice')
@@ -681,37 +967,33 @@ $('profile').onsubmit = async (e) => {
     notice.className = 'danger'
   }
   $('save').disabled = true
+  $('profile').inert = $('changeScope').disabled = true
   try {
-    if ($('project').value.trim() !== scope) return invalid('loadFirst')
-    const routes = {}
-    for (const node of document.querySelectorAll('[data-route]')) {
-      const route = node.read()
-      if (route.pool.length) routes[node.dataset.route] = route
-    }
-    const executor = $('executor').read()
     const mode = modeInputs.value
-    if (mode !== 'off' && !executor.pool.length) return invalid('needExecutor')
-    const planner = $('leader').value === 'caller' ? 'caller' : readModels($('planner'))[0]
+    if (mode !== 'off' && !executor.pool.length) return invalid('needDefaultExecutor')
     if (!planner) return invalid('needPlanner')
-    await call('configure', {
+    const effective = await call('configure', {
       cwd: scope,
       profile: {
         mode,
         planner,
         executor: executor.pool.length ? executor : undefined,
-        routes,
+        routes: Object.fromEntries(Object.entries(routes).filter(([, route]) => route.pool.length)),
         concurrency: +$('concurrency').value,
         maxRevisions: +$('revisions').value,
         independentReview: $('independent').checked,
         escalate: $('escalate').checked,
       },
     })
+    // Clearing a project override can reveal a parent route.
+    displayProfile(effective, scope)
     setText(notice, msg('saved'))
-    notice.className = ''
+    notice.className = 'success'
   } catch (e) {
     setText(notice, problem(e))
     notice.className = 'danger'
   } finally {
+    $('profile').inert = $('changeScope').disabled = false
     $('save').disabled = false
   }
 }

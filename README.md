@@ -15,11 +15,13 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 Codex plans the work and reviews the results. DSH runs the tasks on the models you choose.
 
-1. [Connect Codex to the MCP server](#codex), then select **Tasks** at the top right of the blank DSH home screen. In an existing conversation, use the **Tasks** tab or the **…** menu.
-2. Open **Model roles**. Keep the current Codex conversation as the planner, select one or more DSH models to run tasks, then choose **Save model roles**.
+1. [Connect Codex to the MCP server](#codex), then choose **Task board** in the DSH sidebar. It shows bridge tasks across all projects on this host, even when no conversation is open. If you unpinned it, look under **More**.
+2. Open **Model roles**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its row. Click **Save model roles**.
 3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
 The **Board** groups tasks by status. Each workflow gets one card with subtask progress, blockers and the latest independent review. Filter by project or status. Open a card to see the outcome, pending questions or feedback. Use **Conversations** to open an available DSH chat. Accept work in the conversation that started it.
+
+Open **Collaboration** and choose a workflow or batch, or select **View collaboration** in a workflow’s details. Select a member to see its role, file scope, and observed checks. **Replay** follows retained handoffs in order at an accelerated pace. **Revision** jumps to an actual request for changes. Paths show task dependencies and review flow. File names indicate the assigned scope. Checks come from the recorded attempt. Drag the timeline or use the arrow keys to step through handoffs. Playback makes no model calls.
 
 The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
 
@@ -211,7 +213,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
-- **Task panel.** New installations enable the panel by default. If **Tasks** is missing from both the conversation tabs and the **…** menu after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
+- **Task panel.** New installations enable the panel by default. If **Task board** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
 - **Automatic orchestration.** Install or update the optional Codex hooks in the task panel, then review and trust the commands in Codex. Upgrading the plugin alone leaves Codex settings unchanged.
 
 ## Configuration
@@ -230,7 +232,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 | `enabled` | `true` | Master switch; when off, no listener and no endpoint file |
 | `port` | `47821` | Loopback port; fixed so the client URL survives restarts |
 | `orchestrator.mode` | `auto` | Codex policy. Choose `auto`, `manual`, `strict` or `off`. Automatic activation requires trusted hooks. |
-| `dashboard` | `false`, enabled by the bundled patch | Show the owner-only Tasks tab in DSH conversations |
+| `dashboard` | `false`, enabled by the bundled patch | Show the owner-only task board in the DSH sidebar |
 | `endpointFile` | `~/.dsh/bridge/endpoint.json` | Where the endpoint and token are written |
 | `maxResultChars` | `20000` | Cap on a single result payload (the head is kept) |
 | `taskTimeoutSeconds` | `240` | `dsh_task` wait cap (client may override, max 240) |
