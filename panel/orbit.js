@@ -4,6 +4,16 @@ const { PI, sin, cos, min, max } = Math
 const tau = 2 * PI
 const clamp = n => max(0, min(1, n))
 const travel = 1120
+const labelHeight = 25
+
+export function labelClearance(p, mid, top, width) {
+  // Distance to the nearest point on the file tag, including the badge's focus ring.
+  const dx = Math.abs(mid - p.x) - width / 2
+  const dy = max(top - p.y, p.y - top - labelHeight)
+  const ring = Math.hypot(max(0, dx), max(0, dy)) - p.r - 7
+  const text = max(dx - p.textWidth / 2, top - p.bottom, p.y + p.r + 5 - top - labelHeight)
+  return min(ring, text)
+}
 
 export function orbit(canvas) {
   const ctx = canvas.getContext('2d')
@@ -202,19 +212,18 @@ export function orbit(canvas) {
       const w = min(166, ctx.measureText(title).width + 24)
       const top = route.side ? y - 12 : route.below || y < 54 ? y + 13 : y - 38
       const mid = max(w/2 + 4, min(width - w/2 - 4, x + route.side * (w/2 + 16)))
-      // Fade before reaching any label. All hit boxes were cached at resize.
+      // All hit boxes were cached at resize.
       for (const p of points.values()) {
-        const gap = max(Math.abs(mid - p.x) - (w + p.textWidth) / 2, top - p.bottom, p.y + p.r + 5 - top - 25)
-        ctx.globalAlpha *= clamp(gap / 16)
+        ctx.globalAlpha *= clamp(labelClearance(p, mid, top, w) / 16)
       }
       ctx.fillStyle = ink
       ctx.beginPath()
-      ctx.roundRect(mid - w / 2, top, w, 25, 7)
+      ctx.roundRect(mid - w / 2, top, w, labelHeight, 7)
       ctx.fill()
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillStyle = dark ? '#051124' : '#fff'
-      ctx.fillText(title, mid, top + 12.5, w - 16)
+      ctx.fillText(title, mid, top + labelHeight / 2, w - 16)
     }
     ctx.restore()
   }

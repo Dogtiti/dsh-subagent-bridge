@@ -29,7 +29,7 @@ function glyph(path) {
 export function createSpace({ refreshSpace, show }) {
   const picker = $('flowPicker'), scrub = $('scrub'), play = $('playSpace')
   const paint = orbit($('orbit')), reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let space, track, cursor, selected, signature, requested, roster, members
+  let space, track, cursor, selected, signature, inspectionKey, requested, roster, members
   let page = 0, frame, previous, elapsed = 0, liveTime = 0, playing = false, liveCue
   const name = a => a.role ? stageName(a.role) : a.name
   const lead = () => t(space.caller ? 'handOwner' : space.batch ? 'handBatch' : 'handLead')
@@ -100,7 +100,7 @@ export function createSpace({ refreshSpace, show }) {
     stopPlay()
     paint.set(null)
     $('core').replaceChildren()
-    signature = liveCue = undefined
+    signature = inspectionKey = liveCue = undefined
   }
   function reset() {
     stop()
@@ -210,6 +210,30 @@ export function createSpace({ refreshSpace, show }) {
     play.disabled = scrub.disabled = cues.length < 2
   }
 
+  function renderInspection(agent) {
+    const core = $('core')
+    core.hidden = !agent
+    const color = agent && members.get(selected).ink
+    // Preserve text selection and in-progress clicks across other workers' events.
+    const key = agent && JSON.stringify([locale, selected, space.sample, color, agent])
+    if (inspectionKey === key) return
+    if (!agent) {
+      core.replaceChildren()
+      inspectionKey = undefined
+      return
+    }
+    const focus = core.contains(document.activeElement) && document.activeElement
+    const card = inspect(agent, {
+      label: name(agent), color, sample: space.sample, close: () => choose(undefined),
+    })
+    core.replaceChildren(card)
+    inspectionKey = key
+    if (focus) {
+      const chat = focus.classList.contains('open-chat') && card.querySelector('.open-chat:enabled')
+      ;(chat || card.querySelector('button')).focus({ preventScroll: true })
+    }
+  }
+
   function render() {
     const replay = cursor != null
     const index = cursor ?? track.cues.length - 1
@@ -228,20 +252,7 @@ export function createSpace({ refreshSpace, show }) {
     $('agentPage').textContent = (page + 1) + ' / ' + pages
     mount(agents)
     for (const [i, member] of members) updateMember(i, member, agents[i], summary, event)
-    const inspectee = agents[selected]
-    const core = $('core')
-    if (inspectee) {
-      const focus = core.contains(document.activeElement) && document.activeElement
-      const card = inspect(inspectee, {
-        label: name(inspectee), color: members.get(selected).ink, sample: space.sample, close: () => choose(undefined),
-      })
-      core.replaceChildren(card)
-      if (focus) {
-        const chat = focus.classList.contains('open-chat') && card.querySelector('.open-chat:enabled')
-        ;(chat || card.querySelector('button')).focus({ preventScroll: true })
-      }
-    } else if (core.firstChild) core.replaceChildren()
-    core.hidden = !inspectee
+    renderInspection(agents[selected])
 
     const accent = replay ? cue.color : danger(space.status) ? coral : space.status === 'completed' ? green : blue
     const [by, message] = replay ? describe(cue) : current >= 0

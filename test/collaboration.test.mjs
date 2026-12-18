@@ -2,6 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { collaboration } from '../src/collaboration.js'
 import { dashboardRoute } from '../src/dashboard.js'
+import { labelClearance } from '../panel/orbit.js'
+
+test('file tags fade before overlapping the caller ring or the caption below it', () => {
+  const caller = { x: 100, y: 100, r: 30, bottom: 210, textWidth: 150 }
+  const gap = (mid, top) => labelClearance(caller, mid, top, 100)
+  assert.ok(gap(180, 88) <= 0, 'left edge at the outer ring')
+  assert.ok(gap(100, 43) <= 0, 'above the badge, within the focus outline')
+  assert.ok(gap(170, 55) <= 0, 'diagonal corner clips the badge')
+  assert.ok(gap(180, 45) > 0, 'clear diagonal corner outside the circle')
+  assert.ok(gap(210, 160) <= 0, 'caption extends beyond the badge')
+  assert.ok(gap(210, 88) >= 16, 'clear lane keeps full opacity')
+})
 
 function fixture() {
   const flow = {
