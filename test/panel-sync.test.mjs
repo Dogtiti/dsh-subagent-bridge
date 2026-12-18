@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
 import { dashboardRoute } from '../src/dashboard.js'
+import { panelEvents } from '../src/panel-events.js'
 import { onSessionEvent } from '../src/tracking.js'
 import { watch } from '../panel/sync.js'
 
@@ -57,6 +58,38 @@ test('the panel loads individual pages, suggests only known project roots and re
   assert.equal((await post('usage')).headers.get('x-bridge-active'), 'false')
 })
 
+test('a disconnected stream cannot interrupt delivery or shutdown for other subscribers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const events = panelEvents()
+  const open = async () => {
+    const { signal } = new AbortController()
+    const detach = t.mock.method(signal, 'removeEventListener')
+    const reader = events.stream(signal).getReader()
+    await reader.read()
+    return { reader, detach }
+  }
+  const first = await open(), second = await open(), last = await open()
+  await flush()
+  const closed = () => { throw new TypeError('Invalid state: Controller is already closed') }
+  // Fail the first write from the batch timer, then the first remaining close.
+  const prototype = ReadableStreamDefaultController.prototype
+  t.mock.method(prototype, 'enqueue', closed, { times: 1 })
+  events.touch()
+  t.mock.timers.tick(180)
+  assert.equal(first.detach.mock.callCount(), 1)
+  for (const { reader } of [second, last])
+    assert.equal(new TextDecoder().decode((await reader.read()).value), 'data: ' + events.rev + '\n\n')
+  t.mock.method(prototype, 'close', closed, { times: 1 })
+  events.close()
+  assert.equal(second.detach.mock.callCount(), 1)
+  assert.equal(last.detach.mock.callCount(), 1)
+  assert.ok((await last.reader.read()).done)
+  await first.reader.cancel()
+  await second.reader.cancel()
+  assert.equal(first.detach.mock.callCount(), 1)
+  assert.equal(second.detach.mock.callCount(), 1)
+})
+
 test('split SSE frames work when idle, and the first update cannot race the initial read', async t => {
   let stream, refreshes = 0
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(
@@ -105,4 +138,65 @@ test('unsupported streams probe only while active and stop after the final chang
   await flush()
   assert.deepEqual(calls, ['?asset=events', '?asset=rev', '?asset=rev'])
   sync.stop()
+})
+
+test('an idle stream reconnects with capped backoff, resyncs once and observes new work', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  let stream, online = true, refreshes = 0
+  const send = rev => stream.enqueue(new TextEncoder().encode('data: ' + rev + '\n\n'))
+  t.mock.method(globalThis, 'fetch', async path => {
+    calls.push(path)
+    if (!online) return new Response(null, { status: 503 })
+    return new Response(new ReadableStream({ start(c) { stream = c } }),
+      { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const sync = watch(() => refreshes++)
+  t.after(sync.stop)
+  sync.start()
+  send(50)
+  sync.acknowledge({ rev: 50, active: false })
+  await flush()
+  online = false
+  stream.close()
+  await flush()
+  // A view that was already in flight must not cancel the pending reconnect.
+  sync.acknowledge({ rev: 50, active: false })
+  async function retryAfter(ms) {
+    const count = calls.length
+    t.mock.timers.tick(ms - 1)
+    await flush()
+    assert.equal(calls.length, count)
+    t.mock.timers.tick(1)
+    await flush()
+    assert.equal(calls.length, count + 1)
+    assert.equal(calls.at(-1), '?asset=events')
+  }
+  for (const ms of [1000, 2000, 4000, 8000, 16000, 30000]) await retryAfter(ms)
+  online = true
+  await retryAfter(30000)
+  assert.equal(refreshes, 0)
+  send(50)
+  await flush()
+  assert.equal(refreshes, 1, 'the same revision still requires a catch-up read')
+  sync.acknowledge({ rev: 50, active: false })
+  send(51)
+  await flush()
+  assert.equal(refreshes, 2)
+  sync.acknowledge({ rev: 51, active: true })
+  stream.error(new Error('lost connection'))
+  await flush()
+  await retryAfter(1000)
+  send(1)
+  await flush()
+  assert.equal(refreshes, 3, 'a replacement plugin can start with a lower revision')
+  sync.acknowledge({ rev: 1, active: false })
+  assert.equal(refreshes, 3)
+  stream.close()
+  await flush()
+  sync.stop()
+  const count = calls.length
+  t.mock.timers.tick(60000)
+  await flush()
+  assert.equal(calls.length, count)
 })

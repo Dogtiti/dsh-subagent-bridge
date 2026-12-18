@@ -29,16 +29,17 @@ async function listen(controller, changed) {
 }
 
 export function watch(refresh) {
-  let connection, timer, fallback, active, seen, latest
-  function changed(rev) {
+  let connection, probeTimer, retryTimer, fallback, active, seen, latest
+  let streamed = false, retryDelay = 0
+  function changed(rev, resync = false) {
     latest = rev
-    if (seen != null && rev > seen) refresh()
+    if (resync || (seen != null && rev > seen)) refresh()
   }
   function schedule() {
-    clearTimeout(timer)
+    clearTimeout(probeTimer)
     if (!connection || !fallback || !active) return
     const current = connection
-    timer = setTimeout(async () => {
+    probeTimer = setTimeout(async () => {
       try {
         const res = await fetch('?asset=rev', { signal: current.signal })
         if (!res.ok) return
@@ -54,22 +55,44 @@ export function watch(refresh) {
     }, 1750)
   }
   function stop() {
-    clearTimeout(timer)
+    clearTimeout(probeTimer)
+    clearTimeout(retryTimer)
     connection?.abort()
     connection = undefined
     seen = latest = undefined
-    fallback = false
+    fallback = active = false
+    retryDelay = 0
+  }
+  async function connect() {
+    const current = connection = new AbortController()
+    try {
+      await listen(current, rev => {
+        if (current !== connection) return
+        // A reloaded plugin can reuse or reset its revision. Catch up on
+        // the first valid frame, even if the last snapshot was idle.
+        const recovered = retryDelay > 0
+        streamed = true
+        retryDelay = 0
+        changed(rev, recovered)
+      })
+    } catch {
+      // Network failures and clean EOF use the same recovery path.
+    }
+    if (current !== connection) return
+    if (streamed) {
+      latest = undefined
+      retryDelay = Math.min(retryDelay ? retryDelay * 2 : 1000, 30000)
+      retryTimer = setTimeout(connect, retryDelay)
+      return
+    }
+    // Only hosts that never delivered a frame need active-only probing.
+    connection = new AbortController()
+    fallback = true
+    schedule()
   }
   function start() {
     stop()
-    const current = connection = new AbortController()
-    listen(current, changed).catch(() => {}).finally(() => {
-      if (current !== connection) return
-      // A buffered/unsupported host must not poll while idle.
-      connection = new AbortController()
-      fallback = true
-      schedule()
-    })
+    void connect()
   }
   function acknowledge(result) {
     seen = result.rev

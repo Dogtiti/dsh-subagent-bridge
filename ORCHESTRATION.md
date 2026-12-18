@@ -12,7 +12,7 @@
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
 
-面板通过 DSH 的用户专属通道接收 SSE 版本号，仅在版本变化时刷新当前页面。无法建立事件流时，仅在任务活跃期间每 1.75 秒检查版本号。空闲时切回页面或手动刷新即可。
+面板通过 DSH 的用户专属通道接收 SSE 版本号，版本变化时刷新当前页面。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
 
 面板跟随 DSH 的明暗主题，独立打开时跟随系统。在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从左侧栏重新打开「任务看板」。
 
@@ -167,7 +167,7 @@ Use **View collaboration** on a workflow card or choose a workflow in **Collabor
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
-The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If streaming is unavailable, the panel checks the version every 1.75 seconds during active work. When idle, return to the page or refresh manually.
+The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
 
 The panel follows the DSH theme when embedded and the system theme when opened separately. When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen **Task board** from the sidebar.
 

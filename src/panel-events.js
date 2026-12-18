@@ -21,23 +21,33 @@ export function panelEvents() {
           const subscriber = {
             send() {
               if (last === rev || controller.desiredSize <= 0) return
-              controller.enqueue(new TextEncoder().encode('data: ' + rev + '\n\n'))
-              last = rev
+              try {
+                controller.enqueue(new TextEncoder().encode('data: ' + rev + '\n\n'))
+                last = rev
+              } catch {
+                // The transport may already have closed during a batch.
+                cleanup()
+              }
             },
             close() {
               cleanup()
-              controller.close()
+              try {
+                controller.close()
+              } catch {
+                // Cancellation can win the race with abort or plugin disposal.
+              }
             },
           }
           cleanup = () => {
-            subscribers.delete(subscriber)
+            send = undefined
+            if (!subscribers.delete(subscriber)) return
             signal.removeEventListener('abort', subscriber.close)
           }
           if (closed || signal.aborted) return subscriber.close()
           signal.addEventListener('abort', subscriber.close, { once: true })
           subscribers.add(subscriber)
-          subscriber.send()
           send = subscriber.send
+          send()
         },
         pull() { send?.() },
         cancel() { cleanup() },
