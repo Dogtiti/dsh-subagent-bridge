@@ -21,7 +21,9 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 
 The **Board** groups tasks by status. Each workflow gets one card with subtask progress, blockers and the latest independent review. Filter by project or status. Open a card to see the outcome, pending questions or feedback. Use **Conversations** to open an available DSH chat. Accept work in the conversation that started it.
 
-Open **Collaboration** and choose a workflow or batch, or select **View collaboration** in a workflow’s details. Select a member to see its role, file scope, and observed checks. **Replay** follows retained handoffs in order at an accelerated pace. **Revision** jumps to an actual request for changes. Paths show task dependencies and review flow. File names indicate the assigned scope. Checks come from the recorded attempt. Drag the timeline or use the arrow keys to step through handoffs. Playback makes no model calls.
+Use **View collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
 The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
 
@@ -303,7 +305,7 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## Development
 
-Bridge builds progress from `X.Y.Z-preview.N` for local trials to `X.Y.Z-rc.N` after feature freeze, then `X.Y.Z` after acceptance. Start each stage at 1 and increment the number for every new build in that stage. A feature PR keeps the current package version. DSH versions in the compatibility matrix belong to the host.
+Use `X.Y.Z-rc.N` for release candidates. Increment N from `1.1.0-rc.1` and publish candidates under the npm `next` tag. After acceptance, publish `1.1.0` under `latest`. The compatibility matrix lists DSH host versions.
 
 Run `npm run pack:release` to create the installable archive in `output/`. Release builds version their internal module paths to avoid stale imports when the host reloads the entry. If the host keeps the old entry, restart DSH and check the MCP handshake or `dsh_policy` version. After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
 

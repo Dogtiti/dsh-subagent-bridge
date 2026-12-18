@@ -16,6 +16,8 @@ if (process.env.BRIDGE_PACKAGE) {
     const source = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
     assert.equal(manifest.name, source.name)
     assert.equal(manifest.version, source.version)
+    assert.equal(manifest.publishConfig.tag, source.version.includes('-rc.') ? 'next' : 'latest')
+    assert.deepEqual(manifest.dependencies ?? {}, {})
     assert.ok(manifest.files.includes(`src-${source.version}/**/*.js`))
   })
 }

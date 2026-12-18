@@ -6,6 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { dirname, join, resolve } from 'node:path'
 
 const { name, version } = JSON.parse(await readFile('package.json', 'utf8'))
+assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/, 'Use X.Y.Z or X.Y.Z-rc.N')
 if (process.env.RELEASE_TAG) {
   assert.equal(process.env.RELEASE_TAG, 'v' + version, 'Release tag must match package.json')
 }
@@ -29,6 +30,7 @@ try {
       await writeFile(target, guide.replaceAll('](src/', '](' + internal + '/'))
     } else if (path === 'package.json') {
       const manifest = JSON.parse(await readFile(path, 'utf8'))
+      manifest.publishConfig.tag = version.includes('-rc.') ? 'next' : 'latest'
       manifest.files = manifest.files.map(releasePath)
       await writeFile(target, JSON.stringify(manifest, null, 2) + '\n')
     } else await copyFile(path, target)

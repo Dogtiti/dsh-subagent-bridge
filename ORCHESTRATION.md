@@ -8,7 +8,11 @@
 
 **任务看板**按进行中、等待验收、已阻塞、已完成、已取消分列。每次编排显示一张卡，独立派发的任务单独显示。点开卡片查看结果、待回答的问题和验收意见。需要查看执行过程时，点「相关对话」中的会话名。仅在 DSH 中显示可用的关联对话。点遮罩、右上角关闭按钮或按 Esc 收起详情。等待回答的问题、暂停、执行失败和明确返回 `BLOCKED:` 的任务归入「已阻塞」。同一执行器有任务排队时优先显示当前待回答的问题。独立审查通过或建议返工都会保留在「等待验收」中，卡片会标出本轮意见。状态自动更新，所有子任务执行完毕后仍可能需要主会话验收。看板仅展示仍保留详情的任务，默认收起空列。勾选「显示空列」可查看全部状态。
 
-在**协作空间**选择编排或批量任务，或从任务详情点**查看协作**。点成员查看分工、文件范围和已记录的检查结果。**回放协作**按保留的交接顺序加速展示，点**返工**定位到实际退回的任务。连线展示任务依赖和审查关系。文件名表示任务范围，检查结果来自当轮记录。拖动时间轴或用方向键逐次查看交接，回放不调用模型。
+点编排卡片右上角的**查看协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
+
+**回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
+
+面板通过 DSH 的用户专属通道接收 SSE 版本号，仅在版本变化时刷新当前页面。无法建立事件流时，仅在任务活跃期间每 1.75 秒检查版本号。空闲时切回页面或手动刷新即可。
 
 面板跟随 DSH 的明暗主题，独立打开时跟随系统。在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从左侧栏重新打开「任务看板」。
 
@@ -159,7 +163,11 @@ Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select 
 
 The **Board** groups tasks into Running, Awaiting approval, Blocked, Completed and Cancelled. Each workflow or direct dispatch with retained details has one card. Open a card to see its outcome, questions and review feedback. **Conversations** links to available chats in DSH. Click the backdrop or the close button, or press Esc to dismiss the details. Pending questions take precedence over queued follow-ups. Questions, pauses, failures and explicit `BLOCKED:` reports appear under Blocked. Independent review verdicts stay visible under Awaiting approval until the caller decides. Status updates automatically. Even with all subtasks finished, the original conversation may still need to approve the work. Empty columns are hidden by default. Select **Show empty columns** to see all statuses.
 
-Open **Collaboration** and choose a workflow or batch, or select **View collaboration** in a workflow’s details. Select a member to see its role, file scope, and observed checks. **Replay** follows retained handoffs in order at an accelerated pace. **Revision** jumps to an actual request for changes. Paths show task dependencies and review flow. File names indicate the assigned scope. Checks come from the recorded attempt. Drag the timeline or use the arrow keys to step through handoffs. Playback makes no model calls.
+Use **View collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
+
+The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If streaming is unavailable, the panel checks the version every 1.75 seconds during active work. When idle, return to the page or refresh manually.
 
 The panel follows the DSH theme when embedded and the system theme when opened separately. When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen **Task board** from the sidebar.
 
