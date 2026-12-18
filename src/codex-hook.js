@@ -117,7 +117,7 @@ export async function runHook(config, event) {
       ? 'For orchestration read dsh_policy for the absolute project root. Follow its planner and task types (coding, ui, documentation, review, research, complex). Use dsh_orchestrate and dsh_workflow. Verify results. Do not use native subagents or alternate CLIs. If the DSH tools are missing, report the connection issue.'
       : 'If orchestration applies, report the blocker before execution. ' +
         (policy
-          ? 'Configure an executor in DSH under 任务 → 模型分工.'
+          ? 'In the DSH sidebar, open Task board → Model roles and choose a default execution model.'
           : 'The local DSH bridge is offline. Reconnect DSH.'),
   ].join(' ')
   return { hookSpecificOutput: { hookEventName: hook, additionalContext: context } }
