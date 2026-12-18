@@ -59,7 +59,8 @@ function renderShares(groups) {
 
 export function update({ usage, priced }) {
   renderShares(usage.groups)
-  setText($('daily'), () => money(!priced && !usage.today ? null : usage.today, usage.currency))
+  const unpriced = !usage.today && (!priced || (usage.todayUnpriced > 0 && usage.todayPricedSubtotal == null))
+  setText($('daily'), () => money(unpriced ? null : usage.today, usage.currency))
   setText($('pricing'), () =>
     [
       usage.dailyBudget != null && t('budget', money(usage.dailyBudget, usage.currency)),
