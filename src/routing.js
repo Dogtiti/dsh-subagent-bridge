@@ -205,6 +205,12 @@ export function account(state, settings, op) {
   }
 }
 
+export function tokenTotal(usage) {
+  if (Number.isFinite(usage?.totalTokens)) return usage.totalTokens
+  const parts = [usage?.inputTokens, usage?.outputTokens, usage?.cacheReadTokens, usage?.cacheWriteTokens]
+  return parts.some(Number.isFinite) ? parts.reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0) : undefined
+}
+
 export function usageReport(state, settings, { root, type, model, day } = {}) {
   const groups = new Map()
   for (const op of state.operations.values()) {
@@ -236,9 +242,7 @@ export function usageReport(state, settings, { root, type, model, day } = {}) {
     const u = op.usage ?? {}
     for (const field of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'])
       row[field] += u[field] ?? 0
-    row.totalTokens +=
-      u.totalTokens ??
-      (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0)
+    row.totalTokens += tokenTotal(u) ?? 0
   }
   const today = dayKey()
   const todayUnpriced = state.dailyUnpriced?.[today] ?? 0

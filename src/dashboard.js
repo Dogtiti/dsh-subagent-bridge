@@ -85,6 +85,8 @@ export function dashboardRoute(ctx, api, ready, state = {}, settings) {
           'usage.js': 'text/javascript',
           'i18n.js': 'text/javascript',
           'style.css': 'text/css',
+          'example.js': 'text/javascript',
+          'inspect.js': 'text/javascript',
           'space.js': 'text/javascript',
           'space.css': 'text/css',
           'orbit.js': 'text/javascript',

@@ -1,5 +1,7 @@
 import { locale, t } from './subagent-bridge?asset=i18n.js'
 import { $, el, button, stageName, typeName } from './subagent-bridge?asset=common.js'
+import { inspect } from './subagent-bridge?asset=inspect.js'
+import { example } from './subagent-bridge?asset=example.js'
 import { orbit } from './subagent-bridge?asset=orbit.js'
 import { hub, indexAt, position, timeline } from './subagent-bridge?asset=replay.js'
 
@@ -97,6 +99,7 @@ export function createSpace({ refreshSpace, show }) {
   function stop() {
     stopPlay()
     paint.set(null)
+    $('core').replaceChildren()
     signature = liveCue = undefined
   }
   function reset() {
@@ -111,36 +114,6 @@ export function createSpace({ refreshSpace, show }) {
     draw()
     if (selected != null) $('core').querySelector('button')?.focus({ preventScroll: true })
     else members.get(last)?.node.focus({ preventScroll: true })
-  }
-  function inspect(agent, color) {
-    const card = el('div', null, 'artifact')
-    card.style.setProperty('--tone', color)
-    const top = el('div', null, 'identity')
-    const label = el('strong', name(agent))
-    label.title = label.textContent
-    top.append(label, el('span', t(agent.status)))
-    card.append(top)
-    if (agent.model) {
-      const model = el('div', agent.model, 'engine-name')
-      model.title = agent.model
-      card.append(model)
-    }
-    if (agent.activity && active(agent.status)) card.append(el('small', t(agent.activity)))
-    if (agent.dependsOn?.length) card.append(el('small', t('needs') + ' · ' + agent.dependsOn.join(', ')))
-    if (agent.files?.length) {
-      const extra = agent.fileCount - agent.files.length
-      const files = el('small', t('inScope') + ' · ' + agent.files.join(', ') + (extra ? ' +' + extra : ''))
-      files.title = files.textContent
-      card.append(files)
-    } else if (agent.fileCount === 0) card.append(el('small', t('noWrites')))
-    for (const check of agent.checks ?? []) {
-      const row = el('div', null, 'proof')
-      const counts = check.total != null ? check.passed + '/' + check.total + ' ' : ''
-      row.append(el('code', check.runner), el('span', counts + t(check.status), check.status))
-      card.append(row)
-    }
-    card.append(button(t('inspection'), () => choose(undefined)))
-    return card
   }
   $('core').onclick = e => {
     if (e.target === $('core')) choose(undefined)
@@ -163,7 +136,10 @@ export function createSpace({ refreshSpace, show }) {
     const split = workerCount > 3 ? Math.ceil(visible.length / 2) : workerCount || Math.ceil(visible.length / 2)
     for (const [offset, a] of [null, ...visible].entries()) {
       const i = a ? page * pageSize + offset - 1 : hub
-      const node = button(null, a ? () => choose(i) : $('spaceDetail').onclick, 'member')
+      const node = button(null, a ? () => choose(i) : () => {
+        if (space.sample) return latest()
+        $('spaceDetail').click()
+      }, 'member')
       if (a) node.dataset.member = i
       else node.classList.add('leader')
       const badge = el('span', null, 'insignia')
@@ -196,10 +172,10 @@ export function createSpace({ refreshSpace, show }) {
     set(state, [change ? t('handoffBack') : t(status), evidence].filter(Boolean).join(' · '))
     node.title = [identity, a?.model, scope && t('handScope', scope), state.textContent].filter(Boolean).join(' · ')
     item.label = scope || identity
-    item.ink = change || danger(status) || check?.status === 'failed' ? coral : color
+    item.ink = status === 'waiting' ? colors[2] : change || danger(status) || check?.status === 'failed' ? coral : color
     item.busy = active(status)
     const bad = item.ink === coral
-    node.dataset.state = bad ? 'error' : item.busy ? 'busy' : status
+    node.dataset.state = status === 'blocked' ? status : bad ? 'error' : item.busy ? 'busy' : status
     if (a) node.setAttribute('aria-pressed', String(i === selected))
     node.style.setProperty('--tone', item.ink)
   }
@@ -254,8 +230,17 @@ export function createSpace({ refreshSpace, show }) {
     for (const [i, member] of members) updateMember(i, member, agents[i], summary, event)
     const inspectee = agents[selected]
     const core = $('core')
-    if (inspectee) core.replaceChildren(inspect(inspectee, roleColor(inspectee, selected)))
-    else if (core.firstChild) core.replaceChildren()
+    if (inspectee) {
+      const focus = core.contains(document.activeElement) && document.activeElement
+      const card = inspect(inspectee, {
+        label: name(inspectee), color: members.get(selected).ink, sample: space.sample, close: () => choose(undefined),
+      })
+      core.replaceChildren(card)
+      if (focus) {
+        const chat = focus.classList.contains('open-chat') && card.querySelector('.open-chat:enabled')
+        ;(chat || card.querySelector('button')).focus({ preventScroll: true })
+      }
+    } else if (core.firstChild) core.replaceChildren()
     core.hidden = !inspectee
 
     const accent = replay ? cue.color : danger(space.status) ? coral : space.status === 'completed' ? green : blue
@@ -266,10 +251,10 @@ export function createSpace({ refreshSpace, show }) {
     caption.title = by + ' · ' + message
     $('spaceStatus').textContent = t(replay ? 'replayState' : active(space.status) ? 'liveState' : space.status)
     $('spaceStatus').style.setProperty('--tone', accent)
-    $('eventTime').textContent = date(event?.at)
+    $('eventTime').textContent = space.sample ? '+' + Math.floor(event.at / 1000) + 's' : date(event?.at)
     play.querySelector('span').textContent = t(playing ? 'pauseSpace' : replay ? 'resumeSpace' : 'playSpace')
     play.querySelector('path').setAttribute('d', playing ? 'M4 3h4v14H4zm8 0h4v14h-4z' : 'M5 2 18 10 5 18Z')
-    scrub.setAttribute('aria-valuetext', date(event?.at) + ' ' + caption.title)
+    scrub.setAttribute('aria-valuetext', $('eventTime').textContent + ' ' + caption.title)
     $('latest').disabled = !replay
     $('latest').textContent = t(replay ? 'latestState' : 'latestView')
     // Only retain transfers that can still be visible, including overlapping dispatches.
@@ -367,7 +352,17 @@ export function createSpace({ refreshSpace, show }) {
     const next = revisions.find(c => cursor == null || c.time > elapsed) ?? revisions[0]
     if (next) seek(next.time + 520)
   }
+  $('playExample').onclick = () => {
+    update({ items: [], space: example() })
+    play.click()
+    play.focus()
+  }
+  $('exitSample').onclick = () => {
+    update({ items: [] }, true)
+    $('playExample').focus()
+  }
   $('spaceDetail').onclick = () => {
+    if (!space || space.sample) return
     stopPlay()
     selected = undefined
     draw()
@@ -392,14 +387,18 @@ export function createSpace({ refreshSpace, show }) {
     void refreshSpace(requested)
   }
 
-  function update(data) {
+  function update(data, exitSample = false) {
+    if (!data.space && !data.items.length && space?.sample && !exitSample) return
+    const sample = !!data.space?.sample
+    picker.hidden = $('spaceDetail').hidden = sample
+    $('sampleLabel').hidden = $('exitSample').hidden = !sample
     if (data.items.length && !data.space) {
       reset()
       requested = space = undefined
       $('studio').hidden = true
       return void refreshSpace()
     }
-    const same = data.space?.workflowId === space?.workflowId
+    const same = !!space && !!data.space && data.space.workflowId === space.workflowId
     if (!same) reset()
     $('spaceEmpty').hidden = !!data.space
     $('studio').hidden = !data.space
@@ -420,14 +419,17 @@ export function createSpace({ refreshSpace, show }) {
       const title = (f.goal || t('flow')).split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/, 1)[0].replace(/[。.]+$/, '')
       return new Option([title, date, t(f.status)].filter(Boolean).join(' · '), f.workflowId)
     }))
-    picker.value = space.workflowId
+    if (!sample) picker.value = space.workflowId
     picker.title = picker.selectedOptions[0]?.textContent ?? ''
-    play.title = scrub.title = t('receiptHint')
+    play.title = scrub.title = t(sample ? 'sample' : 'receiptHint')
     if (cursor >= space.events.length) reset()
     marks()
     draw()
   }
-  return { id, stop, update, themeChanged, pick(workflowId) {
+  return { id, stop() {
+    if (space?.sample) update({ items: [] }, true)
+    stop()
+  }, update, themeChanged, pick(workflowId) {
     reset()
     requested = workflowId
     $('studio').hidden = true

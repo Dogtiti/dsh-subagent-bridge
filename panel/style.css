@@ -731,3 +731,21 @@ dialog::backdrop { background: #0e192943 }
   #changeScope { order: 1; max-width: 100%; justify-self: start }
   #notice:not(:empty) { grid-column: 1/-1 }
 }
+
+.workflow-card { position: relative; min-width: 0 }
+.workflow-card .task-card { height: 100% }
+.workflow-card .card-head { padding-right: 26px }
+.space-shortcut {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  color: var(--blue);
+  border: 0;
+}
+.space-shortcut svg { width: 18px; height: 18px }

@@ -97,7 +97,16 @@ function taskCard(task) {
     head.append(stamp)
   }
   if (footer.childElementCount) card.append(footer)
-  return card
+  if (!workflowId) return card
+  const group = el('div', null, 'workflow-card')
+  const jump = button(null, () => navigate('space', workflowId), 'space-shortcut')
+  jump.dataset.key = 'space-' + workflowId
+  jump.dataset.label = 'viewSpace'
+  jump.setAttribute('aria-label', t('viewSpace'))
+  jump.title = t('viewSpace')
+  jump.append(document.querySelector('[data-page="space"] svg').cloneNode(true))
+  group.append(card, jump)
+  return group
 }
 
 function renderBoard(reset = false) {

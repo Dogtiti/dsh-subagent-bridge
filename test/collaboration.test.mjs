@@ -157,3 +157,57 @@ test('parallel starts overlap and missing receipts cannot invent a dependency tr
   assert.deepEqual(cues.map(c => c.paths), [[[hub, 0]], [[hub, 1]], [[0, hub]], [[hub, 2]], []])
   assert.deepEqual(timeline({ agents: [], events: [] }).cues, [])
 })
+
+test('the live attempt shows bounded questions, usage and a conversation only while owned', async () => {
+  const state = fixture()
+  const job = state.flow.tasks[0], op = state.operations.get('second')
+  state.owned = new Set(['ours'])
+  state.workers = new Map([['code', { sessionId: 'ours' }]])
+  state.flow.status = job.status = 'running'
+  op.sessionId = 'ours'
+  delete op.endedAt
+  op.usage = { inputTokens: 40, cacheReadTokens: 5, outputTokens: 22 }
+  state.openQuestions = new Map([['ours', {
+    operationId: 'second', questions: [{ question: 'Use A or B?', options: ['private'] }],
+  }]])
+  const ctx = { get: key => key === 'sessions' && new Map([['ours', { seq: 10 }]]) }
+  const current = () => collaboration(state, 'flow', ctx).space.agents[0]
+  assert.deepEqual(current().attempt, { sessionId: 'ours', durationMs: undefined, startedAt: 9, tokens: 67 })
+  assert.deepEqual(current().attention, { questions: ['Use A or B?'] })
+  assert.equal(current().status, 'waiting')
+  state.openQuestions.clear()
+  assert.equal(current().attention, undefined)
+  job.status = 'blocked'
+  job.error = 'BLOCKED: missing input'
+  op.endedAt = op.endCursor = 10
+  op.usage.totalTokens = 81
+  assert.equal(current().attention.issue, job.error)
+  assert.equal(current().attempt.tokens, 81)
+  assert.equal(current().attempt.durationMs, 1)
+  assert.equal(current().attempt.sessionId, 'ours')
+  const { position } = await import('../panel/replay.js')
+  const space = collaboration(state, 'flow', ctx).space
+  assert.equal(position(space, 1)[0].attempt.sessionId, undefined)
+  assert.equal(position(space, 7)[0].attempt.tokens, undefined)
+  assert.equal(position(space, 8)[0].attempt.tokens, 81)
+  assert.equal(position(space, 8)[0].attention, undefined)
+  op.endCursor = 9
+  assert.equal(current().attempt.sessionId, undefined)
+  op.endCursor = 10
+  op.handedOff = true
+  assert.doesNotMatch(JSON.stringify(collaboration(state, 'flow', ctx)), /ours|private/)
+  job.status = 'queued'
+  assert.equal(current().attempt, undefined)
+})
+
+test('the built-in sample starts two agents within one second and replays a real revision sequence offline', async () => {
+  const { example } = await import('../panel/example.js')
+  const { timeline, indexAt, position } = await import('../panel/replay.js')
+  const sample = example(), { cues } = timeline(sample)
+  const agents = position(sample, indexAt(cues, 999))
+  assert.equal(new Set(agents.filter(a => a.status === 'running').map(a => a.model)).size, 2)
+  assert.deepEqual(sample.events.filter(e => e.role).map(e => e.kind), ['suggest', 'revise', 'accept', 'accept'])
+  assert.equal(position(sample, sample.events.findIndex(e => e.kind === 'revise'))[1].status, 'queued')
+  assert.ok(position(sample, sample.events.length - 1).every(a => a.status === 'completed'))
+  assert.doesNotMatch(JSON.stringify(sample), /workflowId|operationId|sessionId/)
+})

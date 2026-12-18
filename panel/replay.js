@@ -13,6 +13,7 @@ function apply(agents, event) {
     for (const a of agents) if (dirty.has(a.name) || review(a)) {
       a.status = review(a) ? 'pending' : 'queued'
       a.checks = undefined
+      a.attempt = undefined
     }
   }
   const job = agents[event.index]
@@ -20,6 +21,7 @@ function apply(agents, event) {
     job.status = event.kind === 'start' ? 'running' : event.status
     job.model = event.model
     job.checks = event.checks
+    job.attempt = event.kind === 'finish' ? event.attempt : { sessionId: event.sessionId }
   }
 }
 
@@ -28,6 +30,7 @@ export function position(space, cursor) {
   if (cursor == null) return space.agents
   const agents = space.agents.map(a => ({
     ...a, status: 'pending', checks: undefined, model: undefined, activity: undefined,
+    attempt: undefined, attention: undefined,
   }))
   for (let i = 0; i <= cursor; i++) apply(agents, space.events[i])
   return agents

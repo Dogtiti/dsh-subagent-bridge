@@ -69,8 +69,8 @@ function taskStatus(info, text) {
 
 // A later manual turn can change the session title after the bridge's receipt
 // is frozen. Never borrow that title or link to the new conversation.
-function linkedSession(ctx, state, op) {
-  if (!op || op.handedOff || !state.owned.has(op.sessionId)) return
+export function linkedSession(ctx, state, op) {
+  if (!op || op.handedOff || !state.owned?.has(op.sessionId)) return
   const record = state.workers.get(op.taskName)
   if (record?.sessionId !== op.sessionId || record.handedOff) return
   const live = ctx?.get?.('sessions')?.get?.(op.sessionId)
