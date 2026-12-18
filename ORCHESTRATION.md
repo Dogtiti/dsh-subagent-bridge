@@ -4,15 +4,17 @@
 
 ## 中文
 
-在 DSH 输入区点「任务」，会打开当前 DSH 实例的任务页面。进入「模型分工」，把负责人保留为「当前主会话（Codex）」，选一个 DSH 执行模型，保存。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
+在 DSH 空白首页右上角点「任务」。已有消息的会话用顶部「任务」标签。标签栏放不下时，从「…」菜单进入。面板在会话内打开，列出当前 DSH 实例中由桥派发的任务。进入「模型分工」，把负责人保留为「当前主会话（Codex）」，选一个 DSH 执行模型，保存。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
 
-在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从输入区重新打开面板。
+**任务看板**按进行中、等待验收、已阻塞、已完成、已取消分列。每次编排显示一张卡，独立派发的任务单独显示。点开卡片查看结果、待回答的问题和验收意见。需要查看执行过程时，点「相关对话」中的会话名。仅在 DSH 中显示可用的关联对话。点遮罩、右上角关闭按钮或按 Esc 收起详情。等待回答的问题、暂停、执行失败和明确返回 `BLOCKED:` 的任务归入「已阻塞」。同一执行器有任务排队时优先显示当前待回答的问题。独立审查通过或建议返工都会保留在「等待验收」中，卡片会标出本轮意见。状态自动更新，所有子任务执行完毕后仍可能需要主会话验收。看板仅展示仍保留详情的任务，窄屏会收起空列。
+
+在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请切到「对话」后再返回「任务」。
 
 ### 一次配置 Codex Hook
 
 1. 完成 [Codex MCP 连接](README.zh-CN.md#codex)，确保 DSH 和本机 Codex 使用同一个用户目录。本地 Hook 需要独立的 Node.js，建议 22 或更高版本。
 2. 在本机面板选 **任务 → 模型分工 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
-3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看任务列表。
+3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看任务看板。
 4. 直接说「给登录页加验证码，补测试和文档」。无需维护个人 Skill。未安装 Hook 的客户端可以明确要求「用编排模式」或使用 MCP 提示词 `orchestrate`。
 
 | 模式 | 行为 |
@@ -151,9 +153,11 @@ dsh_worktree({ operationId, action: "cleanup", confirm: true })
 
 ## English
 
-Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. The bundled patch enables **Tasks** in the DSH composer. If the button is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
+Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. Select **Tasks** at the top right of the blank DSH home screen, or use the **Tasks** tab or **…** menu in an existing conversation. This tab lists tasks dispatched by the bridge across the current DSH instance. If it is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
 
-When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen the panel from the composer.
+The **Board** groups tasks into Running, Awaiting approval, Blocked, Completed and Cancelled. Each workflow or direct dispatch with retained details has one card. Open a card to see its outcome, questions and review feedback. **Conversations** links to available chats in DSH. Click the backdrop or the close button, or press Esc to dismiss the details. Pending questions take precedence over queued follow-ups. Questions, pauses, failures and explicit `BLOCKED:` reports appear under Blocked. Independent review verdicts stay visible under Awaiting approval until the caller decides. Status updates automatically. Even with all subtasks finished, the original conversation may still need to approve the work. Narrow views hide empty columns.
+
+When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, switch to **Chat** and back to **Tasks**.
 
 ### Verify the Codex hooks
 

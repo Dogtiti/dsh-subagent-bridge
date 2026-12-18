@@ -9,6 +9,7 @@ import { createApi, handleJsonRpc, loadWorkers } from '../index.js'
 import { resolveSettings } from '../src/settings.js'
 import { onSessionEvent } from '../src/tracking.js'
 import { dashboardRoute } from '../src/dashboard.js'
+import { boardSnapshot } from '../src/board.js'
 
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-orchestration-'))
@@ -878,6 +879,61 @@ test('a confirmed retry uses the same session and a new operation under the work
   assert.equal(h.requests[0].sessionId, h.requests[1].sessionId)
   assert.notEqual(h.requests[0].requestId, h.requests[1].requestId)
   assert.ok(Math.abs(run.spent - 21e-6) < 1e-12)
+})
+
+test('retries of retired planning and review jobs stay on the workflow after a cold load', async (t) => {
+  const h = await fixture(t)
+  const prompt = h.service.prompt
+  const accept = JSON.stringify({ accept: true, evidence: 'verified' })
+  const replies = [null, JSON.stringify({ tasks: [job('a')] }), 'implemented', null, accept, accept]
+  h.service.hold = true
+  h.service.prompt = async (req) => {
+    const receipt = await prompt(req)
+    const reply = replies.shift()
+    h.finish(req.sessionId, reply ?? 'failed', reply ? 'completed' : 'error')
+    return receipt
+  }
+  const run = await h.api.orchestrate({
+    goal: 'test control retries', cwd: h.dir, planner: 'p/main', independentReview: true, retries: 1, timeoutMs: 6500,
+  })
+  assert.equal(run.status, 'completed', JSON.stringify(run))
+  const retries = [...h.state.operations.values()].filter((op) => op.kind === 'followup')
+  assert.equal(retries.length, 2)
+  await h.state.saving
+  const restored = {}
+  const api = createApi(h.ctx, restored, h.settings)
+  await loadWorkers(h.settings, restored)
+  const board = await boardSnapshot(h.ctx, restored, h.settings)
+  assert.deepEqual(board.workers, [])
+  assert.deepEqual(board.workflows.map((w) => w.workflowId), [run.workflowId])
+  for (const { operationId } of retries)
+    assert.equal((await api.result({ operationId })).workflowId, run.workflowId)
+})
+
+test('a running retry does not carry the failed report under its new operation ID', async (t) => {
+  const h = await fixture(t)
+  const prompt = h.service.prompt
+  h.service.hold = true
+  h.service.prompt = async (req) => {
+    const receipt = await prompt(req)
+    if (h.requests.length === 1) h.finish(req.sessionId, 'old failed report', 'error')
+    return receipt
+  }
+  const { workflowId } = await h.api.orchestrate({
+    goal: 'retry', cwd: h.dir, tasks: [job('a')], retries: 1, independentReview: false,
+  })
+  const flow = h.state.workflows.get(workflowId)
+  for (let i = 0; i < 150 && !(flow.tasks[0].attempts === 2 && flow.tasks[0].status === 'running'); i++)
+    await delay(20)
+  const [retry] = (await h.api.workflow({ workflowId })).tasks
+  assert.equal(retry.status, 'running')
+  assert.notEqual(retry.operationId, retry.history[0].operationId)
+  assert.equal(retry.text, undefined)
+  h.finish(h.requests[1].sessionId, 'new report')
+  const run = await h.api.workflow({ workflowId, timeoutMs: 3000 })
+  assert.equal(run.status, 'awaiting_review')
+  assert.equal(run.tasks[0].text, 'new report')
+  assert.equal(run.tasks[0].history.length, 2)
 })
 
 test('a paid workflow with missing usage cannot mark success or admit another worker', async (t) => {

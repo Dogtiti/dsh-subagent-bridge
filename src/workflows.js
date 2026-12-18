@@ -247,9 +247,17 @@ export function workflows(api, state, settings) {
       await api.close({ worker: job.worker })
   }
 
+  // History and the old receipt retain prior attempts. A new attempt must
+  // never expose their report or check results under its own operation ID.
+  function clearReport(job) {
+    for (const key of ['text', 'limited', 'skippedModels', 'toolScope', 'changes', 'checks', 'changesWarning', 'pendingQuestion'])
+      delete job[key]
+  }
+
   async function launch(flow, job, prompt, options = {}) {
     const retry = !!job.worker && !!job.operationId
     const previousId = job.operationId
+    if (retry) clearReport(job)
     job.error = undefined
     job.worker ??= 'run_' + flow.id.slice(0, 12) + '_' + job.name
     job.status = 'dispatching'
@@ -404,20 +412,13 @@ export function workflows(api, state, settings) {
     }
     for (const job of flow.tasks) {
       if (!dirty.has(job.name)) continue
+      clearReport(job)
       Object.assign(job, {
         status: 'queued',
         error: undefined,
-        text: undefined,
-        limited: undefined,
-        skippedModels: undefined,
-        toolScope: undefined,
-        changes: undefined,
-        checks: undefined,
-        changesWarning: undefined,
         retry: undefined,
         retryAt: undefined,
         failures: 0,
-        pendingQuestion: undefined,
         correction:
           job === task
             ? correction

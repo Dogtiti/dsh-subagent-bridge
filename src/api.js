@@ -155,6 +155,9 @@ export function createApi(ctx, state, settings) {
     const remainingBudget = flow?.budget == null ? Infinity : flow.budget - (flow.spent ?? 0)
     const budget = Math.min(settings.taskBudget ?? Infinity, options.budget ?? Infinity, remainingBudget)
     if (Number.isFinite(budget)) operation.budget = budget
+    // A reused worker belongs to the new dispatch. Rollback restores the prior record.
+    if (operation.workflowId) record.workflowId = operation.workflowId
+    else delete record.workflowId
     delete record.outcome
     delete record.dispatchError
     Object.assign(record, { requestId: operation.requestId, operationId: operation.operationId, dispatchState: 'dispatching', updatedAt: Date.now() })
@@ -284,7 +287,6 @@ export function createApi(ctx, state, settings) {
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
         const record = newRecord(sessionId, root, taskName, true)
         if (tree) record.worktree = tree
-        if (workflowId) record.workflowId = workflowId
         const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
         /* The registry now holds the slot; do not count the reservation twice. */
         state.reserved.delete(taskName)

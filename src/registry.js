@@ -82,6 +82,29 @@ export function saveWorkers(settings, state) {
   return state.saving
 }
 
+// Old workers could keep the previous workflow on a direct continuation.
+// Some earlier loads also copied that stale ID onto the receipt. Only undo
+// that copy when the workflow identifies a different attempt on this worker.
+function restoredWorkflowId(state, entry, op) {
+  const id = op?.workflowId ?? (typeof entry.workflowId === 'string' ? entry.workflowId : undefined)
+  // Workflows use only spawn and followup.
+  if (op?.kind === 'task-continue' || op?.kind === 'dispatch') return undefined
+  if (!id || op?.kind !== 'followup') return id
+  const flow = state.workflows.get(id)
+  // Only settled workflows are pruned. A running follow-up cannot belong
+  // to an archived workflow, even if a previous load stamped its receipt.
+  if (!flow) return op.endedAt ? op.workflowId : undefined
+  if (!['completed', 'failed', 'cancelled'].includes(flow.status)) return id
+  const jobs = [...flow.tasks, flow.control, ...(flow.reviews ?? [])].filter(Boolean)
+  if (jobs.some(job => job.operationId === op.operationId ||
+      job.history?.some(attempt => attempt.operationId === op.operationId))) return id
+  // A completed plan can be retired without leaving a review or a current
+  // control job. Absence from the job list alone does not disown its retries.
+  const reused = jobs.some(job => job.worker === entry.taskName ||
+    state.operations.get(job.operationId)?.sessionId === op.sessionId)
+  return reused ? undefined : op.workflowId
+}
+
 /** Restore saved operations and pause unfinished workflows for inspection. */
 export async function loadWorkers(settings, state) {
   let parsed
@@ -121,6 +144,12 @@ export async function loadWorkers(settings, state) {
     .map(op => op.sessionId))
   for (const entry of Array.isArray(parsed?.workers) ? parsed.workers : []) {
     if (typeof entry?.taskName !== 'string' || typeof entry?.sessionId !== 'string') continue
+    const op = state.operations.get(entry.operationId)
+    const workflowId = restoredWorkflowId(state, entry, op)
+    if (op) {
+      if (workflowId) op.workflowId = workflowId
+      else delete op.workflowId
+    }
     const owned = entry.createdByBridge === true || created.has(entry.sessionId)
     if (owned) state.owned.add(entry.sessionId)
     state.workers.set(entry.taskName, {
@@ -128,7 +157,7 @@ export async function loadWorkers(settings, state) {
       ...(entry.handedOff === true ? { handedOff: true } : {}),
       taskName: entry.taskName,
       sessionId: entry.sessionId,
-      ...(typeof entry.workflowId === 'string' ? { workflowId: entry.workflowId } : {}),
+      ...(workflowId ? { workflowId } : {}),
       ...(typeof entry.operationId === 'string' ? { operationId: entry.operationId } : {}),
       ...(entry.worktree ? { worktree: entry.worktree } : {}),
       status: entry.status === 'closed' ? 'closed' : 'open',
@@ -142,8 +171,6 @@ export async function loadWorkers(settings, state) {
       ...(typeof entry.requestId === 'string' ? { requestId: entry.requestId } : {}),
       ...(typeof entry.dispatchError === 'string' ? { dispatchError: entry.dispatchError } : {}),
     })
-    const op = state.operations.get(entry.operationId)
-    if (op && entry.workflowId) op.workflowId ??= entry.workflowId
     if (owned) state.dispatched.add(entry.sessionId)
   }
   for (const op of state.operations.values()) {

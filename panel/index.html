@@ -10,44 +10,60 @@
   <body hidden>
     <header>
       <div class="bar">
-        <b>
-          <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-            <rect width="24" height="24" rx="7" fill="#2f6fed" />
-            <g fill="none" stroke="white" stroke-width="1.8">
-              <path d="M5 12h4m6 0h4" />
-              <circle cx="12" cy="12" r="3" />
-              <circle cx="5" cy="12" r="1" />
-              <circle cx="19" cy="12" r="1" />
-            </g>
-          </svg>
-          <span>DSH Bridge</span>
-        </b>
         <nav data-label="navigation">
-          <button data-page="runs" aria-current="page" data-i18n="tasks"></button
-          ><button data-page="usage" data-i18n="usage"></button><button data-page="settings" data-i18n="roles"></button>
+          <button data-page="runs" aria-current="page">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="2" y="3" width="16" height="14" rx="2" />
+              <path d="M7 3v14M13 3v14" />
+            </svg>
+            <span data-i18n="tasks"></span>
+          </button>
+          <button data-page="usage">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3v14h14M7 13V9m4 4V4m4 9V7" /></svg>
+            <span data-i18n="usage"></span>
+          </button>
+          <button data-page="settings" data-i18n="roles"></button>
         </nav>
         <small id="sync" aria-live="polite" data-i18n="connecting"></small>
+        <button id="refresh" data-label="refresh">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 8a7 7 0 1 0 0 4M17 3v5h-5" /></svg>
+        </button>
       </div>
     </header>
     <main>
       <p id="error" role="alert" hidden></p>
-      <section id="runs">
-        <div class="head">
-          <h1 data-i18n="taskList"></h1>
-          <button id="refresh" data-i18n="refresh"></button>
-        </div>
+      <section id="runs" data-label="taskList">
         <div class="filters">
-          <input id="query" type="search" data-placeholder="search" data-label="search" />
-          <select id="phase" data-label="taskStatus">
-            <option value="" data-i18n="all"></option>
-          </select>
+          <label class="tool">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M2 6V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6Zm0 2h16" />
+            </svg>
+            <select id="projects" data-label="projectFilter">
+              <option value="" data-i18n="allProjects"></option>
+            </select>
+          </label>
+          <label class="tool">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16l-6.5 7v4l-3 2v-6Z" /></svg>
+            <select id="phase" data-label="taskStatus">
+              <option value="" data-i18n="all"></option>
+            </select>
+          </label>
+          <label class="tool">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3v14m-3-3 3 3 3-3M14 3v14m-3-11 3-3 3 3" /></svg>
+            <select id="sort" data-label="sorting">
+              <option value="recent" data-i18n="newest"></option>
+              <option value="old" data-i18n="oldest"></option>
+            </select>
+          </label>
+          <label class="search">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="8.5" cy="8.5" r="5.75" />
+              <path d="m13 13 4.5 4.5" />
+            </svg>
+            <input id="query" type="search" data-placeholder="search" data-label="search" />
+          </label>
         </div>
-        <div id="flows"></div>
-        <div class="head">
-          <h2 data-i18n="runs"></h2>
-          <small id="count"></small>
-        </div>
-        <div id="workers"></div>
+        <div id="board" aria-busy="true"></div>
       </section>
       <section id="usage" hidden>
         <h1 data-i18n="usageCosts"></h1>
@@ -137,8 +153,15 @@
     <dialog id="detail" aria-labelledby="detailTitle">
       <div class="head">
         <h2 id="detailTitle" data-i18n="detailTitle"></h2>
-        <button id="dismiss" data-i18n="dismiss"></button>
+        <button type="button" id="dismiss" data-label="dismiss">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+        </button>
       </div>
+      <p id="feedback" role="status" hidden></p>
+      <details id="description" hidden>
+        <summary data-i18n="fullGoal"></summary>
+        <p id="goalText"></p>
+      </details>
       <div id="content"></div>
     </dialog>
   </body>

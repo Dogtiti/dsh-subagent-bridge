@@ -30,7 +30,7 @@ test('the panel reads only the DSH language from redacted settings and refreshes
       }
     },
   }
-  const route = dashboardRoute(ctx, { listWorkers: () => [], workflow: () => [], usage: () => ({}) })
+  const route = dashboardRoute(ctx, { usage: () => ({}) }, undefined, { workers: new Map(), workflows: new Map() })
   const hint = async () => (await route.fetch(new Request(url + '?asset=locale'))).json()
   assert.deepEqual(await hint(), { locale: 'zh' })
   const page = await (await route.fetch(new Request(url + '?lang=en'))).text()
@@ -125,75 +125,204 @@ test('live translation updates bindings, keeps unsaved input and never translate
   assert.equal(diagnostic('Provider error #38'), 'Provider error #38')
 })
 
-test('the DSH entry tracks the document language, updates the link and releases its observer', async () => {
+async function client(fetch, services = {}) {
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   const root = { lang: 'zh-CN' }
-  let watch,
-    disconnected,
-    entry,
-    current,
-    index = 0
-  const effects = []
+  let dispose,
+    retry,
+    tab,
+    frame,
+    failed = false
+  const events = new EventTarget()
   const react = {
-    createElement(type, props, label) {
-      return typeof type === 'function' ? type() : { ...props, label }
-    },
-    useState(init) {
-      if (index++ === 0) return [true, () => {}]
-      return [
-        current ?? init(),
-        (v) => {
-          current = v
-        },
-      ]
-    },
-    useEffect(fn) {
-      effects.push(fn)
-    },
+    createElement: (type, props, ...children) =>
+      typeof type === 'function' ? type(props ?? {}) : { type, ...props, children },
+    useState: (initial) => [
+      typeof initial === 'function' ? initial() : failed,
+      (value) => {
+        failed = value
+      },
+    ],
+    useRef: () => ({ current: null }),
+    useEffect() {},
+    useSyncExternalStore: (_, read) => read(),
+    Fragment: 'fragment',
   }
-  const slots = {
-    inject(name, fn) {
-      fn()
+  const ctx = {
+    get: (name) => services[name],
+    effect(fn) {
+      dispose = fn()
     },
-    register(opts, fn) {
-      entry = () => {
-        index = 0
+    slots: {
+      inject(name, fn) {
+        assert.ok(['conversation.view', 'conversation.hero.frame'].includes(name))
         return fn()
-      }
-    },
-  }
-  const loader = {
-    load(spec) {
-      spec.factory(() => react).apply({ slots })
+      },
+      register(options, render) {
+        if (options.name === 'conversation.hero.frame') {
+          frame = { options, render }
+          return () => {
+            frame = undefined
+          }
+        }
+        assert.equal(tab, undefined)
+        tab = { options, render }
+        return () => {
+          tab = undefined
+        }
+      },
     },
   }
   runInNewContext(source, {
-    window: { __ModuleLoader__: loader },
-    document: { documentElement: root },
-    navigator: { language: 'en-US' },
-    MutationObserver: class {
-      constructor(fn) {
-        watch = fn
-      }
-      observe(target, opts) {
-        assert.equal(target, root)
-        assert.equal(opts.attributeFilter[0], 'lang')
-      }
-      disconnect() {
-        disconnected = true
-      }
+    window: {
+      addEventListener: events.addEventListener.bind(events),
+      __ModuleLoader__: { load: (spec) => spec.factory(() => react).apply(ctx) },
+    },
+    document: { documentElement: root, addEventListener: events.addEventListener.bind(events) },
+    AbortController,
+    fetch,
+    setTimeout(fn) {
+      retry = fn
+    },
+    clearTimeout() {
+      retry = undefined
     },
   })
-  assert.equal(entry().label, '任务')
-  const dispose = effects[0]()
-  root.lang = 'en'
-  watch()
-  const link = entry()
-  assert.equal(link.href, 'api/subagent-bridge?lang=en')
-  assert.equal(link.label, 'Tasks')
-  root.lang = 'zh-Hans'
-  watch()
-  assert.equal(entry().href, 'api/subagent-bridge?lang=zh')
-  dispose()
-  assert.equal(disconnected, true)
+  await new Promise((resolve) => setImmediate(resolve))
+  return {
+    root,
+    dispose,
+    focus: () => events.dispatchEvent(new Event('focus')),
+    get frame() {
+      return frame
+    },
+    get retry() {
+      return retry
+    },
+    get tab() {
+      return tab
+    },
+  }
+}
+
+test('the owner gets a localized session tab that opens in place and recovers from a failed load', async () => {
+  const app = await client(async (path) => {
+    assert.equal(path, 'api/subagent-bridge?asset=probe')
+    return Response.json({ enabled: true })
+  })
+  const { options, render } = app.tab
+  const home = app.frame.render({ hero: true, children: 'draft' })
+  assert.equal(home.children[0], 'draft')
+  assert.equal(home.children[1].children[0].children[0], '任务')
+  assert.equal(app.frame.render({ hero: false, children: 'draft' }).children[1], false)
+  assert.equal(options.name, 'conversation.view')
+  assert.equal(options.id, 'dsh-subagent-bridge')
+  assert.ok(options.order > 30 && options.order < 40)
+  assert.equal(options.label(), '任务')
+  const frame = render()
+  assert.equal(frame.type, 'iframe')
+  assert.equal(frame.src, 'api/subagent-bridge?embed=1')
+  assert.match(frame.title, /任务/)
+  app.root.lang = 'en-US'
+  assert.equal(options.label(), 'Tasks')
+  assert.equal(render().src, frame.src)
+  frame.onLoad({ currentTarget: { contentDocument: null } })
+  const error = render()
+  assert.equal(error.role, 'alert')
+  error.children.find((child) => child.type === 'button').onClick()
+  assert.equal(render().type, 'iframe')
+  app.dispose()
+  assert.equal(app.frame, undefined)
+  assert.equal(app.tab, undefined)
+})
+
+test('the panel links to available DSH conversations only and rechecks when clicked', async () => {
+  const opened = []
+  const archived = []
+  const app = await client(() => Response.json({ enabled: true }), {
+    sessions: { list: { getSnapshot: () => ({ ids: ['s1'] }) } },
+    workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: archived }) } },
+    uiWorkspace: { openSession: (id) => opened.push(id) },
+  })
+  const frame = {}
+  app.tab.render().ref(frame)
+  assert.equal(frame.bridgeSession('s1'), true)
+  assert.equal(frame.bridgeSession('missing', true), false)
+  assert.deepEqual(opened, [])
+  assert.equal(frame.bridgeSession('s1', true), true)
+  archived.push('s1')
+  assert.equal(frame.bridgeSession('s1', true), false)
+  archived.pop()
+  app.dispose()
+  assert.equal(frame.bridgeSession('s1', true), false)
+  assert.deepEqual(opened, ['s1'])
+})
+
+test('the tab is gated on the owner probe and never registers after client disposal', async () => {
+  for (const response of [
+    Response.json({ enabled: false }),
+    new Response(null, { status: 401 }),
+    new Response(null, { status: 403 }),
+  ]) {
+    let count = 0
+    const app = await client(() => {
+      count++
+      return response
+    })
+    app.focus()
+    assert.equal(count, 1)
+    assert.equal(app.frame.render({ hero: true, children: 'draft' }).children[1], false)
+    assert.equal(app.tab, undefined)
+    assert.equal(app.retry, undefined)
+    app.dispose()
+  }
+  let attempts = 0
+  const starting = await client(() =>
+    ++attempts === 1 ? new Response(null, { status: 503 }) : Response.json({ enabled: true }),
+  )
+  assert.equal(starting.tab, undefined)
+  await starting.retry()
+  assert.ok(starting.tab)
+  starting.dispose()
+  const pending = Promise.withResolvers()
+  let controller
+  const stale = await client((path, { signal }) => {
+    controller = signal
+    return pending.promise
+  })
+  stale.dispose()
+  assert.equal(controller.aborted, true)
+  pending.resolve(Response.json({ enabled: true }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(stale.tab, undefined)
+})
+
+test('a late host recovers once on focus after bounded startup retries', async () => {
+  let count = 0
+  const app = await client(() =>
+    ++count <= 7 ? new Response(null, { status: 503 }) : Response.json({ enabled: true }),
+  )
+  for (let i = 0; i < 6; i++) await app.retry()
+  assert.equal(count, 7)
+  assert.equal(app.tab, undefined)
+  app.focus()
+  app.focus()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(count, 8)
+  assert.ok(app.tab)
+  app.dispose()
+  app.focus()
+  assert.equal(count, 8)
+})
+
+test('only the embedded HTML accepts same-origin framing', async () => {
+  const route = dashboardRoute({}, {})
+  for (const suffix of ['', '?embed=1', '?embed=1&asset=app.js', '?embed=1&asset=probe', '?embed=0']) {
+    const res = await route.fetch(new Request(url + suffix))
+    const policy = res.headers.get('content-security-policy')
+    assert.equal(res.status, 200)
+    assert.match(policy, suffix === '?embed=1' ? /frame-ancestors 'self'/ : /frame-ancestors 'none'/)
+    assert.match(policy, /default-src 'self'/)
+    assert.match(policy, /object-src 'none'/)
+  }
 })

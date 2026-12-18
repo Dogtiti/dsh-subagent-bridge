@@ -1,11 +1,15 @@
 import { diagnostic, language, locale, setLanguage, setText, t, translate } from './subagent-bridge?asset=i18n.js'
 
-let preference = document.documentElement.dataset.locale || null
+// The conversation tab shares DSH's origin. Use the actual UI language, even
+// when the saved locale follows the system. Keep the frame and form state alive.
+const host = window.frameElement?.ownerDocument.documentElement
+let preference = host?.lang || document.documentElement.dataset.locale || null
 const entry = new URLSearchParams(location.search).get('lang')
 setLanguage(preference || entry || navigator.language)
 document.body.hidden = false
 
 function syncLanguage(next) {
+  next = host?.lang || next
   if (next === undefined || next === preference) return
   preference = next
   const current = language(next || navigator.language)
@@ -34,30 +38,6 @@ const button = (label, click, cls) => {
   b.onclick = click
   return b
 }
-const statuses = [
-  'running',
-  'queued',
-  'pending',
-  'awaiting_review',
-  'waiting',
-  'blocked',
-  'completed',
-  'errored',
-  'failed',
-  'closed',
-  'cancelled',
-  'cancelling',
-  'aborted',
-  'interrupted',
-  'accepted',
-  'rejected',
-  'offline',
-  'paused',
-  'dispatching',
-  'unknown',
-  'uncertain',
-  'error',
-]
 const types = ['coding', 'ui', 'documentation', 'review', 'complex', 'research']
 const taskKinds = [...types, 'spawn', 'followup', 'task', 'task-continue', 'dispatch']
 const typeName = (key) => (taskKinds.includes(key) ? t(key) : key)
@@ -70,29 +50,8 @@ const duration = (ms) =>
     : ms < 60000
       ? t('seconds', Math.floor(ms / 1000))
       : t('minutes', Math.floor(ms / 60000), Math.floor((ms % 60000) / 1000))
-const joinList = (items) => items.join(locale === 'en' ? ', ' : '、')
 const number = (value) => value.toLocaleString(locale)
 const time = (value) => new Date(value).toLocaleTimeString(locale)
-const activity = (label) => {
-  const key = {
-    started: 'started',
-    step: 'step',
-    delivered: 'delivered',
-    model: 'modelEvent',
-    reply: 'reply',
-    tool: 'tool',
-    'tool finished': 'toolDone',
-  }
-  return statuses.includes(label) ? t(label) : Object.hasOwn(key, label) ? t(key[label]) : label
-}
-const modelName = (m) => (m ? m.provider + '/' + m.model : '—')
-const tokens = (u) =>
-  u
-    ? (
-        u.totalTokens ??
-        ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((n, k) => n + (u[k] ?? 0), 0)
-      ).toLocaleString(locale)
-    : '—'
 const money = (n, code) =>
   n == null ? t('unpriced') : code + ' ' + n.toLocaleString(locale, { maximumFractionDigits: 6 })
 async function call(action, args = {}) {
@@ -136,12 +95,33 @@ async function navigate(next) {
   } else if (page !== 'settings') await refresh()
 }
 for (const tab of document.querySelectorAll('nav button')) tab.onclick = () => navigate(tab.dataset.page)
-for (const key of statuses) $('phase').add(option(key))
-$('query').oninput = $('phase').onchange = render
+const lanes = ['running', 'awaiting_review', 'blocked', 'completed', 'cancelled']
+for (const key of lanes) $('phase').add(option(key))
+$('query').oninput = $('phase').onchange = $('projects').onchange = $('sort').onchange = () => renderBoard(true)
 $('refresh').onclick = refresh
-$('dismiss').onclick = () => $('detail').close()
-$('detail').onclose = () => {
-  selected = undefined
+const drawer = $('detail')
+$('dismiss').onclick = () => drawer.close()
+// Backdrop events target the dialog too. Both ends of the click must be
+// outside so selecting text or dragging a scrollbar cannot dismiss it.
+let pressedOutside = false
+function outside(event) {
+  if (event.target !== drawer || event.button !== 0) return false
+  const { left, right, top, bottom } = drawer.getBoundingClientRect()
+  return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+}
+drawer.onpointerdown = (event) => {
+  pressedOutside = outside(event)
+}
+drawer.onpointercancel = () => {
+  pressedOutside = false
+}
+drawer.onclick = (event) => {
+  if (pressedOutside && outside(event)) drawer.close()
+  pressedOutside = false
+}
+drawer.onclose = () => {
+  pressedOutside = false
+  if (!drawer.open) selected = undefined
 }
 
 function cell(title, subtitle) {
@@ -151,81 +131,180 @@ function cell(title, subtitle) {
   if (subtitle) node.append(el('small', subtitle))
   return node
 }
-function row(items, click, header = false) {
-  const r = click ? button('', click) : el('div')
+function row(items, header = false) {
+  const r = el('div')
   r.className = header ? 'row labels' : 'row'
   r.append(...items.map((n) => (n instanceof Node ? n : el('span', n))))
   return r
 }
-function render() {
-  if (!snapshot) return
-  const { workers, workflows, usage } = snapshot
-  const q = $('query').value.trim().toLowerCase()
-  const match = (s, ...terms) =>
-    (!$('phase').value || $('phase').value === s) && terms.join(' ').toLowerCase().includes(q)
-  const visible = workers.filter((w) =>
-    match(
-      $('phase').value === 'closed' && w.closed ? 'closed' : w.phase,
-      w.task_name,
-      w.root,
-      modelName(w.model),
-      w.type,
-    ),
-  )
-  $('count').textContent = visible.length + ' / ' + workers.length
-  $('flows').replaceChildren(
-    ...workflows
-      .filter((w) => match(w.status, w.goal))
-      .map((w) =>
-        row(
-          [
-            cell(w.goal, msg('flow')),
-            phase(w.status),
-            () => stageName(w.stage),
-            () => (w.budgetExceeded ? t('budgetPaused') : w.budget != null ? money(w.spent, w.currency) : ''),
-            () => time(w.createdAt),
-          ],
-          () => show({ workflowId: w.workflowId }),
-        ),
-      ),
-  )
-  $('workers').replaceChildren()
-  if (visible.length) {
-    $('workers').append(
-      row(
-        ['taskProject', 'status', 'model', 'duration', 'tokens'].map((key) => msg(key)),
-        null,
-        true,
+const folder = (path) => project(path.split(/[\\/]/).filter(Boolean).pop() || path)
+
+function reviewLabel(review) {
+  return () =>
+    [t(review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed'), review.task].filter(Boolean).join(' · ')
+}
+
+function taskCard(task) {
+  const { workflowId, operationId, goal, title, task_name, root, models, status, lane, total, done } = task
+  const card = button(null, () => show(workflowId ? { workflowId } : { operationId }), 'task-card')
+  card.dataset.key = workflowId ? 'flow-' + workflowId : 'op-' + operationId
+  const heading = el('strong', goal || title || task_name || msg('directTask'))
+  heading.title = heading.textContent
+  const tags = el('span', null, 'tags')
+  const repo = el('span', folder(root), 'repo')
+  if (root !== '(default)') repo.title = root
+  tags.append(repo)
+  if (models.length) {
+    const model = el('span', models[0], 'engine')
+    model.title = models.join(', ')
+    tags.append(model)
+    if (models.length > 1) {
+      const more = el('span', '+' + (models.length - 1), 'extra')
+      more.title = models.slice(1).join(', ')
+      tags.append(more)
+    }
+  }
+  card.append(heading, tags)
+  if (lane === 'blocked') {
+    card.append(
+      el(
+        'span',
+        () => {
+          const reason = task.budgetExceeded ? t('budgetPaused') : t(status)
+          const info = diagnostic(task.issue) || task.focus
+          return info && status === 'blocked' ? info : [reason, info].filter(Boolean).join(' · ')
+        },
+        'reason',
       ),
     )
-    for (const w of visible) {
-      const entry = row(
-        [
-          cell(w.task_name, project(w.root)),
-          phase(w.phase),
-          cell(modelName(w.model), () => typeName(w.type) ?? activity(w.lastActivity) ?? ''),
-          () => duration(w.elapsedMs),
-          () => tokens(w.usage),
-        ],
-        w.operationId ? () => show({ operationId: w.operationId }) : null,
-      )
-      entry.dataset.key = w.task_name
-      $('workers').append(entry)
+  } else if (lane === 'awaiting_review') {
+    const review = task.review
+    const revise = review?.verdict === 'revise'
+    card.append(el('span', review ? reviewLabel(review) : msg('needsReview'), revise ? 'reason' : 'hint'))
+    if (revise && review.feedback) card.append(el('span', review.feedback, 'hint'))
+  } else if (lane === 'running') {
+    const focus = status !== 'running' ? msg(status) : task.focus || (task.stage && (() => stageName(task.stage)))
+    if (focus) card.append(el('span', focus, 'hint'))
+  }
+  const footer = el('span', null, 'meta')
+  if (total) {
+    const meter = el('progress')
+    meter.max = total
+    meter.value = done
+    meter.setAttribute('aria-hidden', 'true')
+    footer.append(meter, el('span', msg('subtasks', done, total)))
+  } else if (!workflowId) footer.append(el('span', () => typeName(task.type) || t('directTask')))
+  if (Number.isFinite(task.completedAt ?? task.createdAt)) {
+    const date = new Date(task.completedAt || task.createdAt)
+    const stamp = el('time')
+    setText(stamp, () => {
+      stamp.title = t(task.completedAt ? 'finishedOn' : 'createdOn', date.toLocaleString(locale))
+      return date.toLocaleString(locale, {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+    })
+    stamp.dateTime = date.toISOString()
+    footer.append(stamp)
+  }
+  if (footer.childElementCount) card.append(footer)
+  return card
+}
+
+function renderBoard(reset = false) {
+  if (!snapshot) return
+  const board = $('board')
+  const tasks = [...snapshot.workflows, ...snapshot.workers]
+  const projects = $('projects')
+  if (!reset) {
+    const selectedRoot = projects.value
+    const roots = [...new Set(tasks.map((task) => task.root))].sort()
+    if (selectedRoot && !roots.includes(selectedRoot)) roots.push(selectedRoot)
+    projects.replaceChildren(option('allProjects', ''))
+    for (const root of roots) {
+      const name = folder(root)
+      const duplicate = typeof name === 'string' && roots.some((other) => root !== other && folder(other) === name)
+      const item = el('option', duplicate ? root : name)
+      item.value = root
+      if (root !== '(default)') item.title = root
+      projects.add(item)
     }
-  } else {
+    projects.value = selectedRoot
+  }
+  const query = $('query').value.trim().toLowerCase()
+  const filter = $('phase').value
+  const order = $('sort').value === 'old' ? 1 : -1
+  const visible = tasks
+    .filter(
+      (task) =>
+        (!filter || task.lane === filter) &&
+        (!projects.value || task.root === projects.value) &&
+        [
+          task.goal,
+          task.title,
+          task.task_name,
+          task.root,
+          task.focus,
+          task.issue,
+          task.review?.task,
+          task.review?.feedback,
+          ...task.models,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(query),
+    )
+    .sort((a, b) => order * (a.createdAt - b.createdAt))
+  board.setAttribute('aria-busy', 'false')
+  if (!visible.length) {
     const empty = el('div', null, 'empty')
     empty.append(
-      el('h2', msg(workers.length ? 'noneMatch' : 'noRuns')),
-      el('p', msg(workers.length ? 'tryFilter' : 'firstRun')),
-      workers.length
+      el('h2', msg(tasks.length ? 'noneMatch' : 'noRuns')),
+      el('p', msg(tasks.length ? 'tryFilter' : 'firstRun')),
+      tasks.length
         ? button(msg('clear'), () => {
-            $('query').value = $('phase').value = ''
-            render()
+            $('query').value = $('phase').value = projects.value = ''
+            renderBoard(true)
           })
         : button(msg('setup'), () => navigate('settings'), 'primary'),
     )
-    $('workers').append(empty)
+    board.replaceChildren(empty)
+    return
   }
+  const left = reset ? 0 : board.scrollLeft
+  const top = reset ? 0 : board.scrollTop
+  const positions = new Map(
+    [...board.querySelectorAll('.stack')].map((stack) => [stack.parentElement.dataset.lane, stack.scrollTop]),
+  )
+  board.replaceChildren(
+    ...(filter ? [filter] : lanes).map((key) => {
+      const group = visible.filter((task) => task.lane === key)
+      const lane = el('section', null, 'lane')
+      lane.dataset.lane = key
+      const header = el('h2')
+      header.append(el('span', msg(key)), el('small', group.length))
+      lane.append(header)
+      if (group.length) {
+        const stack = el('div', null, 'stack')
+        stack.append(...group.map(taskCard))
+        lane.append(stack)
+      }
+      return lane
+    }),
+  )
+  board.scrollLeft = left
+  board.scrollTop = top
+  if (!reset)
+    for (const stack of board.querySelectorAll('.stack'))
+      stack.scrollTop = positions.get(stack.parentElement.dataset.lane) ?? 0
+}
+
+function render() {
+  renderBoard()
+  const { usage } = snapshot
   setText($('daily'), () =>
     [
       t('today', money(usage.today, usage.currency)) +
@@ -239,7 +318,6 @@ function render() {
   $('breakdown').replaceChildren(
     row(
       ['modelProject', 'typeCount', 'tokenBreakdown', 'totalTime', 'estimated'].map((key) => msg(key)),
-      null,
       true,
     ),
   )
@@ -307,6 +385,7 @@ async function refresh() {
   try {
     // Settings edits stay local. Only check for a language change on this tab.
     if (page === 'settings') {
+      if (host?.lang) return syncLanguage(host.lang)
       // An unavailable language hint must not replace a configuration error.
       try {
         const res = await fetch('?asset=locale')
@@ -327,13 +406,7 @@ async function refresh() {
           .find((b) => b.dataset.key === focused)
           ?.focus({ preventScroll: true })
     }
-    if (
-      selected &&
-      $('detail').open &&
-      !$('content').contains(document.activeElement) &&
-      !$('content').querySelector('[data-fixed]')
-    )
-      await show(selected)
+    if (selected && $('detail').open && !pendingActions.has(selected)) await show(selected)
     const updated = Date.now()
     setText($('sync'), () => t('updated', time(updated)))
     error()
@@ -344,182 +417,129 @@ async function refresh() {
     loading = false
   }
 }
+const pendingActions = new Set()
+let readFailed = false
+function feedback(text, danger = false, transient = false) {
+  readFailed = transient
+  $('feedback').hidden = !text
+  $('feedback').className = danger ? 'danger' : ''
+  setText($('feedback'), text || '')
+}
 async function change(action, args) {
+  const target = selected
+  if (!target || pendingActions.has(target)) return
   if (!confirm(action === 'cancel' || args.action === 'cancel' ? t('stop') : t('resumePrompt'))) return
+  pendingActions.add(target)
+  const controls = $('content').querySelectorAll('.actions button')
+  for (const control of controls) control.disabled = true
+  feedback()
   try {
-    const result = await call(action, args)
-    await show(selected)
-    if (result.confirmed === false) $('content').prepend(el('p', msg('stopping')))
+    await call(action, args)
+    if (target !== selected || !drawer.open) return
+    await show(target)
     await refresh()
   } catch (e) {
-    $('content').prepend(el('p', problem(e), 'danger'))
-  }
-}
-function evidence(box, info) {
-  if (info.changesWarning) box.append(el('p', info.changesWarning, 'danger'))
-  const changes = info.changes
-  if (changes) {
-    box.append(el('h3', msg('changes', changes.files.length)))
-    if (changes.conflicts) box.append(el('p', msg('conflict'), 'danger'))
-    if (changes.files.length) box.append(el('pre', [changes.stat, ...changes.files].join('\n')))
-  }
-  if (info.checks?.length) {
-    box.append(el('h3', msg('checks')))
-    for (const check of info.checks) {
-      const row = el('p', null, 'check')
-      row.append(
-        phase({ passed: 'completed', failed: 'failed', unknown: 'unknown' }[check.status]),
-        el('code', check.runner),
-        ...(check.counts ? [el('small', msg('passed', check.counts.pass, check.counts.tests))] : []),
-        el('small', check.exitCode == null ? msg('recorded') : msg('exitCode', check.exitCode)),
-      )
-      box.append(row)
-    }
+    if (target === selected && drawer.open) feedback(problem(e), true)
+  } finally {
+    pendingActions.delete(target)
+    for (const control of controls) control.disabled = false
   }
 }
 
-function reviewHistory(box, info) {
-  if (!info.reviews?.length) {
-    if (info.review) box.append(el('pre', info.review))
-    return
-  }
-  box.append(el('h3', msg('reviews')))
-  for (const review of info.reviews) {
-    const item = el('div', null, 'review')
-    item.append(
-      el('small', () =>
-        [new Date(review.at).toLocaleString(locale), stageName(review.role), t(review.verdict), review.task]
-          .filter(Boolean)
-          .join(' · '),
-      ),
-      el('p', review.feedback),
-    )
-    box.append(item)
-  }
+function taskHeading(goal) {
+  const title = goal?.trim() || t('detailTitle')
+  const long = title.length > 32 || /[\r\n]/.test(title)
+  const first = long ? title.split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s+/, 1)[0] : title
+  setText($('detailTitle'), first)
+  $('description').hidden = !long && $('detailTitle').scrollHeight <= $('detailTitle').clientHeight
+  if ($('goalText').textContent !== title) setText($('goalText'), title)
 }
+
+function conversationLinks(box, links) {
+  if (!links.length) return
+  box.append(el('h3', msg('conversations')))
+  const list = el('div', null, 'links')
+  for (const { name, sessionId } of links) {
+    const link = button(name || msg('openChat'), () => {
+      if (window.frameElement?.bridgeSession?.(sessionId, true)) drawer.close()
+      else feedback(msg('unavailableChat'), true)
+    })
+    link.append(el('span', '↗'))
+    list.append(link)
+  }
+  box.append(list)
+}
+
+let detailRequest = 0
+let renderedDetail
 async function show(args) {
   if (!args) return
-  selected = args
+  const request = ++detailRequest
   const box = $('content')
-  if (!$('detail').open) {
+  if (selected !== args) {
+    selected = args
+    renderedDetail = undefined
+    feedback()
+    drawer.scrollTop = 0
+    $('description').open = false
+    $('description').hidden = true
     setText($('detailTitle'), msg('detailTitle'))
     box.replaceChildren(el('p', msg('reading')))
-    $('detail').showModal()
+    if (!drawer.open) drawer.showModal()
   }
   try {
     const flow = !!args.workflowId
-    const [info, logs] = await Promise.all([call(flow ? 'workflow' : 'result', args), flow ? null : call('logs', args)])
-    if (selected !== args) return
-    setText($('detailTitle'), info.task_name ?? info.goal)
-    box.replaceChildren(el('h3', msg('status')), phase(info.status))
-    if (info.error) box.append(el('pre', () => diagnostic(info.error)))
-    if (info.pendingQuestion) box.append(el('pre', info.pendingQuestion.questions.map((q) => q.question).join('\n')))
-    const actions = el('div', null, 'actions')
-    if (flow) {
-      if (info.budget != null || info.spent || info.unpriced) {
-        box.append(
-          el('h3', msg('flowCosts')),
-          el('p', () =>
-            [
-              info.spent != null && t('spent', money(info.spent, info.currency)),
-              info.pricedSubtotal != null && t('subtotal', money(info.pricedSubtotal, info.currency)),
-              info.budget != null && t('totalBudget', money(info.budget, info.currency)),
-              info.unpriced && t('missingPrice', info.unpriced),
-            ]
-              .filter(Boolean)
-              .join(' · '),
-          ),
-        )
-      }
-      if (info.budgetExceeded) box.append(el('p', info.unpriced ? msg('unknownCost') : msg('limit'), 'danger'))
-      reviewHistory(box, info)
-      for (const job of [info.control, ...info.tasks].filter(Boolean)) {
-        box.append(el('h3', job.name ?? msg('planning')))
-        if (job.status) box.append(phase(job.status))
-        if (job.model) box.append(el('p', () => (typeName(job.type) ?? t('execution')) + ' · ' + modelName(job.model)))
-        if (job.files) box.append(el('p', job.files.length ? () => t('allowed', joinList(job.files)) : msg('readOnly')))
-        if (job.dependsOn?.length) box.append(el('p', () => t('depends', joinList(job.dependsOn))))
-        if (job.acceptance) box.append(el('p', msg('criteria', job.acceptance)))
-        if (job.skippedModels?.length) box.append(el('p', () => t('skipped', joinList(job.skippedModels))))
-        evidence(box, job)
-        if (job.error) box.append(el('p', () => diagnostic(job.error), 'danger'))
-        if (job.text) box.append(el('h3', job.truncated ? msg('reportShort') : msg('report')), el('pre', job.text))
-        if (job.history?.length > 1) {
-          box.append(el('h3', msg('attempts')))
-          for (const [index, attempt] of job.history.entries())
-            box.append(
-              el('p', () =>
-                [
-                  t('attempt', index + 1),
-                  modelName(attempt.model),
-                  attempt.errorCode ?? t(attempt.status),
-                  money(attempt.cost, info.currency),
-                ].join(' · '),
-              ),
-            )
-        }
-        if (job.operationId)
-          box.append(
-            button(
-              job.truncated ? (job.retentionLimitReached ? msg('retained') : msg('fullReport')) : msg('viewRun'),
-              () => show({ operationId: job.operationId }),
-            ),
-          )
-      }
-      if (info.canResume) actions.append(button(msg('resume'), () => change('workflow', { ...args, action: 'resume' })))
-      if (['running', 'paused', 'cancelling', 'blocked', 'awaiting_review'].includes(info.status))
-        actions.append(button(msg('cancelFlow'), () => change('workflow', { ...args, action: 'cancel' }), 'danger'))
-    } else {
-      box.append(
-        el('h3', msg('modelUsage')),
-        el('p', () =>
-          [
-            modelName(info.model),
-            duration(info.elapsedMs),
-            tokens(info.usage) + ' ' + t('tokens'),
-            money(info.estimatedCost, info.currency),
-          ].join(' · '),
-        ),
-        el('h3', msg('directory')),
-        el('p', info.worktree?.path ?? info.root),
-        el('h3', msg('runs')),
-        el(
-          'pre',
-          () =>
-            logs.events
-              .map((e) => e.seq + '   ' + (e.event === 'tool/call' ? e.label : activity(e.label)))
-              .join('\n') || t('noEvents'),
-        ),
-      )
-      if (info.workflowId) actions.append(button(msg('back'), () => show({ workflowId: info.workflowId })))
-      if (info.errorCode) box.append(el('p', info.errorCode, 'danger'))
-      if (info.fallbackError) box.append(el('p', info.fallbackError, 'danger'))
-      if (info.nextOperationId) actions.append(button(msg('next'), () => show({ operationId: info.nextOperationId })))
-      if (info.retryOf) actions.append(button(msg('previous'), () => show({ operationId: info.retryOf })))
-      evidence(box, info)
-      if (info.text) box.append(el('h3', info.truncated ? msg('resultShort') : msg('result')), el('pre', info.text))
-      if (info.worktree && !info.worktree.removed && !info.changes)
-        actions.append(
-          button(msg('inspect'), async () => {
-            try {
-              const s = await call('status', args)
-              if (selected === args) {
-                box.querySelector('[data-fixed]')?.remove()
-                const changes = el('pre', s.changesWarning ?? JSON.stringify(s.changes, null, 2))
-                changes.dataset.fixed = 'true'
-                box.append(changes)
-              }
-            } catch (e) {
-              box.append(el('p', problem(e)))
-            }
-          }),
-        )
-      if (['running', 'waiting'].includes(info.status))
-        actions.append(button(msg('cancel'), () => change('cancel', args), 'danger'))
+    const info = await call(flow ? 'workflow' : 'result', args)
+    if (!drawer.open || selected !== args || request !== detailRequest) return
+    if (readFailed) feedback()
+    const links = info.conversations.filter(({ sessionId }) => window.frameElement?.bridgeSession?.(sessionId))
+    const signature = JSON.stringify([info, links])
+    if (signature === renderedDetail) return
+    const scroll = drawer.scrollTop
+    const status = info.questions.length && info.status === 'running' ? 'waiting' : info.status
+    taskHeading(info.goal)
+    const meta = el('div', null, 'meta')
+    meta.append(phase(status))
+    if (info.total) meta.append(el('span', msg('subtasks', info.done, info.total)))
+    if (info.root) {
+      const repo = el('span', folder(info.root))
+      repo.title = info.root
+      meta.append(repo)
     }
-    box.append(actions)
+    box.replaceChildren(meta)
+    if (status === 'cancelling') box.append(el('p', msg('stopping')))
+    if (info.budgetExceeded) box.append(el('p', info.unpriced ? msg('unknownCost') : msg('limit'), 'danger'))
+    if (info.questions.length)
+      box.append(el('h3', msg('question')), el('p', info.questions.join('\n'), 'answer'), el('p', msg('askHint')))
+    if (info.issue)
+      box.append(
+        el('h3', msg('issue')),
+        el('p', () => diagnostic(info.issue), 'danger'),
+      )
+    if (status === 'awaiting_review') {
+      const review = info.review
+      const revise = review?.verdict === 'revise'
+      if (review) {
+        box.append(el('h3', reviewLabel(review), revise ? 'danger' : 'completed'))
+        if (review.feedback) box.append(el('p', review.feedback, 'answer'))
+      }
+      box.append(el('p', msg(revise ? 'reviseHint' : 'reviewHint')))
+    }
+    if (info.result) box.append(el('h3', msg('result')), el('p', info.result, 'answer'))
+    conversationLinks(box, links)
+    const actions = el('div', null, 'actions')
+    if (info.canResume) actions.append(button(msg('resume'), () => change('workflow', { ...args, action: 'resume' })))
+    if (flow && ['running', 'paused', 'blocked', 'awaiting_review'].includes(info.status))
+      actions.append(button(msg('cancelFlow'), () => change('workflow', { ...args, action: 'cancel' }), 'danger'))
+    if (info.canCancel) actions.append(button(msg('cancel'), () => change('cancel', args), 'danger'))
+    if (actions.childElementCount) box.append(actions)
+    renderedDetail = signature
+    drawer.scrollTop = scroll
   } catch (e) {
-    if (selected === args) box.replaceChildren(el('p', problem(e), 'danger'))
+    if (drawer.open && selected === args && request === detailRequest) {
+      if (renderedDetail) feedback(problem(e), true, true)
+      else box.replaceChildren(el('p', problem(e), 'danger'))
+    }
   }
 }
 

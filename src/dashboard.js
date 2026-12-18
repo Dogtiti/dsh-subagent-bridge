@@ -1,10 +1,26 @@
 import { readFile } from 'node:fs/promises'
+import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
+
+function localHookRequest(ctx, request) {
+  // DSH adapts the URL to dsh.internal. Check the original Host and Origin.
+  const host = request.headers.get('host')
+  const origin = request.headers.get('origin')
+  if (!host || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)) return false
+  if ((request.headers.get('sec-fetch-site') ?? 'same-origin') !== 'same-origin') return false
+  if (origin !== null) return origin === 'http://' + host || origin === 'https://' + host
+
+  // Desktop forwards dsh-app://app requests without Origin. Ask DSH to
+  // authenticate just its private desktop session, without any web credentials.
+  if (!/^127\.0\.0\.1:\d+$/.test(host)) return false
+  const cookie = request.headers.get('cookie')
+  if (!cookie || !/^dsh-desktop-session=[A-Za-z0-9_-]+$/.test(cookie)) return false
+  return ctx.connection?.admit?.({ headers: { host, cookie } })?.peer?.principal?.kind === 'owner'
+}
 
 // The Host's authenticated owner-only fetch channel serves both the page and
 // its small allowlist of actions. Never expose the MCP endpoint or token here.
-export function dashboardRoute(ctx, api, ready) {
-  // Desktop may open the panel in another browser. Cache only the language
-  // and invalidate it when DSH changes the preference, not on every refresh.
+export function dashboardRoute(ctx, api, ready, state, settings) {
+  // Standalone clients can use the host preference without receiving other settings.
   let preference
   ctx.on?.('settings/document-updated', (ns) => {
     if (ns === 'locale') preference = undefined
@@ -50,7 +66,13 @@ export function dashboardRoute(ctx, api, ready) {
         if (!Object.hasOwn(assets, key)) return json({ error: 'Unknown resource' }, 404)
         let body = await readFile(new URL('../panel/' + key, import.meta.url), 'utf8')
         if (key === 'index.html') body = body.replace('data-locale=""', `data-locale="${locale() ?? ''}"`)
-        return new Response(body, { headers: { ...headers, 'content-type': assets[key] + '; charset=utf-8' } })
+        const responseHeaders = { ...headers, 'content-type': assets[key] + '; charset=utf-8' }
+        if (key === 'index.html' && url.searchParams.get('embed') === '1') {
+          responseHeaders['content-security-policy'] = headers['content-security-policy'].replace(
+            "frame-ancestors 'none'", "frame-ancestors 'self'",
+          )
+        }
+        return new Response(body, { headers: responseHeaders })
       }
       if (
         request.method !== 'POST' ||
@@ -61,15 +83,7 @@ export function dashboardRoute(ctx, api, ready) {
       try {
         const { action, args = {} } = await request.json()
         if (action === 'codexHooks') {
-          // DSH adapts the request URL to dsh.internal. Compare the original Host and Origin.
-          const origin = request.headers.get('origin')
-          const host = request.headers.get('host')
-          if (
-            !host ||
-            !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) ||
-            !['http://' + host, 'https://' + host].includes(origin) ||
-            (request.headers.get('sec-fetch-site') ?? 'same-origin') !== 'same-origin'
-          ) {
+          if (!localHookRequest(ctx, request)) {
             return json({ error: '请从本机 DSH 打开面板配置 Codex Hook。' }, 403)
           }
           if (args.action !== 'status' && args.confirm !== true) return json({ error: '请确认 Hook 操作。' }, 400)
@@ -78,8 +92,7 @@ export function dashboardRoute(ctx, api, ready) {
         if (action === 'snapshot')
           return json({
             locale: locale(),
-            workers: await api.listWorkers({ limit: 200 }),
-            workflows: await api.workflow({}),
+            ...(await boardSnapshot(ctx, state, settings)),
             usage: await api.usage(),
           })
         if (action === 'models') {
@@ -97,9 +110,12 @@ export function dashboardRoute(ctx, api, ready) {
         }
         if (action === 'workflow' && !['status', 'cancel', 'resume'].includes(args.action ?? 'status'))
           return json({ error: 'Unsupported action' }, 400)
-        if (!['policy', 'configure', 'result', 'logs', 'cancel', 'workflow', 'status'].includes(action))
+        if (!['policy', 'configure', 'result', 'cancel', 'workflow'].includes(action))
           return json({ error: 'Unknown action' }, 400)
-        return json(await api[action](args))
+        const result = await api[action](args)
+        if (action === 'result') return json(boardResult(state, result, ctx))
+        if (action === 'workflow' && result.workflowId) return json(boardWorkflow(ctx, state, result))
+        return json(result)
       } catch (error) {
         return json({ error: error.message }, 400)
       }

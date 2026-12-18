@@ -15,11 +15,13 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 Codex plans the work and reviews the results. DSH runs the tasks on the models you choose.
 
-1. [Connect Codex to the MCP server](#codex), then open **Tasks** in the DSH composer.
+1. [Connect Codex to the MCP server](#codex), then select **Tasks** at the top right of the blank DSH home screen. In an existing conversation, use the **Tasks** tab or the **…** menu.
 2. Open **Model roles**. Keep the current Codex conversation as the planner, select one or more DSH models to run tasks, then choose **Save model roles**.
 3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
-The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 panel is Chinese-only.
+The **Board** groups tasks by status. Each workflow gets one card with subtask progress, blockers and the latest independent review. Filter by project or status. Open a card to see the outcome, pending questions or feedback. Use **Conversations** to open an available DSH chat. Accept work in the conversation that started it.
+
+The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
 
 With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
@@ -209,7 +211,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
-- **Task panel.** New installations enable the panel by default. If the Tasks button is missing in the DSH composer after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
+- **Task panel.** New installations enable the panel by default. If **Tasks** is missing from both the conversation tabs and the **…** menu after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
 - **Automatic orchestration.** Install or update the optional Codex hooks in the task panel, then review and trust the commands in Codex. Upgrading the plugin alone leaves Codex settings unchanged.
 
 ## Configuration
@@ -228,7 +230,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 | `enabled` | `true` | Master switch; when off, no listener and no endpoint file |
 | `port` | `47821` | Loopback port; fixed so the client URL survives restarts |
 | `orchestrator.mode` | `auto` | Codex policy. Choose `auto`, `manual`, `strict` or `off`. Automatic activation requires trusted hooks. |
-| `dashboard` | `false`, enabled by the bundled patch | Show an owner-only task panel in the DSH composer |
+| `dashboard` | `false`, enabled by the bundled patch | Show the owner-only Tasks tab in DSH conversations |
 | `endpointFile` | `~/.dsh/bridge/endpoint.json` | Where the endpoint and token are written |
 | `maxResultChars` | `20000` | Cap on a single result payload (the head is kept) |
 | `taskTimeoutSeconds` | `240` | `dsh_task` wait cap (client may override, max 240) |
@@ -298,6 +300,8 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 - Result cursors cannot read assistant text before this bridge's first dispatch to the session. Later cursors can still revisit earlier bridge-dispatched results.
 
 ## Development
+
+Bridge builds progress from `X.Y.Z-preview.N` for local trials to `X.Y.Z-rc.N` after feature freeze, then `X.Y.Z` after acceptance. Start each stage at 1 and increment the number for every new build in that stage. A feature PR keeps the current package version. DSH versions in the compatibility matrix belong to the host.
 
 Run `npm run pack:release` to create the installable archive in `output/`. Release builds version their internal module paths to avoid stale imports when the host reloads the entry. If the host keeps the old entry, restart DSH and check the MCP handshake or `dsh_policy` version. After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
 
