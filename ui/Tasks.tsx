@@ -22,6 +22,7 @@ import { Markdown } from './Markdown'
 import s from './studio.module.css'
 
 type Task = Target & {
+  waitingKey?: string
   goal?: string
   title?: string
   task_name?: string
@@ -172,8 +173,8 @@ export function Tasks({ board }: { board: Board }) {
               <footer className={s.line}>
                 <small>{task.total ? t('subtasks', task.done, task.total) : task.models[0]}</small>
                 {task.workflowId && (
-                  <Button variant="default" onClick={() => go(task.workflowId!)}>
-                    {t('viewSpace')} <Icon name="arrow" />
+                  <Button variant="default" onClick={() => go(task.workflowId!, task.waitingKey)}>
+                    {t(task.waitingKey ? 'answerNow' : 'viewSpace')} <Icon name="arrow" />
                   </Button>
                 )}
               </footer>

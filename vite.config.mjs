@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 // loader. Keep the scoped stylesheet in the factory, not a global CSS asset.
 export default defineConfig({
   publicDir: false,
+  css: { modules: { generateScopedName: 'dsb_[name]_[local]' } },
   resolve: { alias: { '@': fileURLToPath(new URL('./ui', import.meta.url)) } },
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   esbuild: { jsx: 'automatic' },

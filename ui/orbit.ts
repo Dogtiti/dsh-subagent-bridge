@@ -8,7 +8,7 @@ export type Member = {
   busy: boolean
   label: string
 }
-type Scene = { members: Map<number, Member>; links: number[][]; cues: Cue[]; dark: boolean }
+type Scene = { members: Map<number, Member>; links: number[][]; cues: Cue[]; dark: boolean; focus?: Set<number>; preview?: boolean }
 type Point = {
   x: number
   y: number
@@ -74,6 +74,12 @@ export function orbit(canvas: HTMLCanvasElement) {
         x: r.x + r.width / 2 - bounds.x, y: r.y + r.height / 2 - bounds.y, r: r.width / 2,
         bottom: box.bottom - bounds.y, textWidth: min(232, box.width),
       })
+    }
+    const edge = scene.links.find(([a]) => a === -1) ?? scene.links[0]
+    const mark = edge ? path(edge[0], edge[1])?.at(.46) : [width/2, height/2]
+    if (mark) {
+      canvas.parentElement!.style.setProperty('--mx', mark[0] + 'px')
+      canvas.parentElement!.style.setProperty('--my', mark[1] + 'px')
     }
     draw(time, still)
   }
@@ -148,7 +154,7 @@ export function orbit(canvas: HTMLCanvasElement) {
     const across = width > 680 && Math.abs(dy) < 2 && Math.abs(dx) > width * .54
     const between = across && points.size === 4
     if (vertical) {
-      const bend = width <= 680 && Math.abs(dy) > height * .55 ? width * .88 : min(270, width * .38)
+      const bend = width <= 680 && Math.abs(dy) > height * .55 ? width * .88 : min(320, width * .38, 120 + Math.abs(dy) * .48)
       x += bend * (x > width * .56 ? -1 : 1)
     } else if (Math.abs(dy) < 2) {
       y -= min(height * .36, Math.abs(dx) * .27)
@@ -255,14 +261,38 @@ export function orbit(canvas: HTMLCanvasElement) {
     ctx.fillStyle = dark ? '#a5ceff55' : '#526ca43a'
     ctx.fill(stars)
     const phase = still ? 0 : time / 840
+    const { focus, preview } = scene
+    const coral = '#f47372', green = '#1ac794'
+    ctx.save()
+    ctx.translate(width/2,height/2)
+    if (scene.links.length) for (const r of [.22,.34,.46,.58]) {
+      ctx.beginPath()
+      ctx.ellipse(0,0,width*r,height*r*.84,-.18,0,tau)
+      stroke(dark ? '#afc9ff15' : '#576d9c1a',.75)
+    }
+    ctx.restore()
     for (const [from, to] of scene.links) {
       const route = path(from, to)
       if (!route) continue
+      const selected = focus?.has(from) && focus.has(to)
       route.line()
-      stroke(scene.members.get(to)!.color + '55', 1.15)
+      ctx.save()
+      if (selected && preview) {
+        ctx.setLineDash([6,6])
+        ctx.lineDashOffset = -phase * 16
+        stroke(coral, 1.65)
+        const [x,y] = route.at(still ? .5 : phase * .32 % 1)
+        light(x,y,22,coral)
+        dot(x,y,2.8,coral)
+      } else {
+        const color = scene.members.get(to)!.color
+        stroke(color + (selected ? 'cb' : focus ? '24' : '79'), selected ? 1.5 : 1)
+      }
+      ctx.restore()
     }
     for (const [id, point] of points) {
       const member = scene.members.get(id)!
+      if (focus && !focus.has(id)) continue
       light(point.x, point.y, point.r * 2.8, member.ink)
       let strength = member.busy ? 1 : 0
       if (!still) {
@@ -280,13 +310,23 @@ export function orbit(canvas: HTMLCanvasElement) {
       const age = time - cue.time
       if (age < 0 || age > travel + 460) continue
       const { event, paths, color: ink, label } = cue
+      if (preview) continue
+      if (cue.verdict === 'accept') {
+        if (!still && age < travel) for (const id of points.keys()) {
+          const route = path(id, -1)
+          if (route) transfer(route, green, age)
+        }
+        continue
+      }
       if (!still && age < 850) {
         const p = points.get(event.index ?? -1)
         if (p && event.kind !== 'start') pulse(p, ink, age / 850)
       }
       for (const [from, to] of paths) {
+        if (focus && (!focus.has(from) || !focus.has(to))) continue
         const route = path(from, to)
-        if (route) transfer(route, paths.length > 1 ? scene.members.get(from)!.color : ink, age,
+        if (route && event.kind === 'revise') transfer(route, coral, age)
+        else if (route) transfer(route, paths.length > 1 ? scene.members.get(from)!.color : ink, age,
           paths.length > 1 ? scene.members.get(from)!.label : label)
       }
     }

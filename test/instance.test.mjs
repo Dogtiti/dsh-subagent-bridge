@@ -28,12 +28,15 @@ if (process.env.BRIDGE_PACKAGE) {
     assert.ok(!files.some(f => /^(server|lib|dist|node_modules|ui|shared)\/|\.(tsx?|map)$/.test(f)))
     const dir = modules.split('/')[0]
     // Every executable TS module ships as JavaScript, with no build-time loader.
-    const sources = await readdir(new URL('../server/', import.meta.url))
-    const expected = sources.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))
-      .map(f => dir + '/' + f.replace(/\.ts$/, '.js'))
-    assert.deepEqual(files.filter(f => f.startsWith(dir + '/')).sort(), expected.sort())
-    assert.match(await readFile(join(root, 'ORCHESTRATION.md'), 'utf8'), new RegExp(dir + '/prompts\\.js'))
-    const entry = await import(pathToFileURL(join(root, dir, 'index.js')))
+    const expected = []
+    for (const part of ['server', 'shared']) {
+      const sources = await readdir(new URL('../' + part + '/', import.meta.url))
+      for (const f of sources) if (f.endsWith('.ts') && !f.endsWith('.d.ts'))
+        expected.push(dir + '/' + part + '/' + f.replace(/\.ts$/, '.js'))
+    }
+    assert.deepEqual(files.filter(f => f.startsWith(dir + '/') && f.endsWith('.js')).sort(), expected.sort())
+    assert.match(await readFile(join(root, 'ORCHESTRATION.md'), 'utf8'), new RegExp(dir + '/server/prompts\\.js'))
+    const entry = await import(pathToFileURL(join(root, dir, 'server/index.js')))
     assert.equal(entry.apply, apply)
     const client = await readFile(join(root, 'client.js'), 'utf8')
     assert.match(buildId, /^[0-9a-f]{12}$/)
@@ -89,9 +92,9 @@ async function check(endpoint) {
 
 test('the running build stays pinned when another build replaces the same RC on disk', async t => {
   const { dir } = await fixture(t)
-  const src = await mkdtemp(join(dir, 'src-'))
+  const src = await mkdtemp(join(await mkdtemp(join(dir, 'lib-')), 'src-'))
   const path = join(src, 'constants.mjs')
-  const constants = await readFile(new URL('../lib/constants.js', import.meta.url), 'utf8')
+  const constants = await readFile(new URL('../lib/server/constants.js', import.meta.url), 'utf8')
   await writeFile(path, constants.replaceAll('bridge-source', 'aaaaaaaaaaaa'))
   const replace = bridgeBuildId => writeFile(join(dir, 'package.json'), JSON.stringify({ version: manifest.version, bridgeBuildId }))
   await replace('aaaaaaaaaaaa')

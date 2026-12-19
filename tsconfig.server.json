@@ -6,7 +6,7 @@
     "types": ["node"],
     "strict": true,
     "noEmitOnError": true,
-    "rootDir": "server",
+    "rootDir": ".",
     "outDir": "lib",
     "noUnusedLocals": true,
     "noUnusedParameters": true

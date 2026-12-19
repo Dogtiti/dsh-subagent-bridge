@@ -19,7 +19,7 @@
     "url": "https://github.com/Dogtiti/dsh-subagent-bridge"
   },
   "exports": {
-    ".": "./lib/index.js",
+    ".": "./lib/server/index.js",
     "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

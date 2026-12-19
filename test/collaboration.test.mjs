@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { collaboration } from '../lib/collaboration.js'
-import { dashboardRoute } from '../lib/dashboard.js'
+import { collaboration } from '../lib/server/collaboration.js'
+import { dashboardRoute } from '../lib/server/dashboard.js'
 import { labelClearance } from '../ui/orbit.ts'
 
 test('file tags fade before overlapping the caller ring or the caption below it', () => {
@@ -50,6 +50,7 @@ test('retained attempts, control turns and caller decisions stay chronological a
   assert.deepEqual(space.agents.map(a => a.model), ['beta', 'gamma'])
   assert.equal(space.events[1].model, 'alpha')
   assert.equal(space.events[5].kind, 'suggest')
+  assert.equal(space.delivery.observed.some(o => o.agent === 'independent'), false, 'previous revision is not current evidence')
   assert.equal(space.events[5].index, 1)
   assert.equal(space.events[6].kind, 'revise')
   assert.equal(space.events[6].index, undefined)

@@ -1,3 +1,4 @@
+import { affected } from '../shared/dependencies.js'
 import type { Workflow, Job, TaskSpec, RouteOptions, State, Settings, Choice, Profile } from './types.js'
 import type { WorkerApi } from './api.js'
 
@@ -462,11 +463,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     }
     recordReview(flow, role, 'revise', correction, name, flow.control?.operationId)
     flow.revisions++
-    const dirty = new Set([task.name])
-    for (let size = 0; size !== dirty.size;) {
-      size = dirty.size
-      for (const job of flow.tasks) if (job.dependsOn.some((dep) => dirty.has(dep))) dirty.add(job.name)
-    }
+    const dirty = affected(flow.tasks, task.name)
     for (const job of flow.tasks) {
       if (!dirty.has(job.name)) continue
       clearReport(job)
