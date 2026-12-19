@@ -19,7 +19,7 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 2. Open **Team topology**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its node. Click **Save model roles**.
 3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
-**Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see outcomes, pending questions and related conversations. Accept work in the conversation that started it.
+**Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see Markdown outcomes and reviews, pending questions and related conversations. After cancellation is confirmed, **Run again** starts the original plan under a new ID and links both runs. Accept work in the conversation that started it.
 
 Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
 
@@ -309,7 +309,9 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 Use `X.Y.Z-rc.N` for release candidates. Increment N from `1.1.0-rc.1` and publish candidates under the npm `next` tag. After acceptance, publish `1.1.0` under `latest`. The compatibility matrix lists DSH host versions.
 
-Run `npm run pack:release` to create the installable archive in `output/`. Release builds version their internal module paths to avoid stale imports when the host reloads the entry. If the host keeps the old entry, restart DSH and check the MCP handshake or `dsh_policy` version. After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
+Run `npm run pack:release` to create the archive in `output/`. Each build stamps the server, client and manifest with the same content ID. After installing in the default desktop profile, run `npm run verify:install` from this checkout. If the MCP handshake reports a different or missing `buildId`, quit and reopen DSH and check again. Studio checks the client against the server and installation when you open or refresh a page.
+
+After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
 
 ```bash
 npm ci --ignore-scripts
