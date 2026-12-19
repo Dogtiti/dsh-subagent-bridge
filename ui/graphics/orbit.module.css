@@ -1,0 +1,80 @@
+.member > span:not(.badge),
+.member strong,
+.member small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+[data-studio] .member {
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+  max-width: 232px;
+  width: 100%;
+  border-radius: 12px;
+  background: transparent;
+}
+.member > * {
+  max-width: 100%;
+}
+.member .badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--tone);
+  color: #101620;
+  border-radius: 50%;
+  width: clamp(46px, 5cqw, 68px);
+  aspect-ratio: 1;
+  flex: none;
+  box-shadow:
+    0 0 0 4px var(--paper),
+    0 0 0 5px color-mix(in srgb, var(--tone) 60%, transparent),
+    0 4px 28px color-mix(in srgb, var(--tone) 25%, transparent);
+  margin-bottom: 10px;
+  transition: box-shadow 0.2s;
+}
+.member[data-member='-1'] .badge {
+  width: clamp(58px, 6.2cqw, 82px);
+}
+.member .badge b {
+  position: absolute;
+  bottom: -2px;
+  right: -4px;
+  background: var(--paper);
+  padding: 3px;
+  color: var(--text);
+  border-radius: 50%;
+}
+[data-studio] .member:focus-visible {
+  outline: 0;
+}
+.member:is(:hover, :focus-visible) .badge {
+  outline: 2px solid var(--text);
+  outline-offset: 6px;
+}
+.member strong {
+  font-size: 15px;
+  letter-spacing: -0.015em;
+}
+.member span:not(.badge) {
+  font-size: 13px;
+  color: color-mix(in srgb, var(--tone) 62%, var(--text));
+}
+.member small[data-alert='true'] {
+  border-radius: 50px;
+  background: color-mix(in srgb, var(--tone) 14%, var(--paper));
+  color: var(--text);
+  padding-inline: 10px;
+}
+.member:has([data-alert='true']) .badge {
+  outline: 2px solid var(--tone);
+  outline-offset: 5px;
+}
+@container studio (max-width: 790px) {
+  [data-studio] .member strong {
+    font-size: 13px;
+  }
+}

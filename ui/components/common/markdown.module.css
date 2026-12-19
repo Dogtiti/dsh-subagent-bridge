@@ -1,0 +1,75 @@
+[data-studio] .md {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+[data-studio] dialog .md {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.75;
+}
+[data-studio] .md > :first-child {
+  margin-top: 0;
+}
+[data-studio] .md > :last-child {
+  margin-bottom: 0;
+}
+[data-studio] .md p {
+  margin: 0 0 8px;
+  color: inherit;
+  line-height: inherit;
+}
+[data-studio] .md ul,
+[data-studio] .md ol {
+  margin: 0 0 8px;
+  padding: 0 0 0 20px;
+}
+[data-studio] .md ul {
+  list-style: disc;
+}
+[data-studio] .md ol {
+  list-style: decimal;
+}
+[data-studio] .md li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+[data-studio] .md li::marker {
+  color: var(--dim);
+}
+[data-studio] .md strong {
+  color: var(--text);
+  font-weight: 600;
+}
+[data-studio] .md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--text);
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+[data-studio] .md pre {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-studio] .md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  white-space: inherit;
+  tab-size: 2;
+}
+[data-studio][data-theme='dark'] .md code {
+  color: var(--text);
+}

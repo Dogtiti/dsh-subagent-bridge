@@ -5,7 +5,7 @@
   "tsx": true,
   "tailwind": {
     "config": "",
-    "css": "ui/tailwind.css",
+    "css": "ui/styles/tailwind.css",
     "baseColor": "neutral",
     "cssVariables": true,
     "prefix": "dsb"
@@ -13,9 +13,9 @@
   "iconLibrary": "lucide",
   "aliases": {
     "components": "@/components",
-    "ui": "@/components",
-    "utils": "@/components/utils",
+    "ui": "@/components/ui",
+    "utils": "@/components/ui/utils",
     "lib": "@/lib",
-    "hooks": "@/hooks"
+    "hooks": "@/components/ui/hooks"
   }
 }

@@ -18,7 +18,7 @@ const client = await readFile('dist/client.js')
 
 // Ship notices with the existing archive license, outside the loadable JS.
 async function clientNotices() {
-  const notices = [await readFile('ui/components/LICENSE', 'utf8')]
+  const notices = [await readFile('ui/components/ui/LICENSE', 'utf8')]
   for (const dependency of ['@base-ui/react', '@base-ui/utils', '@floating-ui/dom', '@floating-ui/core',
     '@floating-ui/utils', '@floating-ui/react-dom', 'class-variance-authority', 'clsx', 'lucide-react',
     'tailwindcss', 'use-sync-external-store']) {

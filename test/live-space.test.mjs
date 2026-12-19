@@ -8,7 +8,7 @@ import { refresh } from '../lib/server/tracking.js'
 import { projectPath } from '../lib/server/activity.js'
 import { DEFAULTS } from '../lib/server/settings.js'
 import { affected } from '../lib/shared/dependencies.js'
-import { position, revisionImpact } from '../ui/replay.ts'
+import { position, revisionImpact } from '../ui/features/collaboration/replay.ts'
 
 function fixture() {
   let handler,
