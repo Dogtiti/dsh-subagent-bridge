@@ -109,6 +109,9 @@ test('lists the bridge tools', async () => {
   ])
   assert.deepEqual(reply.result.tools[0].inputSchema.required, ['prompt'])
   assert.match(reply.result.tools[0].description, /subagent/)
+  const workflow = reply.result.tools.find(tool => tool.name === 'dsh_workflow').inputSchema.properties
+  assert.ok(workflow.action.enum.includes('rerun'))
+  assert.equal(workflow.confirm.type, 'boolean')
 })
 
 test('enables Team mode on the worker root before dispatch when asked', async () => {

@@ -253,8 +253,35 @@ test('DSH planning and independent review run in separate sessions', async (t) =
   assert.equal(run.review, 'verified')
 })
 
+test('parallel workers can finish before the joint test file exists', async t => {
+  const h = await fixture(t)
+  const goal = 'Implement summarize(rows). No network. Reviewer runs node --test check.test.mjs after both tasks.'
+  const tasks = [
+    { ...job('stats'), files: ['stats.mjs'], message: 'Implement summarize', acceptance: 'node --check stats.mjs' },
+    { ...job('cases'), files: ['check.test.mjs'], message: 'Write tests', acceptance: 'node --check check.test.mjs' },
+  ]
+  h.service.reply = req => req.content[0].text.startsWith('Review only')
+    ? '{"accept":true,"evidence":"suite passed"}' : 'Local syntax passed'
+  const run = await h.api.orchestrate({ cwd: h.dir, goal, tasks, concurrency: 2, independentReview: true, timeoutMs: 5000 })
+  assert.equal(run.status, 'awaiting_review', run.error)
+  assert.equal(run.revisions, 0)
+  const prompts = h.requests.map(req => req.content[0].text)
+  assert.equal(prompts.length, 3)
+  for (const task of tasks) {
+    const worker = prompts.find(p => p.includes('Only edit: ' + task.files[0]))
+    assert.ok(worker.includes('Project context (preserve specifications and constraints): ' + goal))
+    assert.ok(worker.includes('Your task (' + task.name + '): ' + task.message))
+    assert.ok(worker.includes('Your acceptance: ' + task.acceptance))
+    assert.match(worker, /independent reviewer owns shared builds/)
+    assert.match(worker, /Do not wait for, check or report missing parallel outputs/)
+    assert.match(worker, /BLOCKED:.*your own task/)
+  }
+  assert.match(prompts[2], /Run the requested joint checks once/)
+  assert.ok(prompts[2].includes(goal))
+})
+
 test('joint checks require independent review and a shared checkout', () => {
-  const base = { goal: 'verify', tasks: [job('one')], stage: 'independent', independentReview: true }
+  const base = { goal: 'verify', tasks: [job('one')], orchestrated: true, stage: 'independent', independentReview: true }
   for (const override of [
     { isolation: 'worktree' },
     { tasks: [{ ...job('one'), isolation: 'worktree' }] },
@@ -263,7 +290,7 @@ test('joint checks require independent review and a shared checkout', () => {
   ]) {
     const flow = { ...base, ...override }
     assert.doesNotMatch(planPrompt(flow), /joint checks/)
-    assert.doesNotMatch(assignment(flow, flow.tasks[0]), /reviewer owns/)
+    assert.doesNotMatch(assignment(flow, flow.tasks[0]), /reviewer owns|missing parallel outputs/)
     assert.doesNotMatch(reviewPrompt(flow), /joint checks/)
   }
 })
@@ -330,6 +357,8 @@ test('an explicit integration task survives planning and a failed reviewer check
   assert.equal(run.status, 'blocked')
   assert.equal(run.tasks[1].status, 'completed')
   assert.equal(h.requests.length, 3)
+  assert.match(h.requests[1].content[0].text, /explicitly assigned integration checks/)
+  assert.match(h.requests[1].content[0].text, /"name":"a","result":"done"/)
   assert.equal(run.control.checks[0].status, 'failed')
   assert.match(run.error, /Observed check failed/)
 })
