@@ -5,12 +5,12 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createApi, handleJsonRpc, loadWorkers } from '../index.js'
-import { resolveSettings } from '../src/settings.js'
-import { onSessionEvent } from '../src/tracking.js'
-import { dashboardRoute } from '../src/dashboard.js'
-import { boardSnapshot } from '../src/board.js'
-import { assignment, planPrompt, reviewPrompt } from '../src/prompts.js'
+import { createApi, handleJsonRpc, loadWorkers } from '../lib/index.js'
+import { resolveSettings } from '../lib/settings.js'
+import { onSessionEvent } from '../lib/tracking.js'
+import { dashboardRoute } from '../lib/dashboard.js'
+import { boardSnapshot } from '../lib/board.js'
+import { assignment, planPrompt, reviewPrompt } from '../lib/prompts.js'
 
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-orchestration-'))

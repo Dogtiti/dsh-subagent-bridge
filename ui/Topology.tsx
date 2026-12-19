@@ -67,7 +67,7 @@ function Hooks() {
         <Modal title="Codex Hook" close={() => open(false)}>
           <strong>{t(health)}</strong>
           {error || info?.issue ? (
-            <p className={s.error}>{error || diagnostic(info?.issue)}</p>
+            <p className={s.error}>{error || diagnostic(info?.issue ?? '')}</p>
           ) : (
             <p>
               {seen

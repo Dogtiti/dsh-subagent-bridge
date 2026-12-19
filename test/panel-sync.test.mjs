@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as flush } from 'node:timers/promises'
-import { dashboardRoute } from '../src/dashboard.js'
-import { panelEvents } from '../src/panel-events.js'
-import { onSessionEvent } from '../src/tracking.js'
-import { watch } from '../ui/sync.js'
+import { dashboardRoute } from '../lib/dashboard.js'
+import { panelEvents } from '../lib/panel-events.js'
+import { onSessionEvent } from '../lib/tracking.js'
+import { watch } from '../ui/sync.ts'
 
 const url = 'http://dsh.internal/api/subagent-bridge'
 function panel() {

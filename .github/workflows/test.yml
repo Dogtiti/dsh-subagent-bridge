@@ -28,8 +28,7 @@ jobs:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: Test the bridge and MCP response size
+      - name: Build both TypeScript projects and test the bridge and MCP response size
         run: npm test
       - name: Verify the release archive and run packaged smoke tests
         env:

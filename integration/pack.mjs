@@ -1,6 +1,5 @@
 // Keep release module identities distinct when the host reloads only the
 // package entry in a long-running process. Do not modify the checkout.
-import { build } from 'vite'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -14,7 +13,7 @@ if (process.env.RELEASE_TAG) {
   assert.equal(process.env.RELEASE_TAG, 'v' + version, 'Release tag must match package.json')
 }
 
-await build({ logLevel: 'silent' })
+await import('./build.mjs')
 const client = await readFile('dist/client.js')
 
 // Ship notices with the existing archive license, outside the loadable JS.
@@ -40,38 +39,38 @@ try {
   // version. A deterministic directory also invalidates transitive ESM imports.
   const digest = createHash('sha256')
   for (const file of files.map(f => f.path).filter(path =>
-    path.startsWith('src/') || ['index.js', 'dist/client.js', 'package.json', 'cordis.patch.yml'].includes(path)).sort()) {
+    path.startsWith('lib/') || ['dist/client.js', 'package.json', 'cordis.patch.yml'].includes(path)).sort()) {
     digest.update(file).update('\0').update(await readFile(file)).update('\0')
   }
   // Stamp both loaded modules, independently of the replaceable on-disk manifest.
   const buildId = digest.digest('hex').slice(0, 12)
-  const internal = 'src-' + version + '-' + buildId
-  const releasePath = path => path === 'dist/client.js' ? 'client.js' : path.replace(/^src\//, internal + '/')
+  const internal = 'server-' + version + '-' + buildId
+  const releasePath = path => path === 'dist/client.js' ? 'client.js' : path.replace(/^lib\//, internal + '/')
+  // Keep a stable host entrypoint and a versioned ESM graph, including the Hook.
+  await writeFile(join(stage, 'index.js'), "export * from './" + internal + "/index.js'\n")
   for (const { path } of files) {
     const target = join(stage, releasePath(path))
     await mkdir(dirname(target), { recursive: true })
-    if (path === 'dist/client.js' || path === 'src/constants.js') {
+    if (path === 'dist/client.js' || path === 'lib/constants.js') {
       const code = path === 'dist/client.js' ? client.toString() : await readFile(path, 'utf8')
       assert.ok(code.includes('bridge-source'), 'Missing build marker in ' + path)
       const stamped = code.replaceAll('bridge-source', buildId)
       if (path === 'dist/client.js') assert.ok(gzipSync(stamped).length <= 80 * 1024, 'Studio client exceeds the 80 KiB gzip budget')
       await writeFile(target, stamped)
-    } else if (path === 'index.js') {
-      const source = await readFile(path, 'utf8')
-      await writeFile(target, source.replaceAll("'./src/", "'./" + internal + "/"))
     } else if (path === 'LICENSE') {
       await writeFile(target, await readFile(path, 'utf8') + await clientNotices())
     } else if (path === 'ORCHESTRATION.md') {
       const guide = await readFile(path, 'utf8')
-      await writeFile(target, guide.replaceAll('](src/', '](' + internal + '/'))
+      await writeFile(target, guide.replaceAll('](server/prompts.ts)', '](' + internal + '/prompts.js)'))
     } else if (path === 'package.json') {
       const manifest = JSON.parse(await readFile(path, 'utf8'))
       manifest.bridgeBuildId = buildId
+      manifest.exports['.'] = './index.js'
       manifest.exports['./client'] = './client.js'
       delete manifest.devDependencies
       delete manifest.scripts
       manifest.publishConfig.tag = version.includes('-rc.') ? 'next' : 'latest'
-      manifest.files = manifest.files.map(releasePath)
+      manifest.files = ['index.js', ...manifest.files.map(releasePath)]
       await writeFile(target, JSON.stringify(manifest, null, 2) + '\n')
     } else await copyFile(path, target)
   }
@@ -79,7 +78,7 @@ try {
   assert.equal(archive.name, name)
   assert.equal(archive.version, version)
   assert.equal(archive.filename, name + '-' + version + '.tgz')
-  assert.deepEqual(archive.files.map(file => file.path).sort(), files.map(file => releasePath(file.path)).sort())
+  assert.deepEqual(archive.files.map(file => file.path).sort(), ['index.js', ...files.map(file => releasePath(file.path))].sort())
   console.log(JSON.stringify(archive, null, 2))
 } finally {
   await rm(stage, { recursive: true, force: true })

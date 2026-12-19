@@ -40,7 +40,7 @@
 
 ### 负责人如何调度
 
-[内置提示词](src/prompts.js) 分为主会话调度、DSH 规划、单项执行和验收四部分。它们根据以下公开文档独立编写。
+[内置提示词](server/prompts.ts) 分为主会话调度、DSH 规划、单项执行和验收四部分。它们根据以下公开文档独立编写。
 
 | 参考 | 插件采用的做法 |
 | --- | --- |
@@ -95,7 +95,7 @@ dsh_workflow({ workflowId, action: "accept", feedback: "已核对差异和实际
 
 | 工具 | 行为 |
 | --- | --- |
-| `dsh_policy` | 获取内置调度指令与当前项目分工。提示词源文件为 [src/prompts.js](src/prompts.js) |
+| `dsh_policy` | 获取内置调度指令与当前项目分工。提示词源文件为 [server/prompts.ts](server/prompts.ts) |
 | `dsh_orchestrate` | 建立编排，默认立即返回。工单须有名称、范围、目标和验收标准。只读任务使用 `files: []` |
 | `dsh_workflow` | 无参数时列出编排。有 ID 时查看进度、验收、返工、取消或恢复。重启时已收到全部完成回执且无需再派发的批次自动结束，调用方负责验收的编排自动恢复为待验收。其余运行暂停，检查后使用 `action: "resume"`。回执丢失时保留文件占用，收到对应结束事件后才能恢复。取消中的运行会自动核对迟到的中止事件 |
 | `dsh_batch` | 批量执行独立或带依赖的任务，可只提供 `name` 和 `message`。支持 `waitFor: "all" / "any" / "first_success"`。提前返回后其余任务继续执行。默认自动关掉已完成 worker，保留结果。采用批次 `isolation: "worktree"` 时，即使省略 `files` 也会创建独立工作树 |
@@ -199,7 +199,7 @@ Mode defaults to `auto`. The hook queries policy for the working directory on pr
 
 ### Running and reviewing tasks
 
-The bridge's [original prompts](src/prompts.js) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
+The bridge's [original prompts](server/prompts.ts) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 
 - `dsh_orchestrate` returns a workflow ID. Follow with `dsh_workflow` to inspect, resume after restart, cancel, revise a named task with feedback, or accept after verification. Independent review precedes planner acceptance. The caller must actively check the work and provide evidence. Workers never invoke native subagents via the bridge.
 - With `independentReview` in a shared checkout, put joint checks and expected evidence in the goal. Workers check local changes. The reviewer checks affected areas first on revision and verifies the full suite before approval. Keep explicit requests, cross-service tests, isolated environments and test matrices separate. With review disabled, assign each check to a worker or the caller.

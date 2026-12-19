@@ -2,50 +2,19 @@ import { Button } from './components/controls'
 import { Picker } from './components/combobox'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { example } from './example.js'
-import { orbit } from './orbit.js'
-import { hub, position, timeline, indexAt } from './replay.js'
+import { orbit, type Member } from './orbit.js'
+import type { Agent, Scene } from '../shared/collaboration.js'
+import { hub, position, timeline, indexAt, type Frame, type Cue } from './replay.js'
 import { Chat, colors, duration, Icon, ink, Modal, stageName, Status, tone, useStudio } from './shared'
 import { diagnostic, t } from './i18n.js'
 import s from './studio.module.css'
 
-type Agent = {
-  name: string
-  type?: string
-  role?: string
-  model?: string
-  status: string
-  activity?: string
-  files?: string[]
-  fileCount?: number
-  dependsOn?: string[]
-  checks?: { runner: string; status: string; passed?: number; total?: number }[]
-  attempt?: { startedAt?: number; durationMs?: number; tokens?: number; sessionId?: string }
-  attention?: { issue?: string; questions?: string[] }
-}
-type Event = { at: number; kind: string; index?: number; task?: string; status?: string; role?: string }
-type Scene = {
-  workflowId?: string
-  caller?: boolean
-  batch?: boolean
-  status: string
-  agents: Agent[]
-  events: Event[]
-  sample?: boolean
-}
-type Frame = {
-  event: Event
-  time: number
-  paths: number[][]
-  verdict?: 'recommend' | 'accept'
-  hubState: string
-}
-type Cue = Frame & { color: string; label?: string }
 export type SpaceData = {
   space?: Scene
   items: { workflowId: string; goal: string; status: string; createdAt: number }[]
 }
 const active = (status: string) => ['running', 'dispatching', 'accepted'].includes(status)
-const label = (a: Agent) => (a.role ? stageName(a.role) : a.name)
+const label = (a: Agent) => (a.role ? stageName(a.role) : a.name ?? '')
 const role = (a: Agent, i: number) => (a.role ? '#e56d94' : colors[i % colors.length])
 const warning = (state: string) =>
   ['waiting', 'blocked', 'failed', 'uncertain', 'errored', 'revise', 'suggest'].includes(state)
@@ -54,7 +23,7 @@ const file = (a?: Agent) => a?.files?.[0]?.split('/').pop()
 
 export function Space({ data, pick }: { data: SpaceData; pick: (id?: string) => void }) {
   const [sample, demo] = useState(false)
-  const fixture = useMemo(() => example() as Scene, [])
+  const fixture = useMemo(() => example(), [])
   const space = data.space || (sample && !data.items.length ? fixture : undefined)
   if (!space)
     return (
@@ -151,7 +120,7 @@ function Stage({
     return [[hub], ids.slice(0, split), ids.slice(split)].filter((g) => g.length)
   }, [group, size, split])
   // orbit uses the identity of this map to invalidate its geometry cache.
-  const members = useMemo(() => new Map<number, { node: HTMLElement; badge: Element }>(), [columns])
+  const members = useMemo(() => new Map<number, Member>(), [columns])
   const info = (i: number) => {
     const a = agents[i],
       state = a?.status || (replay ? cue?.hubState || 'running' : space.status)
@@ -209,7 +178,8 @@ function Stage({
   }, [])
   useLayoutEffect(() => {
     for (const node of canvas.current!.parentElement!.querySelectorAll<HTMLElement>('[data-member]')) {
-      members.set(Number(node.dataset.member), { node, badge: node.firstElementChild! })
+      const id = Number(node.dataset.member)
+      members.set(id, { node, badge: node.firstElementChild!, ...info(id) })
     }
   }, [members])
   const links = useMemo(() => {

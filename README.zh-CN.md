@@ -313,9 +313,10 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 0.24.0` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
 
+开发请使用 Node.js 22.18 及以上的 22.x 版本或 Node.js 24。部分测试会直接导入 TypeScript 模块。`npm run build` 对前后端进行严格类型检查，将后端编译为 ESM，并用 Vite 打包协作空间。`npm test` 和 `npm run pack:release` 都会先执行这一步。DSH 直接加载包内的 JavaScript，用户安装时无需编译。
+
 ```bash
 npm ci --ignore-scripts
-npm run build
 npm test
 npm run test:studio
 npm run test:compat
@@ -332,26 +333,14 @@ npm run test:codex
 
 GitHub Actions 在 PR、推送到 `main` 和推送 `v*` 标签时运行 `tests (22)` 与 `tests (24)`。两组检查都测试解压后的安装包，Node 24 还会运行 DSH 兼容性测试。发布前可将 `vX.Y.Z` 换成计划使用的标签，执行 `RELEASE_TAG=vX.Y.Z npm run pack:release`，核对标签与 `package.json` 的版本。CI 校验标签和安装包，npm 仍需手动发布。
 
-```
-index.js              插件入口、apply() 和模块导出
-src/constants.js      版本、限制和策略文本
-src/utils.js          JSON-RPC 辅助函数、参数校验和延时
-src/settings.js       默认值与配置解析
-src/tools.js          工具参数定义
-src/policy.js         无人值守指令
-src/questions.js      接管并上报 ask_user_question 提问
-src/sessions.js       读取会话、等待结果、选择模型和工作区
-src/guards.js         派发速率限制
-src/registry.js       执行会话登记、持久化和容量管理
-src/workflows.js      任务依赖、文件归属、返工和评审
-src/routing.js        项目配置、候选模型和费用估算
-src/tracking.js       单次操作的起止判定和用量统计
-src/worktrees.js      使用 Git 工作树隔离改动
-src/checks.js         记录测试和构建结果
-src/codex-hooks.js    Codex Hook 配置
-ui/                   React、TypeScript、shadcn/ui 和局部 Tailwind CSS 样式
-src/http.js           本机回环服务、JSON-RPC 和工具派发
-src/api.js            供工具调用的桥接接口
+```text
+server/index.ts     DSH 插件入口与生命周期
+server/             MCP、编排、会话、模型路由和 Codex Hook
+ui/                 React 组件、画布、回放与状态同步
+shared/             前后端共用的 TypeScript 类型
+integration/        构建、打包与兼容性验证
+lib/                编译后的服务端代码（自动生成）
+dist/client.js      协作空间客户端（自动生成）
 ```
 
 测试覆盖 MCP 工具契约、并发派发、问答、用户接手、模型路由、取消与恢复、升级和端口冲突。
