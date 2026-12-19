@@ -42,6 +42,7 @@
     "access": "public"
   },
   "scripts": {
+    "check:ui": "node integration/ui-architecture.mjs",
     "build": "node integration/build.mjs",
     "pack:release": "node integration/pack.mjs",
     "verify:install": "node integration/verify-install.mjs",
