@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-<video src="https://github.com/user-attachments/assets/e10e5490-7f2a-49c8-abfa-c72b65479fc7" controls muted playsinline width="100%" aria-label="Collaboration replay in English"></video>
+<img src="https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-en.webp" width="100%" alt="Two agents build search in parallel. An independent reviewer requests a UI revision and approves the updated work.">
 
 **[Version 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** adds **Collaboration** to the DSH sidebar. Replay handoffs, review task results, assign models and track usage. [Upgrade notes](#upgrade-notes)
 
