@@ -96,10 +96,13 @@ function Stage({
   const [selected, select] = useState<number>()
   const [cursor, seek] = useState<number | undefined>(space.sample ? 0 : undefined)
   const [playing, play] = useState(!!space.sample)
+  const [ended, end] = useState(false)
   const [page, setPage] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null),
     bar = useRef<HTMLInputElement>(null)
   const painter = useRef<ReturnType<typeof orbit> | null>(null)
+  const draw = useRef<(time: number, reduced: boolean) => boolean>(() => false)
+  const redraw = useRef<() => void>(() => {})
   const elapsed = useRef(0),
     liveStart = useRef(0),
     count = useRef(space.events.length)
@@ -131,7 +134,7 @@ function Stage({
   const index = Math.min(cursor ?? track.cues.length - 1, track.cues.length - 1)
   const cue = track.cues[index]
   const event = cue?.event
-  const agents: Agent[] = position(space, replay ? index : undefined)
+  const agents: Agent[] = useMemo(() => position(space, replay ? index : undefined), [space, replay, index])
   const lead = t(space.caller ? 'handOwner' : space.batch ? 'handBatch' : 'handLead')
   const total = Math.ceil(agents.length / 6)
   const target = event?.kind === 'revise' ? agents.findIndex((a) => a.name === event.task) : event?.index
@@ -142,11 +145,13 @@ function Stage({
   const visible = agents.slice(group * 6, group * 6 + 6)
   const jobs = visible.filter((a) => !a.role).length
   const split = jobs > 3 || !jobs ? Math.ceil(visible.length / 2) : jobs
-  const columns = [
-    [hub],
-    visible.map((_, i) => group * 6 + i).slice(0, split),
-    visible.map((_, i) => group * 6 + i).slice(split),
-  ].filter((g) => g.length)
+  const size = visible.length
+  const columns = useMemo(() => {
+    const ids = Array.from({ length: size }, (_, i) => group * 6 + i)
+    return [[hub], ids.slice(0, split), ids.slice(split)].filter((g) => g.length)
+  }, [group, size, split])
+  // orbit uses the identity of this map to invalidate its geometry cache.
+  const members = useMemo(() => new Map<number, { node: HTMLElement; badge: Element }>(), [columns])
   const info = (i: number) => {
     const a = agents[i],
       state = a?.status || (replay ? cue?.hubState || 'running' : space.status)
@@ -175,36 +180,59 @@ function Stage({
   const jobsAll = agents.filter((a) => !a.role)
   const summary = t('handSummary', jobsAll.filter((a) => a.status === 'completed').length, jobsAll.length)
   const animated = active(space.status) || agents.some((a) => active(a.status))
+  // Keep the clock and browser listeners alive across cue and selection changes.
   useLayoutEffect(() => {
     const p = orbit(canvas.current!)
     painter.current = p
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+    let frame = 0
+    function tick(time: number) {
+      if (!document.hidden && draw.current(time, reduce.matches)) frame = requestAnimationFrame(tick)
+    }
+    redraw.current = () => {
+      cancelAnimationFrame(frame)
+      tick(performance.now())
+    }
+    function restart() {
+      liveStart.current = 0
+      redraw.current()
+    }
+    document.addEventListener('visibilitychange', restart)
+    reduce.addEventListener('change', restart)
     return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('visibilitychange', restart)
+      reduce.removeEventListener('change', restart)
       p.set(null)
       painter.current = null
     }
   }, [])
-  // React handles cue changes only. The canvas and playhead share a single
-  // animation clock, even when SSE delivers a fresh workflow snapshot.
   useLayoutEffect(() => {
-    const paint = painter.current!
-    const members = new Map()
     for (const node of canvas.current!.parentElement!.querySelectorAll<HTMLElement>('[data-member]')) {
-      const i = Number(node.dataset.member)
-      members.set(i, { ...info(i), node, badge: node.firstElementChild })
+      members.set(Number(node.dataset.member), { node, badge: node.firstElementChild! })
     }
-    const links: number[][] = []
-    for (const i of members.keys()) {
+  }, [members])
+  const links = useMemo(() => {
+    const edges: number[][] = []
+    const ids = columns.flat()
+    const roster = space.agents
+    for (const i of ids) {
       if (i === hub) continue
-      const a = agents[i]
+      const a = roster[i]
       const deps = ['independent', 'review'].includes(a.role || '')
-        ? jobsAll.map((j) => j.name)
+        ? roster.filter((j) => !j.role).map((j) => j.name)
         : a.dependsOn || []
-      if (!deps.length) links.push([hub, i])
+      if (!deps.length) edges.push([hub, i])
       for (const dep of deps) {
-        const from = agents.findIndex((j) => j.name === dep)
-        if (from >= 0 && members.has(from)) links.push([from, i])
+        const from = roster.findIndex((j) => j.name === dep)
+        if (from >= 0 && ids.includes(from)) edges.push([from, i])
       }
     }
+    return edges
+  }, [columns, space.agents])
+  useLayoutEffect(() => {
+    const paint = painter.current!
+    for (const [i, member] of members) Object.assign(member, info(i))
     const now = performance.now()
     if (!replay && space.events.length > count.current) {
       const added = track.cues.slice(count.current)
@@ -215,50 +243,37 @@ function Stage({
     }
     count.current = space.events.length
     const cues = replay
-      ? track.cues.slice(0, index + 1).filter((c) => elapsed.current - c.time < 1580)
+      ? track.cues.slice(0, index + 1).filter((c) => track.cues[index].time - c.time < 1580)
       : liveCues.current
     paint.set({ members, links, cues, dark })
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)')
-    let frame = 0
-    function tick(time: number) {
-      if (document.hidden) return
+    draw.current = (time, reduced) => {
       if (playing) {
         if (liveStart.current)
           elapsed.current = Math.min(track.duration, elapsed.current + Math.max(0, time - liveStart.current))
         liveStart.current = time
         const next = indexAt(track.cues, elapsed.current)
         if (next !== index) seek(next)
-        if (elapsed.current >= track.duration) play(false)
+        if (elapsed.current >= track.duration) {
+          end(true)
+          play(false)
+        }
       }
       bar.current!.value = String(replay ? elapsed.current : track.duration)
-      paint.draw(replay ? elapsed.current : time, reduce.matches)
-      if (
-        playing ||
-        (!replay && !reduce.matches && (animated || time < (cues.at(-1)?.time ?? -Infinity) + 1580))
-      )
-        frame = requestAnimationFrame(tick)
+      paint.draw(replay ? elapsed.current : time, reduced)
+      return playing || (!replay && !reduced && (animated || time < (cues.at(-1)?.time ?? -Infinity) + 1580))
     }
-    function restart() {
-      cancelAnimationFrame(frame)
-      liveStart.current = 0
-      tick(performance.now())
-    }
-    document.addEventListener('visibilitychange', restart)
-    reduce.addEventListener('change', restart)
-    tick(now)
-    return () => {
-      cancelAnimationFrame(frame)
-      document.removeEventListener('visibilitychange', restart)
-      reduce.removeEventListener('change', restart)
-    }
-  })
+    redraw.current()
+  }, [members, links, track, index, replay, playing, dark, animated, space, agents, lead, cue])
   function move(ms?: number, start = false) {
     elapsed.current = ms ?? 0
     liveStart.current = 0
     select(undefined)
+    end(ms === track.duration)
     play(start)
     const next = ms == null ? undefined : indexAt(track.cues, ms)
     seek(next)
+    // Scrubbing inside a paused cue changes only the time, not the scene.
+    if (replay && next === index && !playing && !start) redraw.current()
     const target = next == null ? undefined : track.cues[next]?.event.index
     if (target != null) setPage(Math.floor(target / 6))
   }
@@ -295,7 +310,7 @@ function Stage({
           </>
         )}
         <span className={s.spacer} />
-        <Status value={replay ? 'replayState' : space.status} />
+        <Status value={ended ? 'replayEnded' : replay ? 'replayState' : space.status} />
         {total > 1 && (
           <>
             <Button
@@ -380,11 +395,11 @@ function Stage({
             onClick={() =>
               playing
                 ? play(false)
-                : move(!replay || elapsed.current >= track.duration ? 0 : elapsed.current, true)
+                : move(!replay || ended ? 0 : elapsed.current, true)
             }
           >
             <Icon name={playing ? 'pause' : 'play'} />
-            {t(playing ? 'pauseSpace' : replay ? 'resumeSpace' : 'playSpace')}
+            {t(playing ? 'pauseSpace' : ended ? 'restartSpace' : replay ? 'resumeSpace' : 'playSpace')}
           </Button>
           <div className={s.caption}>
             {event?.index != null && agents[event.index] ? label(agents[event.index]) : lead}{' '}
@@ -430,10 +445,7 @@ function Stage({
             min={0}
             max={track.duration}
             step={1}
-            onInput={(e) => {
-              move(e.currentTarget.valueAsNumber)
-              painter.current?.draw(elapsed.current, false)
-            }}
+            onInput={(e) => move(e.currentTarget.valueAsNumber)}
           />
         </div>
       </div>

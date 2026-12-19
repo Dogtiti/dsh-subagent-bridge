@@ -357,6 +357,11 @@ test('owner panel handles scoped configuration and never exposes an arbitrary to
   assert.equal((await call('configure', {}, {})).status, 403)
   assert.equal((await call('dispatchCodex')).status, 400)
   const profile = { planner: 'caller', executor: { pool: ['p/one', 'p/two'], strategy: 'random' } }
+  for (const action of ['policy', 'configure']) {
+    const invalid = await call(action, { cwd: 'beta', profile })
+    assert.equal(invalid.status, 400)
+    assert.match((await invalid.json()).error, /absolute project directory/)
+  }
   assert.equal((await call('configure', { profile, cwd: h.dir })).status, 200)
   const settings = (await h.cold()).policy({ cwd: h.dir })
   assert.equal(settings.profile.executor.strategy, 'random')

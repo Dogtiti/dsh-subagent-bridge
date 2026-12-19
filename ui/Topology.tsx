@@ -269,6 +269,7 @@ function Rules({
           <span className="dsb:inline-flex dsb:items-center dsb:rounded-full dsb:gap-2 dsb:bg-muted">
             <Button
               size="icon"
+              aria-label={t(i ? 'decreaseRevisions' : 'decreaseConcurrency')}
               disabled={value[key] <= (i ? 0 : 1)}
               onClick={() => patch({ [key]: value[key] - 1 })}
             >
@@ -277,6 +278,7 @@ function Rules({
             <strong>{value[key]}</strong>
             <Button
               size="icon"
+              aria-label={t(i ? 'increaseRevisions' : 'increaseConcurrency')}
               disabled={value[key] >= (i ? 5 : 32)}
               onClick={() => patch({ [key]: value[key] + 1 })}
             >
@@ -314,7 +316,9 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     [catalog, models] = useState<string[]>([])
   const [busy, wait] = useState(false),
     [error, fail] = useState('')
-  const [path, setPath] = useState('')
+  const workspace = useRef<HTMLDivElement>(null)
+  const [query, search] = useState('')
+  const path = /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(query.trim()) ? query.trim() : ''
   const [pendingScope, askScope] = useState<string>()
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const patch = (next: Partial<Profile>) => {
@@ -355,16 +359,18 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     return () => controller.abort()
   }, [])
   useEffect(() => {
-    if (!visible || busy || !draft) return
+    if (!visible || busy || !draft || dialog) return
+    const studio = workspace.current!.closest<HTMLElement>('[data-studio]')!
     const shortcut = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !dialog) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return
+      if ((event.target as Element).closest('input, textarea, [contenteditable], dialog')) return
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         open('execution')
       }
     }
-    document.addEventListener('keydown', shortcut)
-    return () => document.removeEventListener('keydown', shortcut)
+    studio.addEventListener('keydown', shortcut)
+    return () => studio.removeEventListener('keydown', shortcut)
   }, [visible, dialog, busy, draft])
   if (!visible) return null
   async function commit() {
@@ -398,7 +404,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   }
   const extra = Object.keys(draft?.routes || {}).filter((k) => !types.includes(k))
   return (
-    <div className={s.workspace}>
+    <div className={s.workspace} ref={workspace}>
       {error && (
         <div className={s.error} role="alert">
           {error} {!draft && <Button onClick={() => load(scope)}>{t('retryLoad')}</Button>}
@@ -409,7 +415,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
           <div className={s.controls} inert={busy}>
             <Button
               onClick={() => {
-                setPath('')
+                search('')
                 open('scope')
               }}
               title={scope || t('scope')}
@@ -466,16 +472,20 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
                 <CommandList
                   label={t('scope')}
                   placeholder={scope || t('projectPath')}
-                  query={path}
-                  search={setPath}
+                  query={query}
+                  search={search}
                   selected={scope}
-                  onPick={setPath}
-                  items={projects.map(projectOption)}
+                  onPick={(value) => value === path ? switchScope(value) : search(value)}
+                  items={
+                    path && !projects.includes(path)
+                      ? [...projects.map(projectOption), { value: path, label: t('load'), detail: path }]
+                      : projects.map(projectOption)
+                  }
                 />
               </div>
               <footer>
                 <Button onClick={() => switchScope('')}>{t('allProjects')}</Button>
-                <Button variant="default" disabled={!path.trim()} onClick={() => switchScope(path.trim())}>
+                <Button variant="default" disabled={!path} onClick={() => switchScope(path)}>
                   {t('load')}
                 </Button>
               </footer>

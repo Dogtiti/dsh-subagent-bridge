@@ -72,11 +72,12 @@ function summarize(groups: Usage[]) {
   }
 }
 function Quota({ providers }: { providers: string[] }) {
-  const [choice, pick] = useState(''),
+  const [choice, pick] = useState(providers[0]),
     [busy, wait] = useState(false),
-    [windows, set] = useState<{ id: string; usedPercent: number }[]>()
+    [quota, set] = useState<{ provider: string; windows: { id: string; usedPercent: number }[] }>()
   const { host } = useStudio()
   const provider = providers.includes(choice) ? choice : providers[0]
+  const windows = quota?.provider === provider ? quota.windows : undefined
   async function load() {
     wait(true)
     try {
@@ -84,9 +85,9 @@ function Quota({ providers }: { providers: string[] }) {
         signal: host.signal,
       })
       const data = result.ok && (await result.json())
-      set(data.configured && data.windows?.length ? data.windows : [])
+      set({ provider, windows: data.configured && data.windows?.length ? data.windows : [] })
     } catch {
-      set([])
+      set({ provider, windows: [] })
     } finally {
       wait(false)
     }

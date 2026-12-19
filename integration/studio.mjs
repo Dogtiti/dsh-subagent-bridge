@@ -113,7 +113,9 @@ try {
       durationMs: 25000 + i * 14000,
       unpriced: 3 + i,
     }))
-    const state = (window.fixture = { lang: 'zh', dark: false, empty: false, requests: [] })
+    const state = (window.fixture = {
+      lang: 'zh', dark: false, empty: false, requests: [], groups, probes: 0, rev: 1, scene: sample, sample,
+    })
     const services = {
       locale: {
         getSnapshot: () => ({ active: state.lang }),
@@ -133,12 +135,16 @@ try {
     }
     window.fetch = async (url, options) => {
       if (url.endsWith('=probe')) return Response.json({ enabled: true })
-      if (url.endsWith('=rev')) return Response.json({ rev: 1 })
+      if (url.endsWith('=rev')) {
+        state.probes++
+        return Response.json({ rev: 1 })
+      }
       if (url.endsWith('=events'))
         return new Response(
           new ReadableStream({
             start(c) {
-              c.enqueue(new TextEncoder().encode('data: 1\n\n'))
+              state.emit = (active) => c.enqueue(new TextEncoder().encode('data: ' + state.rev++ + ' ' + active + '\n\n'))
+              state.emit(0)
             },
           }),
           { headers: { 'content-type': 'text/event-stream' } },
@@ -146,6 +152,7 @@ try {
       if (url.startsWith('api/usage-panel?'))
         return Response.json({ configured: true, windows: [{ id: 'weekly', usedPercent: 25 }] })
       const { action, args = {} } = JSON.parse(options.body)
+      if (action === 'policy') state.scope = args.cwd
       state.requests.push(action)
       const data = {
         projects: { projects },
@@ -157,11 +164,11 @@ try {
         usage: { priced: false, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
         collaboration: state.empty
           ? { items: [] }
-          : { items: workflows, space: { ...sample, sample: false, workflowId: args.workflowId || 'id0' } },
+          : { items: workflows, space: { ...state.scene, sample: false, workflowId: args.workflowId || 'id0' } },
       }
       if (action === 'configure') return Response.json((state.saved = args.profile))
       if (!(action in data)) throw Error('Unexpected call ' + action)
-      return Response.json(data[action], { headers: { 'x-bridge-rev': '1' } })
+      return Response.json(data[action], { headers: { 'x-bridge-rev': String(state.rev - 1) } })
     }
     bridge.apply({
       get: (name) => services[name],
@@ -172,7 +179,15 @@ try {
       slots: {
         inject: (_, fn) => fn(),
         register: ({ name }, render) => {
-          if (name === 'main') root.render(react.createElement(render))
+          if (name === 'main') {
+            root.render(react.createElement(render))
+            state.leave = () => root.render(null)
+          }
+          if (name === 'sidebar.panellist') {
+            const sidebar = dom.createRoot(document.querySelector('aside').appendChild(document.createElement('div')))
+            sidebar.render(react.createElement(render, { size: 16 }))
+            return () => sidebar.unmount()
+          }
           return () => {
             if (name === 'main') root.unmount()
           }
@@ -280,6 +295,22 @@ try {
   await button('Codex Hook').click()
   await button('检查状态').click()
   await escape()
+  await locate('aside button').focus()
+  await page.keyboard.press('Control+k')
+  assert.equal(await dialog.count(), 0, 'leave host shortcuts alone')
+  await nodes.first().focus()
+  await page.keyboard.press('Control+k')
+  await dialog.getByRole('combobox').fill('deepseek')
+  await page.keyboard.press('Enter')
+  await dialog.locator('span[title="cloud/deepseek-pro"]').waitFor()
+  await escape()
+  await locate('[data-role="coding"]').click()
+  await dialog.getByRole('button', { name: /备用模型/ }).click()
+  await dialog.getByRole('combobox').fill('kimi')
+  await page.keyboard.press('Enter')
+  await dialog.getByRole('status').filter({ hasText: '主池' }).waitFor()
+  assert.ok(await button('应用').isDisabled())
+  await escape()
   await locate('[data-role="execution"]').click()
   await dialog.getByRole('combobox').fill('kimi')
   await page.keyboard.press('Enter')
@@ -294,9 +325,13 @@ try {
   await shot('pool')
   await button('应用').click()
   await button('执行规则').click()
+  for (const name of ['增加并发上限', '降低并发上限', '增加返工次数', '减少返工次数'])
+    await button(name).waitFor()
   await dialog.getByRole('switch').first().click()
   await escape()
   await button('全部项目').click()
+  await dialog.getByRole('combobox').fill('beta')
+  assert.ok(await button('读取配置').isDisabled(), 'a search fragment is not a project path')
   await option(dialog, 'beta').click()
   await button('读取配置').click()
   await button('确认').waitFor()
@@ -316,20 +351,97 @@ try {
   await button('studio').waitFor()
   await button('studio').click()
   await dialog.getByRole('combobox').fill('/work/manual')
-  await button('读取配置').click()
+  await page.keyboard.press('Enter')
   await button('manual').waitFor()
+  assert.equal(await page.evaluate(() => window.fixture.scope), '/work/manual')
   await nav('usage')
   assert.equal(await page.getByText(/USD|未计价/).count(), 0)
+  await button('查询额度').click()
+  await page.getByText(/75.0%/).waitFor()
+  await page.evaluate(() => (window.fixture.groups[0].totalTokens = 21000))
+  await button('刷新').click()
+  await page.getByText('35,900 tokens').waitFor()
+  assert.match(await button('供应商').innerText(), /opencode-go/)
+  await page.evaluate(() => window.fixture.groups.pop())
+  await button('刷新').click()
+  await page.getByText('21,000 tokens').waitFor()
+  assert.match(await button('供应商').innerText(), /zai/)
+  assert.equal(await page.getByText(/75.0%/).count(), 0, 'do not reuse quota for a different provider')
   await button('供应商').click()
   await option(popup, 'zai').click()
   await button('查询额度').click()
   await page.getByText(/75.0%/).waitFor()
   await appearance('en', true)
   await button('Check quota').waitFor()
+  await page.evaluate(() => {
+    const { sample } = window.fixture
+    window.fixture.scene = {
+      ...sample, events: sample.events.slice(0, 1), status: 'pending',
+      agents: sample.agents.map((a) => ({ ...a, status: 'pending' })),
+    }
+  })
   await nav('space')
+  await locate('[data-member="0"][data-state="pending"]').waitFor()
+  await page.evaluate(async () => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    const counts = (window.fixture.counts = { measures: 0, listeners: 0 })
+    const canvas = document.querySelector('main canvas')
+    const ctx = canvas.getContext('2d')
+    const drawText = ctx.fillText.bind(ctx)
+    window.fixture.transfers = 0
+    ctx.fillText = (text, ...args) => {
+      if (text === 'search.ts') window.fixture.transfers++
+      return drawText(text, ...args)
+    }
+    const bounds = canvas.getBoundingClientRect.bind(canvas)
+    canvas.getBoundingClientRect = () => {
+      counts.measures++
+      return bounds()
+    }
+    const add = document.addEventListener.bind(document)
+    document.addEventListener = (name, ...args) => {
+      if (name === 'visibilitychange') counts.listeners++
+      return add(name, ...args)
+    }
+  })
+  // An incoming transfer must animate even when the layout stays identical.
+  await page.evaluate(() => {
+    const { sample, scene, emit } = window.fixture
+    scene.events.push(sample.events[1])
+    scene.status = scene.agents[0].status = 'running'
+    emit(1)
+  })
+  await page.waitForFunction(() => window.fixture.transfers > 1)
+  await page.evaluate(() => {
+    window.fixture.scene = window.fixture.sample
+    window.fixture.emit(0)
+  })
+  await locate('[data-member="0"][data-state="completed"]').waitFor()
   await locate('[data-member="0"]').click()
   await dialog.waitFor()
   await escape()
+  await button('Replay').click()
+  await button('Pause').click()
+  const slider = locate('main input[type=range]')
+  const seek = (ms) => slider.evaluate((el, ms) => {
+    el.valueAsNumber = ms < 0 ? Number(el.max) + ms : ms
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, ms)
+  await seek(510)
+  const badge = (id, state) =>
+    locate('[data-member="' + id + '"][data-state="' + state + '"]').evaluate(
+      (el) => getComputedStyle(el.firstElementChild).backgroundImage,
+    )
+  assert.equal(await badge(0, 'running'), 'none')
+  assert.match(await badge(1, 'pending'), /radial-gradient/)
+  await seek(-150)
+  await button('Play').click()
+  await button('Replay from start').waitFor()
+  await page.getByText('Replay finished').waitFor()
+  await button('Replay from start').click()
+  await button('Pause').waitFor()
+  assert.ok(await slider.evaluate((el) => el.valueAsNumber < Number(el.max) / 2))
+  assert.deepEqual(await page.evaluate(() => window.fixture.counts), { measures: 0, listeners: 0 })
   await page.evaluate(() => (window.fixture.empty = true))
   await nav('tasks')
   await nav('space')
@@ -339,6 +451,14 @@ try {
   await locate('[data-member="0"]').waitFor()
   assert.equal(await page.evaluate(() => window.fixture.requests.length), requests)
   assert.equal(await locate('main select, main datalist, main iframe').count(), 0)
+  await page.evaluate(() => window.fixture.leave())
+  await locate('[data-studio]').waitFor({ state: 'detached' })
+  const probes = await page.evaluate(() => window.fixture.probes)
+  await page.evaluate(() => window.fixture.emit(1))
+  await locate('aside i').waitFor({ state: 'attached' })
+  await page.evaluate(() => window.fixture.emit(0))
+  await locate('aside i').waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => window.fixture.probes), probes)
   await page.evaluate(() => window.fixture.dispose())
   assert.equal(await locate('style[data-plugin],main > *, [popover]').count(), 0)
   assert.equal(await page.locator('aside').evaluate((el) => el.getAttributeNames().length), 0)

@@ -62,19 +62,23 @@ export function Models({ role, initial, catalog, close, apply }: Props) {
   const [tab, switchTab] = useState<'pool' | 'fallback'>('pool')
   const planning = role === 'planning'
   const list = draft[tab]
+  const needsPrimary = !draft.pool.length && !!draft.fallback.length
   function update(items: Candidate[]) {
     set({ ...draft, [tab]: items })
   }
   const q = query.trim()
   const choices = catalog.filter((m) => m.toLowerCase().includes(q.toLowerCase()))
   if (/^[^/\s]+\/\S+$/.test(q) && !catalog.includes(q)) choices.unshift(q)
-  const options: Option[] = choices.map((model) => ({
-    value: model,
-    group: model.split('/')[0],
-    label: catalog.includes(model) ? modelName(model) : t('useModel', model),
-    selected: list.some((c) => c.model === model),
-    disabled: list.some((c) => c.model === model) || list.length >= 32,
-  }))
+  // Selected models are already shown in the pool. Only offer additions
+  // here so automatic keyboard highlighting never lands on a duplicate.
+  const options: Option[] = choices
+    .filter((model) => !list.some((c) => c.model === model))
+    .map((model) => ({
+      value: model,
+      group: model.split('/')[0],
+      label: catalog.includes(model) ? modelName(model) : t('useModel', model),
+      disabled: list.length >= 32,
+    }))
   if (planning && ('codex ' + t('caller')).toLowerCase().includes(q.toLowerCase()))
     options.unshift({ value: 'caller', label: t('caller'), selected: !list.length })
 
@@ -159,13 +163,14 @@ export function Models({ role, initial, catalog, close, apply }: Props) {
           </small>
         )}
       </div>
+      {needsPrimary && <p role="status" className={s.notice}>{t('needExecutor')}</p>}
       <footer>
         {role !== 'execution' && <Button onClick={() => apply(normalize())}>{t('inherit')}</Button>}
         <span className={s.spacer} />
         <Button onClick={close}>{t('discard')}</Button>
         <Button
           variant="default"
-          disabled={!draft.pool.length && !!draft.fallback.length}
+          disabled={needsPrimary}
           onClick={() => apply(draft)}
         >
           {t('applyEdit')}

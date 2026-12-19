@@ -720,6 +720,7 @@ export function workflows(api, state, settings) {
 
   return {
     policy({ cwd, hook } = {}) {
+      if (cwd && !isAbsolute(cwd)) throw new Error('Expected an absolute project directory')
       const profile = preferences(state, settings, cwd)
       if (hook !== undefined) {
         if (!['UserPromptSubmit', 'PreToolUse'].includes(hook)) throw new Error('Unknown Codex event')
