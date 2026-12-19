@@ -1,3 +1,5 @@
+import type { Diagnostic } from './diagnostics.js'
+
 // Only the panel projection crosses the bridge. Raw operation data stays on the server.
 export type Activity = {
   seq: number
@@ -38,7 +40,7 @@ export type Agent = {
   dependsOn?: string[]
   checks?: { runner: string; status: string; passed?: number; total?: number }[]
   attempt?: { startedAt?: number; durationMs?: number; tokens?: number; sessionId?: string }
-  attention?: { issue?: string; questions?: string[] }
+  attention?: { issue?: string; diagnostic?: Diagnostic; questions?: string[] }
 }
 export type SceneEvent = {
   id?: string

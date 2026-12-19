@@ -101,7 +101,7 @@ export function AgentCard({
         )}
         {!rows?.length && a.activity && <small>{t(a.activity)}</small>}
         <Checks checks={a.checks} />
-        {a.attention?.issue && <p className={s.error}>{diagnostic(a.attention.issue)}</p>}
+        {a.attention?.issue && <p className={s.error}>{diagnostic(a.attention)}</p>}
         {a.route && (
           <Button size="compact" variant="secondary" onClick={() => route(a.route!, scene.project)}>
             {t('routeFix')} <Icon name="arrow" size={13} />
@@ -131,7 +131,7 @@ export function AgentCard({
       <footer>
         <small>
           {duration(startedAt ? Math.max(0, now - startedAt) : durationMs)} ·{' '}
-          {tokens?.toLocaleString(lang) ?? '—'} tok
+          {t('compactTokens', tokens?.toLocaleString(lang) ?? '—')}
         </small>
         <span className={s.spacer} />
         {!close && (

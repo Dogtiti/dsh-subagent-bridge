@@ -321,12 +321,15 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ```bash
 npm ci --ignore-scripts
+npm run check:i18n
 npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+运行 `npm run check:i18n` 可检查面板文案、插件简介与错误占位符。界面文案统一放在 `ui/i18n/index.ts`。新增插件错误时，在 `shared/diagnostics.ts` 定义稳定的错误码和英文回退文案，并在 `ui/i18n/index.ts` 补上中文模板。供应商报错和用户内容保留原文。
 
 前端开发请参阅 [Studio 目录规范](docs/frontend.md)。运行 `npm run check:ui` 可检查文件命名、页面依赖边界和 CSS Modules 的样式引用。
 

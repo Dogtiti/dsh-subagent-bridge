@@ -1,3 +1,4 @@
+import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { affected } from '../shared/dependencies.js'
 import type { Workflow, Job, TaskSpec, RouteOptions, State, Settings, Choice, Profile } from './types.js'
 import type { WorkerApi } from './api.js'
@@ -162,6 +163,11 @@ function canRerun(flow: Workflow, state: State) {
       (!job.operationId || state.operations.get(job.operationId)?.endedAt))
 }
 
+function recordFailure(target: Workflow | Job, error: unknown) {
+  target.error = errorMessage(error)
+  target.diagnostic = diagnosticOf(error)
+}
+
 export type WorkflowSummary = ReturnType<typeof summary>
 function summary(flow: Workflow, state: State) {
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
@@ -302,6 +308,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     const previousId = job.operationId
     if (retry) clearReport(job)
     job.error = undefined
+    job.diagnostic = undefined
     job.worker ??= 'run_' + flow.id.slice(0, 12) + '_' + job.name
     job.status = 'dispatching'
     job.attempts++
@@ -339,7 +346,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
         status: 'running',
       })
     } catch (error) {
-      job.error = errorMessage(error)
+      recordFailure(job, error)
       const worker = state.workers.get(job.worker)
       if (worker?.operationId && worker.operationId !== previousId) {
         Object.assign(job, { operationId: worker.operationId, worktree: worker.worktree, status: 'uncertain' })
@@ -373,7 +380,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
         try {
           await api.cancel({ operationId: op.operationId, timeoutMs: 0 })
         } catch (error) {
-          job.error = errorMessage(error)
+          recordFailure(job, error)
         }
       }
       return
@@ -399,16 +406,17 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       changes: result.changes,
       changesWarning: result.changesWarning,
       error: undefined,
+      diagnostic: undefined,
     })
     if (result.budgetExceeded) {
       job.status = 'blocked'
-      job.error = flow.unpriced ? 'Usage missing for a budgeted workflow' : 'Spending limit reached'
+      recordFailure(job, new BridgeError(flow.unpriced ? 'workflowUsage' : 'spendingLimit'))
     } else if (op?.checkLimit && flow.status !== 'cancelling' && !op.handedOff) {
       job.status = 'blocked'
-      job.error = 'The same check failed twice. Inspect the evidence before revising.'
+      recordFailure(job, new BridgeError('repeatedCheck'))
     } else if (flow.orchestrated && result.status === 'completed' && result.failedChecks) {
       job.status = 'blocked'
-      job.error = 'Observed check failed. Verify the failing command and revise before accepting.'
+      recordFailure(job, new BridgeError('checkFailed'))
     } else if (result.status === 'completed' && !/^BLOCKED:/i.test(result.text.trim())) job.status = 'completed'
     else if (
       ['blocked', 'unknown', 'interrupted', 'forked'].includes(result.status) ||
@@ -445,7 +453,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
 
   function revise(flow: Workflow, name: string | undefined, feedback: string | undefined, role = 'caller') {
     const task = flow.tasks.find((t) => t.name === name)
-    if (flow.budgetExceeded) throw new Error('Workflow budget reached')
+    if (flow.budgetExceeded) throw new BridgeError('budgetReached')
     if (
       !task ||
       !['completed', 'blocked', 'failed'].includes(task.status) ||
@@ -470,6 +478,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       Object.assign(job, {
         status: 'queued',
         error: undefined,
+        diagnostic: undefined,
         retry: undefined,
         retryAt: undefined,
         failures: 0,
@@ -484,6 +493,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       status: 'running',
       control: undefined,
       error: undefined,
+      diagnostic: undefined,
       review: undefined,
       blocker: undefined,
     })
@@ -513,7 +523,10 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     await collect(flow, job)
     if (job.status === 'uncertain') return blockUncertain(flow)
     if (active.has(job.status) || job.status === 'queued' || flow.status !== 'running') return
-    if (job.status !== 'completed') throw new Error(job.error ?? 'Planner interrupted')
+    if (job.status !== 'completed') {
+      if (job.diagnostic) throw new BridgeError(job.diagnostic.code, ...(job.diagnostic.params ?? []))
+      throw new Error(job.error ?? 'Planner interrupted')
+    }
     return finishControl(flow)
   }
 
@@ -557,7 +570,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     if (flow.status !== 'running') return
     flow.status = 'blocked'
     flow.waitingReceipt = true
-    flow.error = 'Waiting for an uncertain dispatch. Check results and resume after confirmation.'
+    recordFailure(flow, new BridgeError('dispatchWaiting'))
     await persist()
   }
 
@@ -587,6 +600,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       }
       if (flow.waitingReceipt && !running(flow).some((j) => j.status === 'uncertain') && flow.error) {
         flow.error = undefined
+        flow.diagnostic = undefined
         await persist()
       }
       // Only finalize verified receipts. Never dispatch, replan, revise or
@@ -608,7 +622,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
             if (flow.stage !== 'review' || parseReport(flow.control.text ?? '').accept === true) await finishControl(flow)
           } catch (error) {
             flow.status = 'blocked'
-            flow.error = errorMessage(error)
+            recordFailure(flow, error)
             await persist()
           }
         }
@@ -645,7 +659,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     for (const job of flow.tasks) await collect(flow, job)
     if (flow.status !== 'running' || state.disposed) return
     if (flow.budgetExceeded)
-      throw new Error(flow.unpriced ? 'Missing usage for a budgeted task' : 'Workflow budget reached')
+      throw new BridgeError(flow.unpriced ? 'missingUsage' : 'budgetReached')
     if (flow.tasks.some((t) => t.status === 'uncertain')) return blockUncertain(flow)
     const queued = flow.tasks.filter((t) => t.status === 'queued')
     const starts = []
@@ -655,6 +669,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       const deps = job.dependsOn.map((name) => flow.tasks.find((t) => t.name === name))
       if (deps.some((d) => d?.status !== 'completed')) continue
       job.error = undefined
+      job.diagnostic = undefined
       const prompt = flow.orchestrated || deps.length || job.files ? assignment(flow, job) : job.message
       starts.push(launch(flow, job, prompt))
     }
@@ -700,7 +715,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       } catch (error) {
         if (flow.status !== 'running') return
         flow.status = 'blocked'
-        flow.error = errorMessage(error)
+        recordFailure(flow, error)
         if (flow.control)
           recordReview(flow, flow.stage, 'blocked', errorMessage(error), flow.blocker, flow.control.operationId)
         await persist()
@@ -712,7 +727,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
   }
 
   async function wait(flow: Workflow | undefined, { timeoutMs = 0, waitFor = 'all', signal }: WaitOptions) {
-    if (!flow) throw new Error('Unknown workflow')
+    if (!flow) throw new BridgeError('unknownWorkflow')
     const until = Date.now() + Math.min(240000, timeoutMs)
     while (!signal?.aborted && flow.status === 'running' && Date.now() < until) {
       if (flow.control?.pendingQuestion || flow.tasks.some((t) => t.pendingQuestion)) break
@@ -734,7 +749,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     if (args.waitFor && !['all', 'any', 'first_success'].includes(args.waitFor))
       throw new Error('Unsupported wait mode')
     if (orchestrated) {
-      if (profile.mode === 'off') throw new Error('Orchestration is disabled for this project')
+      if (profile.mode === 'off') throw new BridgeError('disabled')
       requireString(goal, 'goal')
       if (!isAbsolute(cwd ?? '')) throw new Error('Supply an absolute project directory')
       if (!tasks && planner === 'caller')
@@ -773,9 +788,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     if (source) {
       // Recheck after canonicalRoot yields. Two confirmations may race.
       if (source.rerunId) return wait(state.workflows.get(source.rerunId), args)
-      if (preferences(state, settings, cwd).mode === 'off') throw new Error('Orchestration is disabled for this project')
+      if (preferences(state, settings, cwd).mode === 'off') throw new BridgeError('disabled')
       if (state.workflows.get(source.id) !== source || !canRerun(source, state))
-        throw new Error('Wait for all cancelled workers to stop before rerunning')
+        throw new BridgeError('workersStopping')
       flow.rerunOf = source.id
       source.rerunId = flow.id
     }
@@ -787,7 +802,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
 
   return {
     policy({ cwd, hook }: { cwd?: string; hook?: string } = {}) {
-      if (cwd && !isAbsolute(cwd)) throw new Error('Expected an absolute project directory')
+      if (cwd && !isAbsolute(cwd)) throw new BridgeError('projectPath')
       const profile = preferences(state, settings, cwd)
       if (hook !== undefined) {
         if (!['UserPromptSubmit', 'PreToolUse'].includes(hook)) throw new Error('Unknown Codex event')
@@ -802,7 +817,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       }
     },
     async configure({ cwd, profile }: { cwd?: string; profile: Profile }) {
-      if (cwd && !isAbsolute(cwd)) throw new Error('Expected an absolute project directory')
+      if (cwd && !isAbsolute(cwd)) throw new BridgeError('projectPath')
       state.preferences ??= {}
       state.preferences[cwd ? resolve(cwd) : '*'] = validatePreferences(profile)
       await persist()
@@ -829,14 +844,14 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
           createdAt: f.createdAt,
         }))
       const flow = state.workflows.get(args.workflowId)
-      if (!flow) throw new Error('Unknown workflow')
+      if (!flow) throw new BridgeError('unknownWorkflow')
       const action = args.action ?? 'status'
       if (action !== 'status' && flow.status !== 'running') await runners.get(flow.id)
       if (action === 'cancel' && flow.status === 'cancelled') return summary(flow, state)
       if (action === 'rerun') {
-        if (args.confirm !== true) throw new Error('Confirm rerun of the cancelled workflow')
+        if (args.confirm !== true) throw new BridgeError('rerunConfirmation')
         if (flow.rerunId) return wait(state.workflows.get(flow.rerunId), args)
-        if (!canRerun(flow, state)) throw new Error('Wait for all cancelled workers to stop before rerunning')
+        if (!canRerun(flow, state)) throw new BridgeError('workersStopping')
         // Only replay the original specification. tasksFor strips receipts,
         // sessions, corrections, worktrees and other attempt-specific state.
         return submit({
@@ -848,7 +863,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
         }, flow.orchestrated, flow)
       }
       if (stopped(flow) && ['revise', 'resume'].includes(action))
-        throw new Error('Cancelled work cannot resume or be revised. Use rerun with confirm:true for a new workflow.')
+        throw new BridgeError('cancelledWorkflow')
       if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
         flow.review = requireString(args.feedback, 'verification evidence')
@@ -860,27 +875,28 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
         revise(flow, args.task, args.feedback)
         start(flow)
       } else if (action === 'resume') {
-        if (!['paused', 'blocked'].includes(flow.status)) throw new Error('Only paused or blocked runs may resume')
-        if (flow.budgetExceeded) throw new Error('Workflow budget reached')
+        if (!['paused', 'blocked'].includes(flow.status)) throw new BridgeError('cannotResume')
+        if (flow.budgetExceeded) throw new BridgeError('budgetReached')
         if (running(flow).some((j) => j.status === 'uncertain'))
-          throw new Error('Uncertain dispatch, wait for a confirmed outcome')
+          throw new BridgeError('dispatchPending')
         if (flow.status === 'blocked' && !flow.waitingReceipt) {
           const blocked = jobs(flow).filter((j) => j.status === 'blocked')
           if (!blocked.length || blocked.some((job) => job.operationId || (job.worker && state.workers.has(job.worker)))) {
-            throw new Error('Inspect existing dispatches and revise settled work before resuming')
+            throw new BridgeError('resumeDispatched')
           }
-          for (const job of blocked) Object.assign(job, { status: 'queued', error: undefined })
+          for (const job of blocked) Object.assign(job, { status: 'queued', error: undefined, diagnostic: undefined })
         }
         for (const job of jobs(flow)) {
           if (job.status === 'dispatching') {
             const op = job.worker && state.workers.get(job.worker)?.operationId
-            if (!op || op === job.operationId) throw new Error('Uncertain dispatch, inspect worker before retrying')
+            if (!op || op === job.operationId) throw new BridgeError('dispatchRetry')
             job.operationId = op
             job.status = 'running'
           }
         }
         flow.status = 'running'
         flow.error = undefined
+        flow.diagnostic = undefined
         flow.waitingReceipt = false
         start(flow)
       } else if (action === 'cancel' && !final.has(flow.status)) {
@@ -892,7 +908,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
           if (job.status === 'dispatching') {
             const latest = job.worker && state.workers.get(job.worker)?.operationId
             if (!latest || latest === job.operationId) {
-              job.error = 'Uncertain dispatch. Inspect the session before retrying.'
+              recordFailure(job, new BridgeError('dispatchUncertain'))
               continue
             }
             job.operationId = latest
@@ -903,7 +919,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
             await api.cancel({ operationId: job.operationId, timeoutMs: args.timeoutMs })
             await collect(flow, job)
           } catch (error) {
-            job.error = errorMessage(error)
+            recordFailure(job, error)
           }
         }
         flow.status = running(flow).length ? 'cancelling' : 'cancelled'

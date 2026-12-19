@@ -75,6 +75,17 @@ test('Codex user configuration merges, backs up, repairs and removes only its ow
   assert.equal(await readFile(join(h.home, backup), 'utf8'), old)
   assert.equal((await h.manage('install')).changed, undefined)
   assert.deepEqual(await h.read(), first)
+  const label = first.hooks.PreToolUse[1].hooks[0]
+  assert.equal(label.statusMessage, 'DSH · Checking execution mode')
+  assert.equal(first.hooks.UserPromptSubmit[1].hooks[0].statusMessage, 'DSH · Reading orchestration policy')
+  label.statusMessage = 'DSH · 检查执行方式'
+  await writeFile(h.file, JSON.stringify(first))
+  assert.equal((await h.manage('status')).needsUpdate, false)
+  assert.equal((await h.manage('install')).changed, undefined)
+  assert.deepEqual(await h.read(), first)
+  label.timeout++
+  await writeFile(h.file, JSON.stringify(first))
+  assert.equal((await h.manage('status')).needsUpdate, true)
   first.hooks.PreToolUse.pop()
   await writeFile(h.file, JSON.stringify(first))
   assert.equal((await h.manage('status')).needsUpdate, true)
@@ -95,14 +106,14 @@ test('corrupt or linked hook files are left alone', async (t) => {
   const h = await fixture(t)
   for (const raw of ['bad json', 'null', '{"hooks":{"PreToolUse":{}}}']) {
     await writeFile(h.file, raw)
-    await assert.rejects(h.manage('install'), /JSON/)
+    await assert.rejects(h.manage('install'), { diagnostic: { code: 'hookJson' } })
     assert.equal(await readFile(h.file, 'utf8'), raw)
   }
   await rm(h.file)
   const target = join(h.home, 'test.json')
   await writeFile(target, '{}')
   await symlink(target, h.file)
-  await assert.rejects(h.manage('install'), /普通文件/)
+  await assert.rejects(h.manage('install'), { diagnostic: { code: 'hookFile' } })
   assert.equal(await readFile(target, 'utf8'), '{}')
 })
 
@@ -118,9 +129,16 @@ test('only same-origin local owner panel actions can install a fixed hook, not M
       }),
     )
   const args = { action: 'install', confirm: true, home: 'do-not-use', command: 'do-not-use' }
-  assert.equal((await call(args, { origin: 'http://example.org' })).status, 403)
+  const remote = await call(args, { origin: 'http://example.org' })
+  assert.equal(remote.status, 403)
+  assert.equal((await remote.json()).code, 'hookLocalOnly')
   assert.equal((await call(args, { origin: 'http://other', host: 'other' })).status, 403)
-  assert.equal((await call({ ...args, confirm: false })).status, 400)
+  const unconfirmed = await call({ ...args, confirm: false })
+  assert.equal(unconfirmed.status, 400)
+  assert.equal((await unconfirmed.json()).code, 'hookConfirmation')
+  const unknown = await call({ ...args, action: 'execute' })
+  assert.equal(unknown.status, 400)
+  assert.deepEqual(await unknown.json(), { code: 'hookAction', error: 'Unknown hook action.' })
   assert.equal((await call(args, { 'sec-fetch-site': 'cross-site' })).status, 403)
   await assert.rejects(h.read(), /ENOENT/)
   const rpc = await handleJsonRpc(
@@ -217,7 +235,7 @@ test('strict offline policy guards supported shortcuts while allowing inspection
   await loadWorkers(h.settings, restored)
   assert.equal(fresh.policy().profile.mode, 'strict')
   await assert.rejects(h.profile('invalid'), /Invalid orchestration mode/)
-  await assert.rejects(h.manage('execute'), /未知/)
+  await assert.rejects(h.manage('execute'), { diagnostic: { code: 'hookAction' } })
 })
 
 test('nested routing overrides inherit strict policy both online and offline', async (t) => {

@@ -2,31 +2,50 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
-import { readFile, readdir } from 'node:fs/promises'
-import { language, messages, t, diagnostic, setLanguage } from '../ui/i18n/index.ts'
+import { readFile } from 'node:fs/promises'
+import { language, t, diagnostic, setLanguage } from '../ui/i18n/index.ts'
 import { dashboardRoute } from '../lib/server/dashboard.js'
+import { descriptions } from '../lib/shared/diagnostics.js'
+import { BridgeError } from '../lib/server/diagnostics.js'
 
-test('all panel labels have matching Chinese and English templates', async () => {
-  const root = new URL('../ui/', import.meta.url)
-  for (const f of await readdir(root, { recursive: true })) {
-    if (!/\.tsx?$/.test(f)) continue
-    const code = await readFile(new URL(f, root), 'utf8')
-    for (const [, key] of code.matchAll(/\bt\('([^']+)'/g)) assert.ok(Object.hasOwn(messages, key), f + ' ' + key)
-  }
-  const placeholders = (s) => [...s.matchAll(/\{\d+\}/g)].map((m) => m[0]).sort()
-  for (const [key, [zh, en]] of Object.entries(messages)) {
-    assert.ok(zh && en, key)
-    assert.doesNotMatch(en, /\p{Script=Han}/u, key)
-    assert.deepEqual(placeholders(zh), placeholders(en), key)
-  }
+test('only bridge codes are translated, with live language changes and verbatim parameters', () => {
+  const code = 'projectPath'
+  const panelIssue = { issue: descriptions[code], diagnostic: { code } }
   assert.equal(language('ZH-tw'), 'zh-CN')
   assert.equal(language('de'), 'en')
   setLanguage('zh')
   assert.equal(t('space'), '协作空间')
-  assert.equal(diagnostic('Expected an absolute project directory'), '请输入项目的绝对路径。')
+  assert.equal(diagnostic(panelIssue), '请输入项目的绝对路径。')
+  const value = 'custom/{1}/$&/中文'
+  assert.equal(diagnostic({ diagnostic: { code: 'routeRequired', params: [value] } }), '请配置默认执行模型或为 ' + value + ' 分配模型。')
+  for (const detail of [undefined, { code: 'missing' }, { code: 'toString' }, { code: 'hookNode' }])
+    assert.equal(diagnostic({ issue: descriptions[code], diagnostic: detail }), descriptions[code])
   setLanguage('en')
+  assert.equal(diagnostic(panelIssue), descriptions[code])
   assert.equal(t('space'), 'Collaboration')
-  assert.equal(diagnostic('Provider error #38'), 'Provider error #38')
+  assert.equal(diagnostic({ issue: 'Provider error #38' }), 'Provider error #38')
+})
+
+test('panel errors preserve HTTP status and English fallback, without trusting a provider code', async () => {
+  const provider = Object.assign(new Error(descriptions.hookNode), { code: 'hookNode', params: [42] })
+  const route = dashboardRoute({}, {
+    policy() { throw new BridgeError('hookNode', 22) },
+    configure() { throw provider },
+  })
+  const request = action => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { 'x-bridge-panel': '1' }, body: JSON.stringify({ action }),
+  }))
+  const response = await request('policy')
+  assert.equal(response.status, 400)
+  const { error, code, params } = await response.json()
+  assert.equal(code, 'hookNode')
+  assert.deepEqual(params, [22])
+  assert.match(error, /Install Node.js 22/)
+  setLanguage('zh')
+  assert.match(diagnostic({ issue: error, diagnostic: { code, params } }), /安装 Node.js 22/)
+  setLanguage('en')
+  assert.deepEqual(await (await request('configure')).json(), { error: provider.message })
+  assert.equal((await (await request('other')).json()).code, 'unknownAction')
 })
 
 async function client(probe, services = {}) {

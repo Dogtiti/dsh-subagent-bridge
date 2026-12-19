@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { createRuntime, path, type Host } from '@/services/runtime'
-import { messages } from '@/i18n'
+import { t } from '@/i18n'
 import { Icon } from '@/components/ui/Icon'
 import { Studio } from '@/app/Studio'
 import './styles/tailwind.css'
@@ -41,7 +41,7 @@ export function apply(ctx: Host) {
             name: 'sidebar.panellist',
             id,
             order: 30,
-            label: () => messages.space[runtime.snapshot().lang === 'en' ? 1 : 0],
+            label: () => t('space'),
           },
           Mark,
         ),

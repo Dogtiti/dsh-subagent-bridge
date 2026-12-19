@@ -62,6 +62,8 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
   const status = flow.status === 'running' && pending ? 'waiting' : flow.status
   const lane = column(status)
   const focus = lane === 'blocked' ? (pending ?? problem) : status === 'running' ? current : undefined
+  const question = pending?.pendingQuestion?.questions?.[0]?.question
+  const failure = flow.error ? flow : problem
   const lastReview = flow.reviews?.at(-1)
   const completedAt =
     lastReview?.verdict === 'accept'
@@ -84,13 +86,11 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
     total: tasks.length,
     done: tasks.filter((job) => job.status === 'completed').length,
     focus: focus === flow.control ? undefined : focus?.name,
+    issue: lane === 'blocked' ? excerpt(question || failure?.error) : undefined,
+    diagnostic: lane === 'blocked' && !question ? failure?.diagnostic : undefined,
     waitingKey: answerable ? (answerable === flow.control
       ? 'role:' + (/^bridge_(plan|replan|independent|review)_/.exec(answerable.name)?.[1] ?? flow.stage)
       : 'task:' + answerable.name) : undefined,
-    issue:
-      lane === 'blocked'
-        ? excerpt(pending?.pendingQuestion?.questions?.[0]?.question || flow.error || problem?.error)
-        : undefined,
     budgetExceeded: flow.budgetExceeded,
     review: currentReview(flow),
   }
@@ -127,8 +127,13 @@ const brief = (text?: string) => (text && text.length > 420 ? text.slice(0, 420)
 export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
   const jobs = [flow.control, ...flow.tasks].filter(job => job != null)
   const review = currentReview(flow)
-  const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
   const settled = ['completed', 'cancelled'].includes(flow.status)
+  // Studio metadata stays off the MCP summary. Use the stored jobs for both
+  // the issue and its code, and fall back to the summary for evicted runs.
+  const source = state.workflows.get(flow.workflowId) ?? flow
+  const failure = source.error ? source : [source.control, ...source.tasks].find(
+    job => job && ['failed', 'blocked', 'uncertain'].includes(job.status),
+  )
   return {
     workflowId: flow.workflowId,
     canRerun: flow.canRerun,
@@ -144,7 +149,8 @@ export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
     budgetExceeded: !settled && flow.budgetExceeded,
     unpriced: flow.unpriced,
     questions: settled ? [] : questions(jobs),
-    issue: settled ? undefined : flow.error || problem?.error,
+    issue: settled ? undefined : failure?.error,
+    diagnostic: !settled && failure && 'diagnostic' in failure ? failure.diagnostic : undefined,
     review: review && { ...review, feedback: flow.reviews.at(-1)!.feedback },
     result:
       flow.status === 'completed'

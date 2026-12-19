@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { type Target, useStudio } from '@/app/context'
-import { call, message } from '@/services/runtime'
+import { call, asIssue } from '@/services/runtime'
+import { useFailure } from '@/i18n/hooks/useFailure'
 import { diagnostic, t } from '@/i18n'
 import { folder, stageName } from '@/lib/format'
 import { Button } from '@/components/ui/Controls'
@@ -17,7 +18,7 @@ import styles from '../tasks.module.css'
 export function Drawer({ target, close, inSpace }: { target: Target; close: () => void; inSpace: boolean }) {
   const { revision, host, go } = useStudio()
   const [info, show] = useState<Detail>(),
-    [error, fail] = useState(''),
+    [error, fail] = useFailure(),
     [busy, working] = useState(false)
   const [pending, ask] = useState<'cancel' | 'resume' | 'rerun'>()
   const flow = target.workflowId
@@ -30,7 +31,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           if (!ctrl.signal.aborted) show(data)
         })
         .catch((e) => {
-          if (!ctrl.signal.aborted) fail(message(e))
+          if (!ctrl.signal.aborted) fail(asIssue(e))
         })
     return () => ctrl.abort()
   }, [target, revision, busy, flow])
@@ -38,7 +39,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     if (busy) return
     ask(undefined)
     working(true)
-    fail('')
+    fail(undefined)
     try {
       const next = await call<Detail>(
         flow ? 'workflow' : 'cancel',
@@ -47,7 +48,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
       if (action === 'rerun' && next.workflowId) go(next.workflowId)
       host.refresh()
     } catch (e) {
-      fail(message(e))
+      fail(asIssue(e))
     } finally {
       working(false)
     }
@@ -78,7 +79,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               {q}
             </p>
           ))}
-          {info.issue && <p className={s.error}>{diagnostic(info.issue)}</p>}
+          {info.issue && <p className={s.error}>{diagnostic(info)}</p>}
           {info.review && (
             <div className={styles.conclusion} data-result="review">
               <strong>{t(info.review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed')}</strong>

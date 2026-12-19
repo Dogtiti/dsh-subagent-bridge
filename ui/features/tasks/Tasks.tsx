@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useStudio } from '@/app/context'
-import { t } from '@/i18n'
+import { diagnostic, t } from '@/i18n'
 import { folder, projectOption } from '@/lib/format'
 import { ink, tone } from '@/lib/palette'
 import { Button, Segments, Input, SearchField } from '@/components/ui/Controls'
@@ -96,7 +96,7 @@ export function Tasks({ board }: { board: Board }) {
               <Chain task={task} />
               {(task.issue || task.review) && (
                 <p>
-                  {task.issue ||
+                  {diagnostic(task) ||
                     task.review?.feedback ||
                     t(task.review?.verdict === 'accept' ? 'reviewPassed' : 'reviewChanges')}
                 </p>

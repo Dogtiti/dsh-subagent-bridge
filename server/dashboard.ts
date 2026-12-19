@@ -1,3 +1,4 @@
+import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings } from './types.js'
 import type { Host, Admit } from './host.js'
@@ -50,6 +51,8 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
       "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   }
   const json = (value: unknown, status = 200) => Response.json(value, { headers, status })
+  const failure = (error: unknown, status: number) =>
+    json({ error: errorMessage(error), ...diagnosticOf(error) }, status)
   return {
     path: '/api/subagent-bridge',
     methods: ['GET', 'POST'],
@@ -68,14 +71,14 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
             headers: { ...headers, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' },
           })
         }
-        return json({ error: 'Unknown resource' }, 404)
+        return failure(new BridgeError('unknownResource'), 404)
       }
       if (
         request.method !== 'POST' ||
         request.headers.get('x-bridge-panel') !== '1' ||
         request.headers.get('sec-fetch-site') === 'cross-site'
       )
-        return json({ error: 'Forbidden' }, 403)
+        return failure(new BridgeError('forbidden'), 403)
       try {
         const { action, args = {} } = await request.json() as {
           action: string
@@ -107,9 +110,9 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
         })
         if (action === 'codexHooks') {
           if (!localHookRequest(admit, request)) {
-            return json({ error: '请从本机 DSH 打开面板配置 Codex Hook。' }, 403)
+            return failure(new BridgeError('hookLocalOnly'), 403)
           }
-          if (args.action !== 'status' && args.confirm !== true) return json({ error: '请确认 Hook 操作。' }, 400)
+          if (args.action !== 'status' && args.confirm !== true) return failure(new BridgeError('hookConfirmation'), 400)
           return json(await api.codexHooks(args.action ?? ''))
         }
         if (action === 'answer') {
@@ -162,9 +165,9 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
           return json(routes.flat().sort())
         }
         if (action === 'workflow' && !['status', 'cancel', 'resume', 'rerun'].includes(args.action ?? 'status'))
-          return json({ error: 'Unsupported action' }, 400)
+          return failure(new BridgeError('unsupportedAction'), 400)
         if (!['policy', 'configure', 'result', 'cancel', 'workflow'].includes(action))
-          return json({ error: 'Unknown action' }, 400)
+          return failure(new BridgeError('unknownAction'), 400)
         if (action === 'result') return json(boardResult(state, await api.result(args), ctx))
         if (action === 'workflow') {
           const result = await api.workflow(args)
@@ -173,7 +176,7 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
         if (action === 'configure') return json(await api.configure(args as Parameters<BridgeApi['configure']>[0]))
         return json(await (action === 'policy' ? api.policy(args) : api.cancel(args)))
       } catch (error) {
-        return json({ error: errorMessage(error) }, 400)
+        return failure(error, 400)
       }
     },
   }

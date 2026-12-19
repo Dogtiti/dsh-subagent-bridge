@@ -1,3 +1,7 @@
+import type { BridgeCode, Diagnostic } from '../../shared/diagnostics.js'
+
+export type Issue = { issue?: string; diagnostic?: Diagnostic }
+
 // Only interface copy belongs here. Task data and model output stay verbatim.
 export const messages: Record<string, [string, string]> = {
   searchOptions: ['搜索选项', 'Search options'],
@@ -284,15 +288,12 @@ export const messages: Record<string, [string, string]> = {
   model: ['执行模型', 'Model'],
   duration: ['耗时', 'Duration'],
   tokens: ['Token', 'Tokens'],
+  tokenCount: ['{0} Token', '{0} tokens'],
+  compactTokens: ['{0} tok', '{0} tok'],
   noneMatch: ['没有匹配的任务', 'No matching tasks'],
   noRuns: ['还没有任务', 'No tasks yet'],
   tryFilter: ['换个关键词或清除筛选条件。', 'Try another search or clear the filters.'],
-  firstRun: [
-    '在模型分工中配置 Codex Hook 和执行模型，再回到 Codex 提交开发需求。',
-    'Choose your models and set up the Codex hooks under Model roles. Then ask Codex to start a task.',
-  ],
   clear: ['清除筛选', 'Clear filters'],
-  setup: ['设置模型分工', 'Set up model roles'],
   subtotal: ['已计价部分 {0}', 'Priced subtotal {0}'],
   missingPrice: ['{0} 次未计价', '{0} unpriced'],
   modelProject: ['模型 / 项目', 'Model / Project'],
@@ -391,58 +392,55 @@ export const messages: Record<string, [string, string]> = {
   saved: ['已保存，新任务将使用这套分工。', 'Saved. New tasks will use these model roles.'],
 }
 
-// These messages originate in the bridge. Preserve unfamiliar diagnostics, paths
-// and provider errors instead of trying to translate arbitrary server output.
-const errors = [
-  ['请从本机 DSH 打开面板配置 Codex Hook。', 'Open the panel from local DSH to configure Codex hooks.'],
-  ['请确认 Hook 操作。', 'Confirm this hook action.'],
-  ['Hook 路径包含不支持的字符。', 'The hook path contains unsupported characters.'],
-  [
-    '找不到独立的 Node.js 运行环境。请安装 Node.js 22 或更高版本后再配置。',
-    'Standalone Node.js was not found. Install Node.js 22 or later and try again.',
-  ],
-  [
-    '配置路径不是独立的普通文件，已停止修改。',
-    'The configuration must be a regular file without links. No changes were made.',
-  ],
-  ['配置目录不能是符号链接。', 'The configuration directory cannot be a symbolic link.'],
-  ['配置已被其他程序修改，请重新检查。', 'Another program changed the configuration. Check it again.'],
-  [
-    'hooks.json 无法安全合并，请检查 JSON 格式。原文件未修改。',
-    'Could not safely merge hooks.json. Check the JSON format. The file is unchanged.',
-  ],
-  ['CODEX_HOME 必须为绝对路径。', 'CODEX_HOME must be an absolute path.'],
-  ['Hook 脚本内容已被修改，已停止安装。', 'The hook script has changed. Installation stopped.'],
-  ['未知的 Hook 操作。', 'Unknown hook action.'],
-  ['正在更新 Codex Hook，请稍后重试。', 'Codex hooks are being updated. Try again shortly.'],
-  ['请输入项目的绝对路径。', 'Expected an absolute project directory'],
-  ['请为每个候选项指定模型。', 'Each candidate needs a model'],
-  ['模型池配置无效。', 'Invalid model pool'],
-  ['编排模式无效。', 'Invalid orchestration mode'],
-  ['并发上限或返工次数无效。', 'Invalid concurrency or revisions'],
-  ['任务类型无效。', 'Invalid task type'],
-  ['找不到该编排任务。', 'Unknown workflow'],
-  ['请等待所有执行者确认停止后再重新执行。', 'Wait for all cancelled workers to stop before rerunning'],
-  ['已取消的任务不能恢复或返工。请确认后重新执行。', 'Cancelled work cannot resume or be revised. Use rerun with confirm:true for a new workflow.'],
-  ['该项目已关闭编排。', 'Orchestration is disabled for this project'],
-  ['找不到这次操作或执行者。', 'Unknown operation or worker'],
-  ['仅能恢复暂停或阻塞的任务。', 'Only paused or blocked runs may resume'],
-  ['已达到编排预算。', 'Workflow budget reached'],
-  ['同一检查连续失败两次。请核对结果后再返工。', 'The same check failed twice. Inspect the evidence before revising.'],
-  ['派发状态未知，请等待确认。', 'Uncertain dispatch, wait for a confirmed outcome'],
-  ['派发状态未知，重试前请检查执行者。', 'Uncertain dispatch, inspect worker before retrying'],
-  [
-    '恢复前请检查已派发的任务，并处理已结束的任务。',
-    'Inspect existing dispatches and revise settled work before resuming',
-  ],
-  ['无法取消排队中、已被替代或状态未知的派发。', 'Cannot cancel a queued, superseded or uncertain dispatch'],
-  ['宿主不支持取消任务。', 'Host does not support cancellation'],
-  ['当前没有可取消的运行任务。', 'No active turn to cancel'],
-  ['宿主拒绝了取消请求。', 'Host refused cancellation'],
-  ['无权执行此操作。', 'Forbidden'],
-  ['不支持此操作。', 'Unsupported action'],
-  ['未知操作。', 'Unknown action'],
-]
+// The server sends the English fallback alongside its stable code.
+// Uncoded provider messages, model output and old records stay verbatim.
+export const translations = {
+  hookLocalOnly: '请从本机 DSH 打开面板配置 Codex Hook。',
+  hookConfirmation: '请确认 Hook 操作。',
+  hookPath: 'Hook 路径包含不支持的字符。',
+  hookNode: '找不到独立的 Node.js 运行环境。请安装 Node.js {0} 或更高版本后再配置。',
+  hookFile: '配置路径不是独立的普通文件，已停止修改。',
+  hookDirectory: '配置目录不能是符号链接。',
+  hookConflict: '配置已被其他程序修改，请重新检查。',
+  hookJson: 'hooks.json 无法安全合并，请检查 JSON 格式。原文件未修改。',
+  hookHome: 'CODEX_HOME 必须为绝对路径。',
+  hookScript: 'Hook 脚本内容已被修改，已停止安装。',
+  hookAction: '未知的 Hook 操作。',
+  hookBusy: '正在更新 Codex Hook，请稍后重试。',
+  projectPath: '请输入项目的绝对路径。',
+  candidateModel: '请为每个候选项指定模型。',
+  modelPool: '模型池配置无效。',
+  invalidMode: '编排模式无效。',
+  invalidLimits: '并发上限或返工次数无效。',
+  taskType: '任务类型无效。',
+  unknownWorkflow: '找不到该编排任务。',
+  workersStopping: '请等待所有执行者确认停止后再重新执行。',
+  cancelledWorkflow: '已取消的任务不能恢复或返工。请确认后重新执行。',
+  disabled: '该项目已关闭编排。',
+  unknownWorker: '找不到这次操作或执行者。',
+  cannotResume: '仅能恢复暂停或阻塞的任务。',
+  budgetReached: '已达到编排预算。',
+  repeatedCheck: '同一检查连续失败两次。请核对结果后再返工。',
+  dispatchPending: '派发状态未知，请等待确认。',
+  dispatchRetry: '派发状态未知，重试前请检查执行者。',
+  resumeDispatched: '恢复前请检查已派发的任务，并处理已结束的任务。',
+  cannotCancel: '无法取消排队中、已被替代或状态未知的派发。',
+  cancelUnsupported: '宿主不支持取消任务。',
+  noActiveTurn: '当前没有可取消的运行任务。',
+  cancelRefused: '宿主拒绝了取消请求。',
+  forbidden: '无权执行此操作。',
+  unsupportedAction: '不支持此操作。',
+  unknownAction: '未知操作。',
+  unknownResource: '资源不存在。',
+  rerunConfirmation: '请确认重新执行已取消的任务。',
+  dispatchWaiting: '派发结果待确认。请核对结果后再恢复。',
+  dispatchUncertain: '派发状态未知。请检查会话后再重试。',
+  checkFailed: '检查未通过。请核对失败的命令，修正后再验收。',
+  missingUsage: '有预算限制的任务缺少用量数据。',
+  workflowUsage: '有预算限制的编排缺少用量数据。',
+  spendingLimit: '已达到费用上限。',
+  routeRequired: '请配置默认执行模型或为 {0} 分配模型。',
+} satisfies Record<BridgeCode, string>
 
 export function language(tag: string) {
   return /^zh(?:-|$)/i.test(tag) ? 'zh-CN' : 'en'
@@ -452,12 +450,21 @@ export let locale = 'en'
 export function t(key: string, ...args: unknown[]) {
   if (!Object.hasOwn(messages, key)) return key
   const template = messages[key][locale === 'en' ? 1 : 0]
+  return format(template, args)
+}
+
+function format(template: string, args: unknown[]) {
   return template.replace(/\{(\d+)\}/g, (_, i) => String(args[i]))
 }
 
-export function diagnostic(value: string) {
-  const pair = errors.find((item) => item.includes(value))
-  return pair ? pair[locale === 'en' ? 1 : 0] : value
+export function diagnostic({ issue, diagnostic: detail }: Issue) {
+  if (locale !== 'en' && detail && Object.hasOwn(translations, detail.code)) {
+    const template = translations[detail.code]
+    const args = detail.params ?? []
+    if ([...template.matchAll(/\{(\d+)\}/g)].every(([, i]) => args[Number(i)] != null))
+      return format(template, args)
+  }
+  return issue
 }
 
 export function setLanguage(tag: string) {

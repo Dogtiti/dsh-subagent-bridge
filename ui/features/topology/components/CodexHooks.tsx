@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useStudio } from '@/app/context'
-import { call, message } from '@/services/runtime'
-import { diagnostic, t } from '@/i18n'
+import { call, asIssue } from '@/services/runtime'
+import { useFailure } from '@/i18n/hooks/useFailure'
+import { diagnostic, t, type Issue } from '@/i18n'
 import { ink } from '@/lib/palette'
 import { Button } from '@/components/ui/Controls'
 import { Confirm, Modal } from '@/components/ui/Dialog'
@@ -9,24 +10,24 @@ import { Icon } from '@/components/ui/Icon'
 import s from '@/styles/studio.module.css'
 import styles from '../topology.module.css'
 
-type Health = { installed: boolean; needsUpdate: boolean; issue?: string; lastSeenAt?: number }
+type Health = Issue & { installed: boolean; needsUpdate: boolean; lastSeenAt?: number }
 
 export function CodexHooks() {
   const [show, open] = useState(false),
     [info, set] = useState<Health>()
   const [removing, remove] = useState(false)
   const [busy, wait] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useFailure()
   const { host, lang } = useStudio()
   async function check(action: string, signal = host.signal) {
     remove(false)
     wait(true)
-    fail('')
+    fail(undefined)
     try {
       const value = await call<Health>('codexHooks', { action, confirm: action !== 'status' }, signal)
       if (!signal.aborted) set(value)
     } catch (e) {
-      if (!signal.aborted) fail(message(e))
+      if (!signal.aborted) fail(asIssue(e))
     } finally {
       if (!signal.aborted) wait(false)
     }
@@ -59,14 +60,14 @@ export function CodexHooks() {
         style={ink(error || info?.issue ? '#e96363' : seen ? '#22bd87' : '#e8a342')}
       >
         <i />
-        Codex Hook
+        {t('hookName')}
         <Icon name="down" size={13} />
       </Button>
       {show && (
-        <Modal title="Codex Hook" close={() => open(false)}>
+        <Modal title={t('hookName')} close={() => open(false)}>
           <strong>{t(health)}</strong>
           {error || info?.issue ? (
-            <p className={s.error}>{error || diagnostic(info?.issue ?? '')}</p>
+            <p className={s.error}>{error || (info && diagnostic(info))}</p>
           ) : (
             <p>
               {seen

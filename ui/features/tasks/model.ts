@@ -1,7 +1,7 @@
 import type { Target } from '@/app/context'
-import { t } from '@/i18n'
+import { t, type Issue } from '@/i18n'
 
-export type Task = Target & {
+export type Task = Target & Issue & {
   waitingKey?: string
   goal?: string
   title?: string
@@ -13,7 +13,6 @@ export type Task = Target & {
   stage?: string
   createdAt: number
   completedAt?: number
-  issue?: string
   done?: number
   total?: number
   agents?: { name: string; status: string }[]

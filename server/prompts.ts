@@ -1,7 +1,10 @@
 import type { Workflow, Task } from './types.js'
+// A literal invocation in Chinese user requests, not interface copy.
+const orchestrationTrigger = '编排模式'
+
 // The server's instructions are also used by clients that have no Codex integration.
 export const BRIDGE_INSTRUCTIONS =
-  'Follow the Codex DSH hook when present. Without it, use orchestration on explicit requests (编排模式). Read dsh_policy first and respect the project mode. Use dsh_orchestrate and dsh_workflow. Keep planning and acceptance with the designated planner. Use only DSH executors. Never launch native subagents for this mode.'
+  `Follow the Codex DSH hook when present. Without it, use orchestration on explicit requests (${orchestrationTrigger}). Read dsh_policy first and respect the project mode. Use dsh_orchestrate and dsh_workflow. Keep planning and acceptance with the designated planner. Use only DSH executors. Never launch native subagents for this mode.`
 
 // Only the planner knows whether two checks are equivalent. Keep submitted graphs intact.
 const SHARED_CHECKS = 'assign routine joint checks to the reviewer once per revision. Put checks and expected evidence in the goal. Workers verify local changes only. Skip redundant test tasks. Keep explicit requests, cross-service integration, separate environments and test matrices distinct. On revision recheck affected areas first. Verify final evidence without repeating valid checks.'

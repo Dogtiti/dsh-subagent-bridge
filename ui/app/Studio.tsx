@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react'
 import { Context, type Target } from './context'
-import { request, message, type Runtime } from '@/services/runtime'
+import { request, asIssue, type Runtime } from '@/services/runtime'
+import { useFailure } from '@/i18n/hooks/useFailure'
 import { t } from '@/i18n'
 import { Button, Segments } from '@/components/ui/Controls'
 import { Icon } from '@/components/ui/Icon'
@@ -23,7 +24,7 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
   const [data, setData] = useState<Partial<Views>>({})
   const [target, detail] = useState<Target>()
   const [revision, bump] = useState(0)
-  const [error, fail] = useState('')
+  const [error, fail] = useFailure()
   const [stale, setStale] = useState(false)
   const verify = useRef(true)
   const workflowId = page === 'space' ? flow : undefined
@@ -50,11 +51,11 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
           return
         }
         setData((prev) => ({ ...prev, [page]: result.data }))
-        fail('')
+        fail(undefined)
         bump((n) => n + 1)
         host.acknowledge(result)
       } catch (e) {
-        if (!signal.aborted) fail(message(e))
+        if (!signal.aborted) fail(asIssue(e))
       } finally {
         busy = false
         if (pending && !signal.aborted) {
@@ -63,7 +64,7 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
         }
       }
     }
-    fail('')
+    fail(undefined)
     const detach = host.activate(read)
     const abort = () => controller.abort()
     host.signal.addEventListener('abort', abort, { once: true })

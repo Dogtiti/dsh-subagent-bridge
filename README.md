@@ -323,12 +323,15 @@ Use Node.js 22.18+ or 24 for development. Some tests import TypeScript modules d
 
 ```bash
 npm ci --ignore-scripts
+npm run check:i18n
 npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+Run `npm run check:i18n` to check the Studio catalog, plugin metadata and diagnostic placeholders. Put interface text in `ui/i18n/index.ts`. For a bridge error, add a stable code and English fallback in `shared/diagnostics.ts` and the matching Chinese template in `ui/i18n/index.ts`. Leave provider messages and user content untouched.
 
 Start with the [Studio directory guide](docs/frontend.md) when changing the UI. Run `npm run check:ui` to check file names, page boundaries and CSS Module references.
 

@@ -1,5 +1,5 @@
 import { watch } from './sync.js'
-import { diagnostic, language, setLanguage, t } from '@/i18n'
+import { language, setLanguage, type Issue } from '@/i18n'
 
 export const path = 'api/subagent-bridge'
 type Snapshot = { ids?: string[]; archivedSessionIds?: string[]; phase?: string; state?: string }
@@ -29,7 +29,11 @@ export async function request<T>(action: string, args?: object, signal?: AbortSi
     body: JSON.stringify({ action, args }),
   })
   const data = await res.json()
-  if (!res.ok) throw new Error(data.error || t('requestFailed'))
+  if (!res.ok) {
+    const error = new PanelError(data.error)
+    if (data.code) error.diagnostic = { code: data.code, params: data.params }
+    throw error
+  }
   return {
     data: data as T,
     build: res.headers.get('x-bridge-build'),
@@ -41,8 +45,15 @@ export async function request<T>(action: string, args?: object, signal?: AbortSi
 }
 export const call = async <T>(action: string, args?: object, signal?: AbortSignal) =>
   (await request<T>(action, args, signal)).data
-export const message = (error: unknown) =>
-  error instanceof Error ? diagnostic(error.message) : t('requestFailed')
+
+class PanelError extends Error {
+  diagnostic?: Issue['diagnostic']
+}
+
+export function asIssue(error: unknown): Issue | 'requestFailed' {
+  if (!(error instanceof Error) || !error.message) return 'requestFailed'
+  return { issue: error.message, diagnostic: error instanceof PanelError ? error.diagnostic : undefined }
+}
 
 // One stream per plugin instance. The sidebar only needs the activity bit.
 export function createRuntime(ctx: Host, signal: AbortSignal) {

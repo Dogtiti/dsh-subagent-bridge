@@ -48,6 +48,7 @@
     "verify:install": "node integration/verify-install.mjs",
     "pretest": "npm run build",
     "test": "node --test \"test/*.test.mjs\"",
+    "check:i18n": "node --test test/i18n-guard.test.mjs",
     "test:studio": "node integration/studio.mjs",
     "test:compat": "node integration/runtime-matrix.mjs",
     "test:codex": "node --test integration/codex-runtime.mjs"

@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useStudio } from '@/app/context'
-import { call, message } from '@/services/runtime'
+import { call, asIssue } from '@/services/runtime'
+import { useFailure } from '@/i18n/hooks/useFailure'
 import { t } from '@/i18n'
 import { folder, projectOption } from '@/lib/format'
 import { Button, Segments } from '@/components/ui/Controls'
@@ -25,14 +26,14 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
   const [dialog, open] = useState(''),
     [catalog, models] = useState<string[]>([])
   const [busy, wait] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useFailure()
   const workspace = useRef<HTMLDivElement>(null)
   const [query, search] = useState('')
   const path = /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(query.trim()) ? query.trim() : ''
   const [pendingScope, askScope] = useState<string>()
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const patch = (next: Partial<Profile>) => {
-    fail('')
+    fail(undefined)
     change({ ...draft!, ...next })
   }
   const close = () => {
@@ -46,7 +47,7 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
   }
   async function load(cwd: string, signal = host.signal) {
     wait(true)
-    fail('')
+    fail(undefined)
     close()
     try {
       const { profile: p } = await call<{ profile: Policy }>('policy', { cwd: cwd || undefined }, signal)
@@ -55,7 +56,7 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
       change(profile(p))
       save(profile(p))
     } catch (e) {
-      if (!signal.aborted) fail(message(e))
+      if (!signal.aborted) fail(asIssue(e))
     } finally {
       if (!signal.aborted) wait(false)
     }
@@ -97,9 +98,9 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
   if (!visible) return null
   async function commit() {
     if (!draft || busy) return
-    if (!draft.executor?.pool.length && draft.mode !== 'off') return fail(t('needDefaultExecutor'))
+    if (!draft.executor?.pool.length && draft.mode !== 'off') return fail('needDefaultExecutor')
     wait(true)
-    fail('')
+    fail(undefined)
     try {
       const p = profile(
         await call<Policy>('configure', { cwd: scope || undefined, profile: draft }, host.signal),
@@ -108,7 +109,7 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
       change(p)
       host.refresh()
     } catch (e) {
-      fail(message(e))
+      fail(asIssue(e))
     } finally {
       wait(false)
     }
@@ -179,7 +180,7 @@ export function Topology({ projects, visible, jump }: { projects: string[]; visi
                 disabled={busy}
                 onClick={() => {
                   change(saved)
-                  fail('')
+                  fail(undefined)
                 }}
               >
                 {t('reset')}
