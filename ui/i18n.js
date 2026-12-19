@@ -399,6 +399,7 @@ const errors = [
   ['找不到这次操作或执行者。', 'Unknown operation or worker'],
   ['仅能恢复暂停或阻塞的任务。', 'Only paused or blocked runs may resume'],
   ['已达到编排预算。', 'Workflow budget reached'],
+  ['同一检查连续失败两次。请核对结果后再返工。', 'The same check failed twice. Inspect the evidence before revising.'],
   ['派发状态未知，请等待确认。', 'Uncertain dispatch, wait for a confirmed outcome'],
   ['派发状态未知，重试前请检查执行者。', 'Uncertain dispatch, inspect worker before retrying'],
   [

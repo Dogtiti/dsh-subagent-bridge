@@ -319,11 +319,22 @@ export function workflows(api, state, settings) {
     if (job.operationId !== result.operationId || !['running', 'uncertain'].includes(job.status)) return
     if (JSON.stringify(job.pendingQuestion) !== JSON.stringify(result.pendingQuestion)) state.panelEvents?.touch()
     job.pendingQuestion = result.pendingQuestion
+    const op = state.operations.get(job.operationId)
     if (!result.endedAt) {
       if (['unknown', 'offline'].includes(result.status)) job.status = 'uncertain'
+      // Only stop this bridge-owned turn. Keep the file lease until the
+      // host confirms the end, including when cancellation is unsupported.
+      if (op?.checkLimit && flow.status === 'running' && job.status === 'running' &&
+          result.status === 'running' && !op.cancelRequested && !op.checkStopRequested) {
+        op.checkStopRequested = true
+        try {
+          await api.cancel({ operationId: op.operationId, timeoutMs: 0 })
+        } catch (error) {
+          job.error = error.message
+        }
+      }
       return
     }
-    const op = state.operations.get(job.operationId)
     const retry = fallbackFor(op)
     ;(job.history ??= []).push({
       operationId: job.operationId,
@@ -349,6 +360,9 @@ export function workflows(api, state, settings) {
     if (result.budgetExceeded) {
       job.status = 'blocked'
       job.error = flow.unpriced ? 'Usage missing for a budgeted workflow' : 'Spending limit reached'
+    } else if (op?.checkLimit && flow.status !== 'cancelling' && !op.handedOff) {
+      job.status = 'blocked'
+      job.error = 'The same check failed twice. Inspect the evidence before revising.'
     } else if (flow.orchestrated && result.status === 'completed' && result.failedChecks) {
       job.status = 'blocked'
       job.error = 'Observed check failed. Verify the failing command and revise before accepting.'

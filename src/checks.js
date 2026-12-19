@@ -20,14 +20,20 @@ export function observeCheck(calls, event) {
       // Keep the command in an ephemeral comparison key only. A different
       // command with the same runner must not mask a failing suite.
       const check = { runner: runner.split(':')[0], status: 'unknown', source: 'bash' }
-      Object.defineProperty(check, 'command', { value: command })
+      // A parallel invocation started before the first failure isn't a retry.
+      let previous
+      for (const entry of calls.values()) if (entry.command === command) previous = entry
+      Object.defineProperties(check, {
+        command: { value: command },
+        afterFailure: { value: previous?.status === 'failed' },
+      })
       calls.set(data.callId, check)
     }
   }
   if (event.type !== 'tool/result') return
   const message = data?.message
   const check = calls.get(message?.toolCallId ?? data?.callId)
-  if (!check) return
+  if (!check || check.status !== 'unknown') return
   const last = message?.content?.at?.(-1)?.text?.trim?.() ?? ''
   if (check.runner === 'node --test') {
     const counts = {}
@@ -48,6 +54,7 @@ export function observeCheck(calls, event) {
     !Object.hasOwn(data.meta ?? {}, 'exitCode')
   )
     check.status = 'passed'
+  if (check.status === 'failed' && check.afterFailure) return true
   if (check.status === 'passed') {
     for (const prior of calls.values()) {
       if (prior === check) break

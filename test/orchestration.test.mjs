@@ -10,7 +10,7 @@ import { resolveSettings } from '../src/settings.js'
 import { onSessionEvent } from '../src/tracking.js'
 import { dashboardRoute } from '../src/dashboard.js'
 import { boardSnapshot } from '../src/board.js'
-import { planPrompt, reviewPrompt } from '../src/prompts.js'
+import { assignment, planPrompt, reviewPrompt } from '../src/prompts.js'
 
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-orchestration-'))
@@ -244,6 +244,8 @@ test('DSH planning and independent review run in separate sessions', async (t) =
   assert.equal(run.status, 'completed', run.error)
   assert.deepEqual(h.selections, ['planner', 'a', 'review', 'planner'])
   assert.match(h.requests[0].content[0].text, /assign routine joint checks to the reviewer/)
+  assert.match(h.requests[1].content[0].text, /independent reviewer owns shared builds/)
+  assert.match(h.requests[3].content[0].text, /only missing or invalidated checks/)
   assert.match(h.requests[2].content[0].text, /Run the requested joint checks once/)
   assert.doesNotMatch(h.requests[3].content[0].text, /Run the requested joint checks once/)
   for (const req of h.requests.slice(1))
@@ -261,8 +263,54 @@ test('joint checks require independent review and a shared checkout', () => {
   ]) {
     const flow = { ...base, ...override }
     assert.doesNotMatch(planPrompt(flow), /joint checks/)
+    assert.doesNotMatch(assignment(flow, flow.tasks[0]), /reviewer owns/)
     assert.doesNotMatch(reviewPrompt(flow), /joint checks/)
   }
+})
+
+test('two failed attempts at one check stop only the owning turn and block automatic retries', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const first = await h.api.orchestrate({
+    cwd: h.dir, goal: 'verify', tasks: [job('one'), job('two')], timeoutMs: 200, retries: 2, concurrency: 2,
+  })
+  const { workflowId } = first
+  const session = h.sessions.get(h.requests[0].sessionId)
+  const check = (callId, command, exitCode) => {
+    h.emit(session, 'tool/call', { name: 'bash', callId, arguments: { command } })
+    h.emit(session, 'tool/result', { callId, meta: { exitCode } })
+  }
+  const cmd = 'npm run test:studio -- private-arg'
+  check('a', cmd, 1)
+  check('b', 'npm run test:compat', 1)
+  check('c', cmd, 0)
+  check('d', cmd, 1)
+  await delay(480)
+  assert.equal(h.state.operations.get(first.tasks[0].operationId).checkLimit, undefined)
+  let calls = 0
+  h.service.cancel = ({ sessionId }) => {
+    assert.equal(sessionId, session.id)
+    calls++
+    return { accepted: true }
+  }
+  check('e', cmd, 1)
+  const pending = await h.api.workflow({ workflowId, timeoutMs: 850 })
+  assert.equal(calls, 1)
+  assert.equal(pending.status, 'running')
+  assert.equal(pending.tasks[0].status, 'running', 'keep lease until receipt')
+  h.finish(session.id, '', 'aborted')
+  h.finish(h.requests[1].sessionId)
+  const stopped = await h.api.workflow({ workflowId, timeoutMs: 3000 })
+  assert.equal(stopped.status, 'blocked')
+  assert.match(stopped.tasks[0].error, /failed twice/)
+  assert.equal(stopped.tasks[1].status, 'completed')
+  assert.equal(h.requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(stopped), /private-arg/)
+  assert.doesNotMatch(await readFile(h.settings.workersFile, 'utf8'), /private-arg/)
+  h.service.hold = false
+  const fixed = await h.api.workflow({ workflowId, action: 'revise', task: 'one', feedback: 'fix', timeoutMs: 4000 })
+  assert.equal(fixed.status, 'awaiting_review')
+  assert.match(h.requests.at(-1).content[0].text, /only affected behavior/)
 })
 
 test('an explicit integration task survives planning and a failed reviewer check blocks approval', async t => {
