@@ -99,6 +99,10 @@ export function boardWorkflow(ctx, state, flow) {
   const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
   const settled = ['completed', 'cancelled'].includes(flow.status)
   return {
+    workflowId: flow.workflowId,
+    canRerun: flow.canRerun,
+    rerunOf: state.workflows.has(flow.rerunOf) ? flow.rerunOf : undefined,
+    rerunId: state.workflows.has(flow.rerunId) ? flow.rerunId : undefined,
     agents: chain(flow.tasks),
     goal: flow.goal,
     root: flow.cwd,

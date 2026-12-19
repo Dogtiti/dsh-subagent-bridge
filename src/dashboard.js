@@ -110,7 +110,7 @@ export function dashboardRoute(ctx, api, ready, state = {}, settings, admit = in
           )
           return json(routes.flat().sort())
         }
-        if (action === 'workflow' && !['status', 'cancel', 'resume'].includes(args.action ?? 'status'))
+        if (action === 'workflow' && !['status', 'cancel', 'resume', 'rerun'].includes(args.action ?? 'status'))
           return json({ error: 'Unsupported action' }, 400)
         if (!['policy', 'configure', 'result', 'cancel', 'workflow'].includes(action))
           return json({ error: 'Unknown action' }, 400)

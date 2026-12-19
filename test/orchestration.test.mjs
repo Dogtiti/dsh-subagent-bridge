@@ -512,6 +512,7 @@ test('workflow cancellation halts queued dependencies until the host confirms an
   const args = { workflowId: run.workflowId }
   const cancel = h.api.workflow({ ...args, action: 'cancel' })
   while (h.state.workflows.get(run.workflowId).status !== 'cancelling') await delay(5)
+  await assert.rejects(h.api.workflow({ ...args, action: 'rerun', confirm: true }), /Wait for all/)
   await delay(400)
   h.finish(h.requests[0].sessionId, '', 'aborted')
   await cancel
@@ -521,6 +522,64 @@ test('workflow cancellation halts queued dependencies until the host confirms an
     settled.tasks.map((task) => task.status),
     ['cancelled', 'cancelled'],
   )
+  assert.equal(h.requests.length, 1)
+})
+
+test('confirmed rerun copies only the cancelled plan once and stores both history links', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const run = await h.api.orchestrate({
+    goal: 'ship', cwd: h.dir, tasks: [job('a'), job('b', ['a'])], timeoutMs: 150, maxRevisions: 2,
+  })
+  const args = { workflowId: run.workflowId }
+  const original = await h.api.workflow({ ...args, action: 'cancel' })
+  assert.equal(original.canRerun, true)
+  for (const action of ['resume', 'revise']) {
+    await assert.rejects(h.api.workflow({ ...args, action, task: 'a', feedback: 'again' }), /Cancelled work/)
+  }
+  const route = dashboardRoute(h.ctx, h.api, Promise.resolve(), h.state, h.settings)
+  const send = confirm => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { 'x-bridge-panel': '1' },
+    body: JSON.stringify({ action: 'workflow', args: { ...args, action: 'rerun', confirm, goal: 'override' } }),
+  }))
+  assert.equal((await send(false)).status, 400)
+  h.state.preferences = { '*': { mode: 'off' } }
+  assert.equal((await send(true)).status, 400)
+  assert.equal(h.requests.length, 1)
+  h.state.preferences = {}
+  h.service.hold = false
+  const [a, b] = await Promise.all([send(true), send(true)])
+  const child = await a.json()
+  assert.equal(a.status, 200, JSON.stringify(child))
+  assert.equal((await b.json()).workflowId, child.workflowId)
+  assert.notEqual(child.workflowId, run.workflowId)
+  assert.equal(child.rerunOf, run.workflowId)
+  const next = await h.api.workflow({ workflowId: child.workflowId, timeoutMs: 3500 })
+  assert.equal(next.status, 'awaiting_review')
+  assert.equal(next.goal, run.goal)
+  assert.deepEqual(next.tasks[1].dependsOn, ['a'])
+  assert.notEqual(next.tasks[0].operationId, run.tasks[0].operationId)
+  assert.notEqual(h.requests[0].sessionId, h.requests[1].sessionId)
+  assert.equal(h.requests.length, 3)
+  assert.equal(next.revisions, 0)
+  const restored = await h.cold()
+  const source = await restored.workflow(args)
+  assert.equal(source.status, 'cancelled')
+  assert.equal(source.rerunId, next.workflowId)
+  // Optional undefined fields are omitted by the JSON registry.
+  assert.deepEqual(JSON.parse(JSON.stringify(source.tasks)), JSON.parse(JSON.stringify(original.tasks)))
+  assert.equal((await restored.workflow({ ...args, action: 'rerun', confirm: true })).workflowId, next.workflowId)
+})
+
+test('an individually aborted worker also offers a new run, never a revision of that worker', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const first = await h.api.orchestrate({ goal: 'ship', cwd: h.dir, tasks: [job('a')], timeoutMs: 150 })
+  const args = { workflowId: first.workflowId }
+  await h.api.cancel({ operationId: first.tasks[0].operationId })
+  const original = await h.api.workflow({ ...args, timeoutMs: 2500 })
+  assert.equal(original.canRerun, true)
+  await assert.rejects(h.api.workflow({ ...args, action: 'revise', task: 'a', feedback: 'fix' }), /Use rerun/)
   assert.equal(h.requests.length, 1)
 })
 

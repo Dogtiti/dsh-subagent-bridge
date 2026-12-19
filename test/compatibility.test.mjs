@@ -28,7 +28,7 @@ const contract = {
   dsh_policy: 'cwd hook',
   dsh_orchestrate:
     'autoClose budget compactTools concurrency cwd! goal! independentReview isolation maxRevisions planner retries tasks timeoutMs waitFor workspace',
-  dsh_workflow: 'action feedback task timeoutMs waitFor workflowId',
+  dsh_workflow: 'action confirm feedback task timeoutMs waitFor workflowId',
 }
 const rpc = (method, params) => handleJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, {})
 test('the public bridge tool inputs and supported MCP revisions remain compatible', async () => {

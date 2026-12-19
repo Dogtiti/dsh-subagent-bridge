@@ -268,7 +268,7 @@ add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules
 add('dsh_orchestrate', 'Use when the project policy or user requests orchestration. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
   ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
-add('dsh_workflow', 'List runs or inspect one. Use feedback for verification evidence or revision instructions. Resume only after checking paused work.', {
-  workflowId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor,
-  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel'] },
+add('dsh_workflow', 'Inspect runs. Supply feedback for acceptance or revision. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID.', {
+  workflowId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
+  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun'] },
 })

@@ -124,10 +124,23 @@ function preview(text, operationId, limited) {
   }
 }
 
-function summary(flow) {
+// A cancelled worker used to leave the enclosing run failed or blocked.
+const stopped = flow => flow.status === 'cancelled' ||
+  (['failed', 'blocked'].includes(flow.status) && jobs(flow).some(job => job.status === 'cancelled'))
+
+function canRerun(flow, state) {
+  return stopped(flow) && !flow.rerunId &&
+    jobs(flow).every(job => !active.has(job.status) &&
+      (!job.operationId || state.operations.get(job.operationId)?.endedAt))
+}
+
+function summary(flow, state) {
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
   return {
     workflowId,
+    rerunOf: flow.rerunOf,
+    rerunId: flow.rerunId,
+    ...(canRerun(flow, state) && { canRerun: true }),
     status,
     stage,
     goal,
@@ -137,6 +150,7 @@ function summary(flow) {
     revisions,
     reviews: flow.reviews ?? [],
     canResume:
+      !stopped(flow) &&
       !flow.budgetExceeded &&
       !running(flow).some((j) => j.status === 'uncertain') &&
       (status === 'paused' ||
@@ -669,6 +683,7 @@ export function workflows(api, state, settings) {
   }
 
   async function wait(flow, { timeoutMs = 0, waitFor = 'all', signal }) {
+    if (!flow) throw new Error('Unknown workflow')
     const until = Date.now() + Math.min(240000, timeoutMs)
     while (!signal?.aborted && flow.status === 'running' && Date.now() < until) {
       if (flow.control?.pendingQuestion || flow.tasks.some((t) => t.pendingQuestion)) break
@@ -676,10 +691,10 @@ export function workflows(api, state, settings) {
       if (waitFor === 'first_success' && flow.tasks.some((t) => t.status === 'completed')) break
       await sleep(100)
     }
-    return summary(flow)
+    return summary(flow, state)
   }
 
-  async function submit(args, orchestrated) {
+  async function submit(args, orchestrated, source) {
     const { tasks, goal } = args
     checkBudget(state, settings, args.budget)
     const cwd = args.cwd && isAbsolute(args.cwd) ? resolve(args.cwd) : args.cwd
@@ -726,6 +741,14 @@ export function workflows(api, state, settings) {
       for (const job of flow.tasks) job.type ??= 'coding'
     }
     checkCapacity(flow)
+    if (source) {
+      // Recheck after canonicalRoot yields. Two confirmations may race.
+      if (source.rerunId) return wait(state.workflows.get(source.rerunId), args)
+      if (state.workflows.get(source.id) !== source || !canRerun(source, state))
+        throw new Error('Wait for all cancelled workers to stop before rerunning')
+      flow.rerunOf = source.id
+      source.rerunId = flow.id
+    }
     state.workflows.set(flow.id, flow)
     await persist()
     start(flow)
@@ -763,6 +786,8 @@ export function workflows(api, state, settings) {
       if (!args.workflowId)
         return [...state.workflows.values()].reverse().map((f) => ({
           workflowId: f.id,
+          rerunOf: f.rerunOf,
+          rerunId: f.rerunId,
           goal: f.goal.slice(0, 120),
           status: f.status,
           stage: f.stage,
@@ -776,7 +801,23 @@ export function workflows(api, state, settings) {
       if (!flow) throw new Error('Unknown workflow')
       const action = args.action ?? 'status'
       if (action !== 'status' && flow.status !== 'running') await runners.get(flow.id)
-      if (action === 'cancel' && flow.status === 'cancelled') return summary(flow)
+      if (action === 'cancel' && flow.status === 'cancelled') return summary(flow, state)
+      if (action === 'rerun') {
+        if (args.confirm !== true) throw new Error('Confirm rerun of the cancelled workflow')
+        if (flow.rerunId) return wait(state.workflows.get(flow.rerunId), args)
+        if (!canRerun(flow, state)) throw new Error('Wait for all cancelled workers to stop before rerunning')
+        // Only replay the original specification. tasksFor strips receipts,
+        // sessions, corrections, worktrees and other attempt-specific state.
+        return submit({
+          goal: flow.goal, cwd: flow.cwd, planner: flow.planner, tasks: flow.tasks.length ? flow.tasks : undefined,
+          concurrency: flow.concurrency, retries: flow.retries, maxRevisions: flow.maxRevisions,
+          independentReview: flow.independentReview, compactTools: flow.compactTools, budget: flow.budget,
+          autoClose: flow.autoClose, isolation: flow.isolation, workspace: flow.workspace,
+          timeoutMs: args.timeoutMs ?? 0, signal: args.signal, waitFor: args.waitFor,
+        }, flow.orchestrated, flow)
+      }
+      if (stopped(flow) && ['revise', 'resume'].includes(action))
+        throw new Error('Cancelled work cannot resume or be revised. Use rerun with confirm:true for a new workflow.')
       if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
         flow.review = requireString(args.feedback, 'verification evidence')

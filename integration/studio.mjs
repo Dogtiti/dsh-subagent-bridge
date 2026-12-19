@@ -152,6 +152,11 @@ try {
       if (url.startsWith('api/usage-panel?'))
         return Response.json({ configured: true, windows: [{ id: 'weekly', usedPercent: 25 }] })
       const { action, args = {} } = JSON.parse(options.body)
+      if (action === 'workflow' && args.action === 'rerun') {
+        state.rerun = args
+        return Response.json({ workflowId: 'id1' })
+      }
+      if (action === 'collaboration') state.selected = args.workflowId
       if (action === 'policy') state.scope = args.cwd
       state.requests.push(action)
       const data = {
@@ -314,6 +319,19 @@ try {
     await escape()
     await dialog.waitFor({ state: 'hidden' })
   }
+  // A rerun is a newly confirmed dispatch. Escape must leave the old run intact.
+  await page.evaluate(() => { window.fixture.detail = { status: 'cancelled', canRerun: true } })
+  await locate('article button').first().click()
+  await button('重新执行').click()
+  await button('确认').waitFor()
+  await escape()
+  assert.equal(await page.evaluate(() => window.fixture.rerun), undefined)
+  await button('重新执行').click()
+  await button('确认').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.waitForFunction(() => window.fixture.selected === 'id1')
+  assert.deepEqual(await page.evaluate(() => window.fixture.rerun), { workflowId: 'id0', action: 'rerun', confirm: true })
+  await page.evaluate(() => { delete window.fixture.detail })
   await nav('roles')
   await button('Codex Hook').hover()
   await locate('[role=tooltip]').waitFor()

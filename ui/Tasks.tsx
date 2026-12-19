@@ -45,6 +45,9 @@ type Detail = Task & {
   result?: string
   canCancel?: boolean
   canResume?: boolean
+  canRerun?: boolean
+  rerunOf?: string
+  rerunId?: string
 }
 export type Board = { workers: Task[]; workflows: Task[] }
 const title = (task: Task) => task.goal || task.title || task.task_name || t('directTask')
@@ -212,7 +215,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
   const [info, show] = useState<Detail>(),
     [error, fail] = useState(''),
     [busy, working] = useState(false)
-  const [pending, ask] = useState<'cancel' | 'resume'>()
+  const [pending, ask] = useState<'cancel' | 'resume' | 'rerun'>()
   const flow = target.workflowId
   useEffect(() => {
     const ctrl = new AbortController()
@@ -232,7 +235,11 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     working(true)
     fail('')
     try {
-      await call(flow ? 'workflow' : 'cancel', flow ? { ...target, action } : target)
+      const next = await call<Detail>(
+        flow ? 'workflow' : 'cancel',
+        flow ? { ...target, action, confirm: action === 'rerun' } : target,
+      )
+      if (action === 'rerun' && next.workflowId) go(next.workflowId)
       host.refresh()
     } catch (e) {
       fail(message(e))
@@ -286,6 +293,11 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
             </>
           )}
           <footer>
+            {info.rerunOf && <Button onClick={() => go(info.rerunOf!)}>{t('originalRun')}</Button>}
+            {info.rerunId && <Button onClick={() => go(info.rerunId!)}>{t('newRun')}</Button>}
+            {info.canRerun && (
+              <Button variant="default" disabled={busy} onClick={() => ask('rerun')}>{t('rerun')}</Button>
+            )}
             {flow && !inSpace && (
               <Button variant="default" onClick={() => go(flow)}>
                 {t('viewSpace')} <Icon name="arrow" />
@@ -297,7 +309,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               </Button>
             )}
             {(info.canCancel ||
-              (flow && ['running', 'paused', 'blocked', 'awaiting_review'].includes(info.status))) && (
+              (flow && !info.canRerun && !info.rerunId && ['running', 'paused', 'blocked', 'awaiting_review'].includes(info.status))) && (
               <Button disabled={busy} onClick={() => ask('cancel')}>
                 {t(flow ? 'cancelFlow' : 'cancel')}
               </Button>
@@ -309,8 +321,8 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
       )}
       {pending && (
         <Confirm
-          label={t(pending === 'resume' ? 'resume' : flow ? 'cancelFlow' : 'cancel')}
-          text={t(pending === 'resume' ? 'resumePrompt' : 'stop')}
+          label={t(pending === 'cancel' ? (flow ? 'cancelFlow' : 'cancel') : pending)}
+          text={t(pending === 'cancel' ? 'stop' : pending + 'Prompt')}
           close={() => ask(undefined)}
           onConfirm={() => change(pending)}
         />
