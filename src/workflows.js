@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, posix, resolve, sep } from 'node:path'
 import { PACKAGE_VERSION } from './constants.js'
 import { saveWorkers } from './registry.js'
 import { checkBudget, fallbackFor, preferences, validatePreferences } from './routing.js'
-import { assignment, ORCHESTRATOR, PLANNER, replanPrompt, reviewPrompt } from './prompts.js'
+import { assignment, ORCHESTRATOR, PLANNER, planPrompt, replanPrompt, reviewPrompt } from './prompts.js'
 import { requireString, sleep } from './utils.js'
 
 const active = new Set(['running', 'dispatching', 'uncertain'])
@@ -454,7 +454,7 @@ export function workflows(api, state, settings) {
       await launch(
         flow,
         job,
-        plan ? PLANNER + '\nGoal: ' + flow.goal : replan ? replanPrompt(flow) : reviewPrompt(flow),
+        plan ? planPrompt(flow) : replan ? replanPrompt(flow) : reviewPrompt(flow),
       )
     }
     await collect(flow, job)

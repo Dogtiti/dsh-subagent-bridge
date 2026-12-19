@@ -60,6 +60,8 @@
 - **约束** 插件只向 DSH Worker 派发任务，不会启动其他代理 CLI 或原生 Codex subagent。文件清单约束调度与提示词。实际文件权限由 DSH 和本机环境决定。外部编辑不受调度器控制。
 - **任务面板** 仅向 DSH 允许的所有者开放，沿用宿主的登录和网络边界，无需复制 MCP 令牌。看板显示任务进度、待回答的问题和验收意见。执行过程可从「相关对话」查看。自动关闭后，成功任务仍能通过「已完成」查到。独立部署到远程 DSH 时，页面跟随该宿主。效能洞察页能按需查询已安装的 `dsh-quota-meter` 支持的提供商，供应商额度和本地预估费用分开显示。
 
+**避免重复联测**　启用 `independentReview` 且所有任务共享同一工作目录时，可以在目标或验收条件里写明联测命令和预期证据。独立审查在每轮交付后执行一次联测并报告结果，返工后重新验证。跨服务、独立环境、测试矩阵或用户明确要求的联测仍单独安排。此规则只影响拆解建议，插件会执行所有已提交的任务。关闭独立审查时，需明确指定检查负责人。
+
 ### 一次完整的调用
 
 ```js
@@ -192,6 +194,7 @@ Mode defaults to `auto`. The hook queries policy for the working directory on pr
 The bridge's [original prompts](src/prompts.js) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 
 - `dsh_orchestrate` returns a workflow ID. Follow with `dsh_workflow` to inspect, resume after restart, cancel, revise a named task with feedback, or accept after verification. Independent review precedes planner acceptance. The caller must actively check the work and provide evidence. Workers never invoke native subagents via the bridge.
+- When `independentReview` is enabled and all tasks share a checkout, include routine joint checks and required evidence in the goal or acceptance criteria. The independent reviewer runs them once per revision. Keep explicit requests, cross-service tests, isolated environments and test matrices separate. This planning guidance preserves every submitted task. With review disabled, assign each check to a worker or the caller.
 - `dsh_batch` accepts 1–24 tasks and supports dependencies, ownership, concurrency, up to two retries of settled failures and automatic close. Waiting for any result or first success leaves siblings running. Use the same workflow ID to collect them.
 - `dsh_status`, `dsh_result`, `dsh_logs` and `dsh_cancel` accept a worker or operation ID. Check cancellation confirmation. A wait timeout never cancels or reissues a prompt. Worker listings accept root, status, offset, limit and includeResults. Default previews cover 160 characters.
 - Explicit models take priority over project and global categories, then the default execution pool. The host checks catalog availability and call settings before session creation. Categories without a reserve can use the configured executor pool. Inspect `skippedModels` for skipped candidates. Selection rotates or uses random order. After selection, fallback requires a settled rate limit, quota or server error before any tool use or reply. Uncertain receipts hold ownership until confirmed. A pinned model stays pinned. Revisions reuse the worker. Optional escalation uses the complex route once after the revision limit.

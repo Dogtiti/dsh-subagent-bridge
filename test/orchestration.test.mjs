@@ -10,6 +10,7 @@ import { resolveSettings } from '../src/settings.js'
 import { onSessionEvent } from '../src/tracking.js'
 import { dashboardRoute } from '../src/dashboard.js'
 import { boardSnapshot } from '../src/board.js'
+import { planPrompt, reviewPrompt } from '../src/prompts.js'
 
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-orchestration-'))
@@ -242,9 +243,47 @@ test('DSH planning and independent review run in separate sessions', async (t) =
   })
   assert.equal(run.status, 'completed', run.error)
   assert.deepEqual(h.selections, ['planner', 'a', 'review', 'planner'])
+  assert.match(h.requests[0].content[0].text, /assign routine joint checks to the reviewer/)
+  assert.match(h.requests[2].content[0].text, /Run the requested joint checks once/)
+  assert.doesNotMatch(h.requests[3].content[0].text, /Run the requested joint checks once/)
   for (const req of h.requests.slice(1))
     assert.match(req.content[0].text, /separate foreground bash call/)
   assert.equal(run.review, 'verified')
+})
+
+test('joint checks require independent review and a shared checkout', () => {
+  const base = { goal: 'verify', tasks: [job('one')], stage: 'independent', independentReview: true }
+  for (const override of [
+    { isolation: 'worktree' },
+    { tasks: [{ ...job('one'), isolation: 'worktree' }] },
+    { tasks: [{ ...job('one'), worktree: { path: '/other' } }] },
+    { independentReview: false, stage: 'review' },
+  ]) {
+    const flow = { ...base, ...override }
+    assert.doesNotMatch(planPrompt(flow), /joint checks/)
+    assert.doesNotMatch(reviewPrompt(flow), /joint checks/)
+  }
+})
+
+test('an explicit integration task survives planning and a failed reviewer check blocks approval', async t => {
+  const h = await fixture(t, { routes: { review: 'p/reviewer' } })
+  assert.match(h.api.policy({ cwd: h.dir }).instructions, /independentReview enabled in a shared checkout/)
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) return 'done'
+    const session = h.sessions.get(req.sessionId)
+    h.emit(session, 'tool/call', { name: 'bash', callId: 'test', arguments: { command: 'npm test' } })
+    h.emit(session, 'tool/result', { callId: 'test', meta: { exitCode: 1 } })
+    return '{"accept":true,"evidence":"claimed success"}'
+  }
+  const run = await h.api.orchestrate({
+    cwd: h.dir, goal: 'verify', independentReview: true, timeoutMs: 5000,
+    tasks: [job('a'), { ...job('integration', ['a']), type: 'review', files: [] }],
+  })
+  assert.equal(run.status, 'blocked')
+  assert.equal(run.tasks[1].status, 'completed')
+  assert.equal(h.requests.length, 3)
+  assert.equal(run.control.checks[0].status, 'failed')
+  assert.match(run.error, /Observed check failed/)
 })
 
 test('batch validates cycles and sends dependencies only after completion', async (t) => {
@@ -1071,6 +1110,7 @@ test('workers and reviewers request standalone checks and collect only attributa
   })
   assert.equal(retry.status, 'awaiting_review')
   assert.equal(h.requests.length, 4)
+  assert.equal(h.requests.filter(req => req.content[0].text.includes('Run the requested joint checks once')).length, 2)
   for (const req of h.requests)
     assert.match(req.content[0].text, /separate foreground bash call.*pipes, redirects or chained commands/)
   for (const flow of [first, retry]) {
