@@ -7,7 +7,11 @@
 
 [English](README.md)
 
-**[正式版 1.0.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.0.0)** 包含任务面板、模型分工和可选的 Codex Hook。已有用户请先看[升级说明](#升级说明)。
+[![协作空间示例。两个模型并行开发搜索功能，独立审查退回界面任务，修改后通过验收。](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-zh.webp)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
+
+[观看高清录屏（17.5 秒，MP4）](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
+
+**[正式版 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** 在 DSH 左侧栏新增了**协作空间**。在这里可以回放多模型协作、查看任务结果、分配模型和跟踪用量。[升级说明](#升级说明)
 
 插件运行在 Harness 宿主进程内，对外暴露一个回环 MCP 端点。它通过宿主的会话、模型和项目服务工作，无需读取 DSH 凭据文件。
 
@@ -27,7 +31,7 @@
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
 
-插件界面实时跟随 DSH 的明暗主题和语言。中文环境使用简体中文，其他语言使用英文。切换语言会保留筛选条件和未保存的配置。已发布的 1.0.0 版仍从输入区打开中文面板，桌面版可能会拦截新窗口。
+插件界面实时跟随 DSH 的明暗主题和语言。中文环境使用简体中文，其他语言使用英文。切换语言会保留筛选条件和未保存的配置。
 
 信任 Hook 后，默认使用**自动**模式，直接说“给登录页加验证码，补测试”即可。未安装 Hook 时，可以明确要求“用编排模式”，或选择 MCP 提示词 `orchestrate`。两种方式都无需维护个人调度 Skill。
 
@@ -305,7 +309,7 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## 开发
 
-预发布版本统一使用 `X.Y.Z-rc.N`，从 `1.1.0-rc.1` 开始递增，发布到 npm 的 `next` 标签。验收通过后使用正式版本 `1.1.0` 和 `latest` 标签。兼容性矩阵中的版本号属于 DSH 宿主。
+预发布版本使用 `X.Y.Z-rc.N`，序号从 1 开始递增，发布到 npm 的 `next` 标签。验收通过后，正式版本使用 `X.Y.Z` 和 `latest` 标签。兼容性矩阵中的版本号属于 DSH 宿主。
 
 使用 `npm run pack:release` 在 `output/` 生成安装包。前端、后端和安装清单共享按内容生成的构建标识。安装到默认桌面配置后，可在仓库运行 `npm run verify:install`。如果 MCP 握手返回的 `buildId` 不一致或缺失，请完全退出并重新打开 DSH 后复查。打开或刷新插件页面时也会核对前端、后端和安装包。
 

@@ -7,7 +7,11 @@
 
 [中文说明](README.zh-CN.md)
 
-**[Version 1.0.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.0.0)** includes the task panel, model routing and optional Codex hooks. Existing users should read the [upgrade notes](#upgrade-notes).
+[![Collaboration replay. Two models build search in parallel. An independent reviewer sends the UI back for changes before final approval.](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-en.webp)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-en.mp4)
+
+[Watch the HD recording (17.5 s, MP4)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-en.mp4)
+
+**[Version 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** adds **Collaboration** to the DSH sidebar. Replay handoffs, review task results, assign models and track usage. [Upgrade notes](#upgrade-notes)
 
 The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It uses the host’s session, model and workspace services without reading DSH credentials.
 
@@ -27,7 +31,7 @@ Use **Open collaboration** on a workflow card or choose a workflow in **Collabor
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
-The native view follows the DSH theme and language. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
+The native view follows the DSH theme and language. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact.
 
 With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
@@ -307,7 +311,7 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## Development
 
-Use `X.Y.Z-rc.N` for release candidates. Increment N from `1.1.0-rc.1` and publish candidates under the npm `next` tag. After acceptance, publish `1.1.0` under `latest`. The compatibility matrix lists DSH host versions.
+Use `X.Y.Z-rc.N` for release candidates. Start N at 1 and increment it for each candidate under the npm `next` tag. After acceptance, publish `X.Y.Z` under `latest`. The compatibility matrix lists DSH host versions.
 
 Run `npm run pack:release` to create the archive in `output/`. Each build stamps the server, client and manifest with the same content ID. After installing in the default desktop profile, run `npm run verify:install` from this checkout. If the MCP handshake reports a different or missing `buildId`, quit and reopen DSH and check again. Studio checks the client against the server and installation when you open or refresh a page.
 
