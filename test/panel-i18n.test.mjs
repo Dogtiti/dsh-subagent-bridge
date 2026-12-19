@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import { readFile, readdir } from 'node:fs/promises'
 import { language, messages, t, diagnostic, setLanguage } from '../ui/i18n.ts'
-import { dashboardRoute } from '../lib/dashboard.js'
+import { dashboardRoute } from '../lib/server/dashboard.js'
 
 test('all panel labels have matching Chinese and English templates', async () => {
   const root = new URL('../ui/', import.meta.url)

@@ -4,7 +4,9 @@ import type { Host, Admit } from './host.js'
 import { createState, type BridgeApi } from './api.js'
 import { DEFAULTS } from './settings.js'
 import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
-import { collaboration } from './collaboration.js'
+import { collaboration, currentWorkflow } from './collaboration.js'
+import { refresh } from './tracking.js'
+import { saveWorkers } from './registry.js'
 import { buildInfo } from './constants.js'
 import { hasActiveFlow, hasActiveWork, panelEvents } from './panel-events.js'
 
@@ -81,6 +83,8 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
             action?: string
             confirm?: boolean
             workflowId?: string
+            instance?: string
+            answers?: import('./api.js').Answer[]
             checkBuild?: boolean
             cwd?: string
             operationId?: string
@@ -108,8 +112,33 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
           if (args.action !== 'status' && args.confirm !== true) return json({ error: '请确认 Hook 操作。' }, 400)
           return json(await api.codexHooks(args.action ?? ''))
         }
+        if (action === 'answer') {
+          const { workflowId, operationId, instance, answers } = args
+          const op = operationId && state.operations.get(operationId)
+          if (!workflowId || !operationId || !instance || !answers || !op || op.workflowId !== workflowId)
+            return json({ error: 'Question unavailable' }, 409)
+          try {
+            const result = await api.answer({ sessionId: op.sessionId, answers, panel: { workflowId, operationId, instance } })
+            if (result.answered) return json({ answered: true })
+          } catch { /* The caller may have answered it or the worker may be gone. */ }
+          return json({ error: 'Question unavailable' }, 409)
+        }
         if (action === 'collaboration') {
           await state.reconcile?.()
+          // A coalesced tool event may reach Studio before the scheduler's
+          // next collection. Read only this flow's live, owned turns. refresh
+          // skips unchanged session cursors and never wakes a cold worker.
+          const flow = currentWorkflow(state, args.workflowId)
+          let changed = false
+          if (flow?.status === 'running') {
+            for (const job of [flow.control, ...flow.tasks]) {
+              if (!job?.operationId || job.status !== 'running') continue
+              const op = state.operations.get(job.operationId)
+              if (op?.workflowId === flow.id && op.taskName === job.worker && state.owned?.has(op.sessionId))
+                changed = refresh(ctx, state, settings, op) || changed
+            }
+          }
+          if (changed) await saveWorkers(settings, state)
           return view(collaboration(state, args.workflowId, ctx))
         }
         if (action === 'board') return view(await boardSnapshot(ctx, state, settings))

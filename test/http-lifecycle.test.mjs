@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import test from 'node:test'
-import { createHandler, handleJsonRpc } from '../lib/http.js'
+import { createHandler, handleJsonRpc } from '../lib/server/http.js'
 
 const TOKEN = 'k'.repeat(32)
 const toolMessage = (name, args) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })

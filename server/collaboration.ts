@@ -1,26 +1,29 @@
+import { panelQuestion } from './questions.js'
+import { projectPath } from './activity.js'
 import type { State, Job, Check, Operation, Receipt, Workflow } from './types.js'
 import type { Host } from './host.js'
-import type { Agent, Scene, SceneEvent } from '../shared/collaboration.js'
+import type { Agent, Scene, SceneEvent, Delivery } from '../shared/collaboration.js'
 import { linkedSession } from './board.js'
 import { tokenTotal } from './routing.js'
 
 // Keep the observation for one attempt separate from the agent's identity.
 // Never serialize a receipt, raw session history or future evidence into a cue.
-const status = (job: Job) => job.pendingQuestion && job.status === 'running' ? 'waiting' : job.status
-const short = (value?: string) => typeof value === 'string' ? value.slice(0, 128) : undefined
+const status = (job: Job) => (job.pendingQuestion && job.status === 'running' ? 'waiting' : job.status)
+const short = (value?: string) => (typeof value === 'string' ? value.slice(0, 128) : undefined)
 
 function checks(items?: Check[]) {
   return items?.slice(-3).map(({ runner, status, counts }) => ({
     runner: short(runner)!,
     status,
     ...(counts && Number.isSafeInteger(counts.pass) && Number.isSafeInteger(counts.tests)
-      ? { passed: counts.pass, total: counts.tests } : {}),
+      ? { passed: counts.pass, total: counts.tests }
+      : {}),
   }))
 }
 
 function observation(ctx: Host, state: State, op: Operation | undefined, endedAt?: number) {
   if (!op) return
-  const elapsed = op.durationMs ?? ((endedAt ?? NaN) - op.startedAt)
+  const elapsed = op.durationMs ?? (endedAt ?? NaN) - op.startedAt
   return {
     sessionId: linkedSession(ctx, state, op) ? op.sessionId : undefined,
     durationMs: Number.isFinite(elapsed) ? Math.max(0, elapsed) : undefined,
@@ -37,26 +40,71 @@ function attention(state: State, job: Job, op?: Operation) {
   if (record?.sessionId !== op.sessionId || record.handedOff) return
   const pending = state.openQuestions?.get(op.sessionId)
   const question = pending?.operationId === op.operationId ? pending : job.pendingQuestion
-  if (question) return { questions: question.questions?.map(q => q.question?.slice(0, 420)).filter(Boolean) }
+  if (question)
+    return { questions: question.questions?.map((q) => q.question?.slice(0, 420)).filter(Boolean) }
+}
+
+function routing(job: Job, fallback = 'execution') {
+  if (
+    job.skippedModels?.length ||
+    /^(No available model for |Model unavailable:|cannot switch )/.test(job.error ?? '')
+  )
+    return job.escalated ? 'complex' : job.type || fallback
+}
+
+// Keep runner observations, untrusted reviewer prose and planner decisions
+// separate. Never carry a superseded review into the next revision.
+function delivery(flow: Workflow, agents: Agent[]): Delivery {
+  const observed: Delivery['observed'] = []
+  for (const [i, a] of agents.entries()) {
+    const task = flow.tasks[i]
+    const files = task?.worktree && task.status === 'completed' ? task.changes?.files : undefined
+    const changes = files?.map((f) => projectPath(f)).filter((f): f is string => !!f)
+    if (a.checks?.length || changes?.length)
+      observed.push({
+        agent: a.name ?? a.role!,
+        checks: a.checks,
+        changes: changes?.slice(0, 12),
+        count: changes?.length,
+      })
+  }
+  const reviews = flow.reviews?.filter((r) => r.revision === flow.revisions) ?? []
+  const summary = (role: string) => {
+    const r = reviews.findLast((item) => item.role === role)
+    if (!r) return
+    const text = r.feedback ?? ''
+    return { verdict: r.verdict, task: r.task, text: text.length > 2400 ? text.slice(0, 2400) + '…' : text }
+  }
+  const decision = summary(flow.planner === 'caller' ? 'caller' : 'review')
+  return {
+    observed,
+    report: summary('independent'),
+    decision: flow.status === 'completed' && decision?.verdict === 'accept' ? decision : undefined,
+  }
 }
 
 function project(ctx: Host, state: State, flow: Workflow): Scene {
   const agents: Agent[] = flow.tasks.map((task) => ({
+    key: 'task:' + task.name,
     name: task.name,
+    route: routing(task),
     type: task.type,
     status: status(task),
     dependsOn: task.dependsOn ?? [],
-    files: task.files?.slice(0, 3).map(path => short(path)!),
+    files: task.files
+      ?.map((path) => projectPath(path))
+      .filter((path): path is string => !!path)
+      .slice(0, 12),
     fileCount: task.files?.length,
     model: short(task.modelUsed?.model),
     checks: ['queued', 'dispatching'].includes(task.status) ? undefined : checks(task.checks),
     attention: attention(state, task),
   }))
   const events: SceneEvent[] = []
-  const add = (at: number | undefined, data: Omit<SceneEvent, "at">) => {
+  const add = (at: number | undefined, data: Omit<SceneEvent, 'at'>) => {
     if (at != null && Number.isFinite(at)) events.push({ at, ...data })
   }
-  add(flow.createdAt, { kind: 'created' })
+  add(flow.createdAt, { id: 'created', kind: 'created' })
   const recorded = new Set()
   function turn(index: number, receipt: Receipt | Job, job?: Job) {
     const id = receipt?.operationId
@@ -65,20 +113,41 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
     if (op && (op.workflowId !== flow.id || (job?.worker && op.taskName !== job.worker))) return
     recorded.add(id)
     const agent = agents[index]
-    const model = short(op?.model?.model ?? (typeof receipt.model === 'object' ? receipt.model?.model : undefined) ?? ('modelUsed' in receipt ? receipt.modelUsed?.model : undefined))
-    const endedAt = op ? op.endedAt : ('endedAt' in receipt ? receipt.endedAt : undefined)
+    const model = short(
+      op?.model?.model ??
+        (typeof receipt.model === 'object' ? receipt.model?.model : undefined) ??
+        ('modelUsed' in receipt ? receipt.modelUsed?.model : undefined),
+    )
+    const endedAt = op ? op.endedAt : 'endedAt' in receipt ? receipt.endedAt : undefined
     const final = op?.status ?? receipt.status
     const current = job?.operationId === id
     const verdict = current && ['blocked', 'failed', 'cancelled'].includes(job.status) ? job.status : final
     const attempt = observation(ctx, state, op, endedAt)
-    add(op?.startedAt, { kind: 'start', index, model, sessionId: attempt?.sessionId })
+    add(op?.startedAt, { id: id + ':start', kind: 'start', index, model, sessionId: attempt?.sessionId })
     const observed = checks(op?.checks ?? (current ? job.checks : undefined))
-    add(endedAt, { kind: 'finish', index, model, status: verdict, checks: observed, attempt })
+    add(endedAt, {
+      id: id + ':finish',
+      kind: 'finish',
+      index,
+      model,
+      status: verdict,
+      checks: observed,
+      attempt,
+    })
     if (agent.role || current) {
+      // Keep superseded review attempts in replay only. Their checks cannot
+      // serve as evidence for a later revision of the same files.
+      const previousReview =
+        !current &&
+        op &&
+        (agent.role === 'independent' || agent.role === 'review') &&
+        !op.taskName.endsWith('_' + flow.revisions)
       if (current && ['queued', 'dispatching'].includes(job.status)) return
       agent.attempt = attempt
+      agent.activities = !previousReview && op && !op.handedOff ? op.activities?.slice(-12) : undefined
+      agent.prompt = current && op ? panelQuestion(ctx, state, op) : undefined
       agent.attention = current ? attention(state, job, op) : undefined
-      if (agent.attention?.questions) agent.status = 'waiting'
+      if (agent.prompt || agent.attention?.questions) agent.status = 'waiting'
       agent.model = model ?? agent.model
       if (agent.role && !agent.attention?.questions) agent.status = current ? status(job) : final
       if (current && !endedAt && op && !op.handedOff) {
@@ -92,8 +161,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
         }
         agent.activity = activities[op.logs?.at(-1)?.event ?? '']
       }
-      if (observed && (agent.role || (current && !['queued', 'dispatching'].includes(job.status))))
-        agent.checks = observed
+      if (observed && !previousReview) agent.checks = observed
     }
   }
   flow.tasks.forEach((task, index) => {
@@ -107,7 +175,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
   function roleIndex(role: string) {
     if (!roles.has(role)) {
       roles.set(role, agents.length)
-      agents.push({ role, status: 'unknown' })
+      agents.push({ key: 'role:' + role, role, status: 'unknown' })
     }
     return roles.get(role)!
   }
@@ -124,9 +192,10 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
     for (const attempt of job.history ?? []) turn(index, attempt, job)
     turn(index, job, job)
     const agent = agents[index]
-    agent.status = agent.attention?.questions ? 'waiting' : status(job)
+    agent.route = routing(job, 'planning')
+    agent.status = agent.prompt || agent.attention?.questions ? 'waiting' : status(job)
     if (!job.operationId || ['queued', 'dispatching'].includes(job.status)) {
-      agent.checks = agent.attempt = agent.activity = undefined
+      agent.checks = agent.attempt = agent.activity = agent.activities = agent.prompt = undefined
       agent.attention = attention(state, job)
     }
     agents[index].model = short(job.modelUsed?.model) ?? agents[index].model
@@ -134,17 +203,19 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
 
   // An independent recommendation is not the caller's decision. In particular,
   // a caller revision may reference the prior review operation, not its author.
-  for (const review of flow.reviews ?? []) {
+  for (const [i, review] of (flow.reviews ?? []).entries()) {
     const { at, task, role, revision, verdict } = review
     const index = role === 'caller' ? undefined : roleIndex(role)
-    const kind = verdict === 'revise' && (role === 'independent' || !(flow.revisions > revision))
-      ? 'suggest' : verdict
-    add(at, { kind, index, role, task })
+    const kind =
+      verdict === 'revise' && (role === 'independent' || !(flow.revisions > revision)) ? 'suggest' : verdict
+    add(at, { id: 'review:' + i, kind, index, role, task })
   }
   events.sort((a, b) => a.at - b.at)
   return {
     workflowId: flow.id,
-    status: flow.status === 'running' && agents.some(a => a.status === 'waiting') ? 'waiting' : flow.status,
+    project: agents.some((a) => a.route) ? flow.cwd : undefined,
+    delivery: delivery(flow, agents),
+    status: flow.status === 'running' && agents.some((a) => a.status === 'waiting') ? 'waiting' : flow.status,
     stage: flow.stage,
     batch: flow.orchestrated === false,
     caller: flow.orchestrated && flow.planner === 'caller',
@@ -153,15 +224,21 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
   }
 }
 
+export function currentWorkflow(state: State, workflowId?: string) {
+  if (workflowId != null) return state.workflows.get(workflowId)
+  const flows = [...state.workflows.values()]
+  return flows.findLast((f) => f.status === 'running') ?? flows.at(-1)
+}
+
 export function collaboration(state: State, workflowId: string | undefined, ctx: Host) {
   const flows = [...state.workflows.values()].reverse()
-  const flow = workflowId == null
-    ? flows.find((f) => f.status === 'running') ?? flows[0]
-    : state.workflows.get(workflowId)
+  const flow = currentWorkflow(state, workflowId)
   return {
     items: flows.map((f) => ({
-      workflowId: f.id, createdAt: f.createdAt, status: f.status,
-      goal: short(f.goal === 'Batch' ? f.tasks.map(j => j.name).join(' · ') : f.goal),
+      workflowId: f.id,
+      createdAt: f.createdAt,
+      status: f.status,
+      goal: short(f.goal === 'Batch' ? f.tasks.map((j) => j.name).join(' · ') : f.goal),
     })),
     space: flow && project(ctx, state, flow),
   }

@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createApi, handleJsonRpc } from '../lib/index.js'
-import { dashboardRoute } from '../lib/dashboard.js'
-import { boardSnapshot } from '../lib/board.js'
-import { resolveSettings } from '../lib/settings.js'
-import { onSessionEvent } from '../lib/tracking.js'
+import { createApi, handleJsonRpc } from '../lib/server/index.js'
+import { dashboardRoute } from '../lib/server/dashboard.js'
+import { boardSnapshot } from '../lib/server/board.js'
+import { resolveSettings } from '../lib/server/settings.js'
+import { onSessionEvent } from '../lib/server/tracking.js'
 
 function host() {
   let handler
@@ -81,7 +81,7 @@ test('question handling and assistant reads end with the dispatched turn', async
 
 test('retired CLI tools have no module, API, panel or MCP entry point', async () => {
   const { ctx, api } = host()
-  const bridge = await import('../lib/index.js')
+  const bridge = await import('../lib/server/index.js')
   for (const key of ['runCodex', 'runClaude', 'enterChain', 'leaveChain', 'ambientDepth'])
     assert.equal(key in bridge, false)
   for (const key of ['reverse', 'disposeReverse', 'dispatchCodex', 'dispatchClaude'])

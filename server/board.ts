@@ -20,7 +20,7 @@ type WorkerCard = {
   budgetExceeded?: boolean
 }
 import { MAX_PERSISTED_WORKERS } from './constants.js'
-import { questionOperation } from './questions.js'
+import { panelQuestion, questionOperation } from './questions.js'
 import { saveWorkers } from './registry.js'
 import { safeTitle } from './sessions.js'
 import { describe, refresh } from './tracking.js'
@@ -46,10 +46,17 @@ export function currentReview(flow: Pick<Workflow,'reviews'|'status'|'revisions'
 
 const chain = (tasks: Pick<Job, "name" | "status" | "pendingQuestion">[]) => tasks.map(({ name, status, pendingQuestion }) => ({ name, status: pendingQuestion ? 'waiting' : status }))
 
-function workflowCard(flow: Workflow) {
+function workflowCard(flow: Workflow, state: State, ctx: Host) {
   const tasks = flow.tasks
   const jobs = [flow.control, ...tasks].filter(job => job != null)
-  const pending = jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
+  // The session can open a waiter before the scheduler updates the job.
+  // Only offer the answer shortcut for an instance this panel can submit.
+  const answerable = flow.status === 'running' && jobs.find(job => {
+    if (!job.operationId || job.status !== 'running') return false
+    const op = state.operations.get(job.operationId)
+    return op?.workflowId === flow.id && op.taskName === job.worker && panelQuestion(ctx, state, op)
+  })
+  const pending = answerable || jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
   const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
   const current = pending ?? jobs.find((job) => ['running', 'dispatching', 'accepted'].includes(job.status))
   const status = flow.status === 'running' && pending ? 'waiting' : flow.status
@@ -77,6 +84,9 @@ function workflowCard(flow: Workflow) {
     total: tasks.length,
     done: tasks.filter((job) => job.status === 'completed').length,
     focus: focus === flow.control ? undefined : focus?.name,
+    waitingKey: answerable ? (answerable === flow.control
+      ? 'role:' + (/^bridge_(plan|replan|independent|review)_/.exec(answerable.name)?.[1] ?? flow.stage)
+      : 'task:' + answerable.name) : undefined,
     issue:
       lane === 'blocked'
         ? excerpt(pending?.pendingQuestion?.questions?.[0]?.question || flow.error || problem?.error)
@@ -211,6 +221,6 @@ export async function boardSnapshot(ctx: Host, state: State, settings: Settings)
   history.sort((a, b) => b.createdAt - a.createdAt)
   return {
     workers: active.concat(history.slice(0, MAX_PERSISTED_WORKERS)),
-    workflows: [...state.workflows.values()].reverse().map(workflowCard),
+    workflows: [...state.workflows.values()].reverse().map(flow => workflowCard(flow, state, ctx)),
   }
 }

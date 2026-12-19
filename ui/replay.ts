@@ -1,3 +1,4 @@
+import { affected } from '../shared/dependencies.ts'
 import type { Agent, Scene, SceneEvent as Event } from '../shared/collaboration.js'
 
 export type Frame = {
@@ -14,14 +15,21 @@ export type Cue = Frame & { color: string; label?: string }
 export const hub = -1
 const review = (a: Agent) => a.role === 'review' || a.role === 'independent'
 
-function apply(agents: Agent[], event: Event) {
+// Review stages are invalidated by any revision, including a leaf task.
+// Only include roles that are actually present in this workflow.
+export function revisionImpact(agents: Agent[], task: string, batch?: boolean) {
+  const dirty = affected(agents, task)
+  const ids = new Set<number>()
+  agents.forEach((a, i) => {
+    if (a.role ? !batch && review(a) : a.name && dirty.has(a.name)) ids.add(i)
+  })
+  return ids
+}
+
+function apply(agents: Agent[], event: Event, batch?: boolean) {
   if (event.kind === 'revise') {
-    const dirty = new Set([event.task])
-    for (let n = 0; n !== dirty.size;) {
-      n = dirty.size
-      for (const a of agents) if (a.dependsOn?.some(dep => dirty.has(dep))) dirty.add(a.name)
-    }
-    for (const a of agents) if (dirty.has(a.name) || review(a)) {
+    for (const i of revisionImpact(agents, event.task ?? '', batch)) {
+      const a = agents[i]
       a.status = review(a) ? 'pending' : 'queued'
       a.checks = undefined
       a.attempt = undefined
@@ -41,9 +49,9 @@ export function position(space: Scene, cursor?: number): Agent[] {
   if (cursor == null) return space.agents
   const agents = space.agents.map(a => ({
     ...a, status: 'pending', checks: undefined, model: undefined, activity: undefined,
-    attempt: undefined, attention: undefined,
+    attempt: undefined, attention: undefined, activities: undefined, prompt: undefined, route: undefined,
   }))
-  for (let i = 0; i <= cursor; i++) apply(agents, space.events[i])
+  for (let i = 0; i <= cursor; i++) apply(agents, space.events[i], space.batch)
   return agents
 }
 
@@ -102,7 +110,7 @@ export function timeline(space: Scene) {
     const prev = space.events[i - 1]
     const retry = prev?.kind === 'revise' && event.kind === 'start' && prev.task === agents[event.index ?? hub]?.name
     const paths = retry ? [] : routes(agents, event)
-    apply(agents, event)
+    apply(agents, event, space.batch)
     const verdict = approval(space, event, i)
     const awaiting = space.caller && event.role === 'independent' && (verdict === 'recommend' || event.kind === 'suggest')
     const hubState = verdict === 'accept' ? 'completed' : awaiting ? 'awaiting_review' : 'running'

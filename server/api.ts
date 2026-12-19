@@ -12,7 +12,7 @@ import { MAX_BLOCKING_SECONDS, MAX_WAIT_SECONDS } from './constants.js'
 import { takeDispatchSlot } from './guards.js'
 import { beginOperation, finishOperation, operationReport } from './operations.js'
 import { withAssumptionPolicy } from './policy.js'
-import { askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
+import { panelQuestion, consumeQuestion, validAnswers, askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
 import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, isHostContext, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
 import { scopeTools, releaseTools } from './context.js'
@@ -229,7 +229,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
     state.owned.add(sessionId)
     state.workers.set(record.taskName, record)
     markDispatched(sessionId, before)
-    attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId))
+    attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId), ctx)
     const rollback = (status = 'rejected') => {
       releaseTools(state, operation)
       releaseQuestions(state, operation)
@@ -593,7 +593,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
           let op = resolved?.record?.operationId ? state.operations.get(resolved.record.operationId) : undefined
           if (op && refresh(ctx, state, settings, op)) await saveWorkers(settings, state)
           if (op && !op.endedAt && !op.queued && resolved?.record?.status !== 'closed')
-            attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId))
+            attachQuestionAnswerer(state, ctx.get('agents')?.get?.(sessionId), ctx)
           while (op && pendingFallbacks.has(op)) {
             await pendingFallbacks.get(op)
             op = resolved?.record?.operationId ? state.operations.get(resolved.record.operationId) : undefined
@@ -650,12 +650,22 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
     },
 
-    async answer({ worker, sessionId, answers }: { worker?: string; sessionId?: string; answers: Answer[] }) {
+    async answer({ worker, sessionId, answers, panel }: {
+      worker?: string; sessionId?: string; answers: Answer[]
+      panel?: { workflowId: string; operationId: string; instance: string }
+    }) {
       const target = worker === undefined ? sessionId : (resolveWorker(state, worker)?.sessionId ?? worker)
       if (typeof target !== 'string' || target === '') throw new Error('name a worker or a sessionId')
       requireOwned(target)
       const op = questionOperation(state, target)
       if (!op || refresh(ctx, state, settings, op) || op.queued) throw new Error('No active Bridge question for this worker')
+      // Keep this compare-and-set synchronous with both MCP and panel submissions.
+      if (panel) {
+        const prompt = panelQuestion(ctx, state, op)
+        if (!prompt || op.workflowId !== panel.workflowId || op.operationId !== panel.operationId ||
+            panel.instance !== prompt.instance || !validAnswers(prompt, answers)) throw new Error('Question changed')
+        answers = answers.map(({ id, selected, custom }) => ({ id, selected, ...(custom && { custom }) }))
+      }
       const open = state.openQuestions?.get(target)
       if (open !== undefined) {
         /* The tool call is still blocked, so hand the batch straight to its waiter. */
@@ -674,6 +684,10 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         throw new Error('the question service is unavailable')
       }
       const accepted = service.answer(agent, asked.callId, { answers })
+      if (accepted === true) {
+        consumeQuestion(op, asked)
+        state.panelEvents?.touch()
+      }
       return { answered: accepted === true, callId: asked.callId, sessionId: target }
     },
 

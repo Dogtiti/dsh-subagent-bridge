@@ -1,17 +1,28 @@
+import { randomUUID } from 'node:crypto'
+import type { Answer } from './api.js'
+import type { Prompt } from '../shared/collaboration.js'
 import type { State, Operation, Waiter } from './types.js'
 import type { Host, Agent, Session, Question, QuestionRequest } from './host.js'
 import { resolveWorker } from './registry.js'
-const questionCache = new WeakMap<Session, { seq: number; id?: string; value: ReturnType<typeof readQuestion> }>()
+const questionCache = new WeakMap<
+  Session,
+  { seq: number; id?: string; value: ReturnType<typeof readQuestion> }
+>()
 
 export function questionOperation(state: State, sessionId: string) {
   if (state.disposed || !state.owned?.has(sessionId)) return
-  const record = [...state.workers.values()].find(w => w.sessionId === sessionId)
+  const record = [...state.workers.values()].find((w) => w.sessionId === sessionId)
   if (record?.status !== 'open' || record.handedOff) return
   const owner = state.openQuestions?.get(sessionId)?.operationId
   // An accepted queue entry can be newer than the turn asking the question.
-  return [...state.operations.values()].findLast(op =>
-    op.sessionId === sessionId && (!owner || owner === op.operationId) && !op.endedAt && !op.queued &&
-    ['accepted', 'dispatching'].includes(op.status))
+  return [...state.operations.values()].findLast(
+    (op) =>
+      op.sessionId === sessionId &&
+      (!owner || owner === op.operationId) &&
+      !op.endedAt &&
+      !op.queued &&
+      ['accepted', 'dispatching'].includes(op.status),
+  )
 }
 
 export function releaseQuestions(state: State, op: Operation) {
@@ -24,7 +35,12 @@ export function releaseQuestions(state: State, op: Operation) {
   state.questionAnswerers?.delete(op.sessionId)
 }
 
-export function attachQuestionAnswerer(state: State, agent: Agent | undefined) {
+// A waiter can settle before DSH appends tool/result. Don't expose the same
+// call a second time through the continued-session compatibility path.
+const consumed = new WeakMap<Operation, number>()
+const sequence = new WeakMap<object, number>()
+
+export function attachQuestionAnswerer(state: State, agent: Agent | undefined, ctx: Host) {
   if (state.disposed || agent?.ctx === undefined || typeof agent.ctx.on !== 'function') return
   state.openQuestions ??= new Map()
   state.questionAnswerers ??= new Map()
@@ -35,31 +51,42 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined) {
     const op = questionOperation(state, sessionId)
     if (!questions.length || !op || state.openQuestions.has(sessionId)) return next()
     return new Promise((resolve, reject) => {
+      const retire = () => {
+        if (state.openQuestions.get(sessionId) !== waiter) return false
+        state.openQuestions.delete(sessionId)
+        waiter.cleanup()
+        // Session disposal may race cancellation. A missing log must not
+        // strand the waterfall or expose the retired question again.
+        let seq = Infinity
+        try {
+          seq = ctx.get('sessions')?.get?.(sessionId)?.snapshotEvents().at(-1)?.seq ?? Infinity
+        } catch {}
+        consumed.set(op, seq)
+        state.panelEvents?.touch()
+        return true
+      }
       const waiter: Waiter = {
-        cleanup() { signal?.removeEventListener?.("abort", onAbort) },
+        instance: randomUUID(),
+        cleanup() {
+          signal?.removeEventListener?.('abort', onAbort)
+        },
         operationId: op.operationId,
         questions,
         settle(answer) {
-          state.openQuestions.delete(sessionId)
-          state.panelEvents?.touch()
-          waiter.cleanup()
-          resolve(answer)
+          if (retire()) resolve(answer)
         },
         fail(error) {
-          state.openQuestions.delete(sessionId)
-          state.panelEvents?.touch()
-          waiter.cleanup()
-          reject(error)
+          if (retire()) reject(error)
         },
       }
       const signal = request?.signal
       const onAbort = () => waiter.fail(new Error('the question was withdrawn'))
+      state.openQuestions.set(sessionId, waiter)
       if (signal?.aborted === true) {
         waiter.fail(new Error('the question was withdrawn'))
         return
       }
       signal?.addEventListener?.('abort', onAbort)
-      state.openQuestions.set(sessionId, waiter)
       state.panelEvents?.touch()
     })
   }
@@ -117,36 +144,49 @@ export function pendingQuestion(ctx: Host, sessionId: string, state?: State) {
   const session = ctx.get('sessions')?.get?.(sessionId)
   if (session === undefined || session === null) return undefined
   const cached = questionCache.get(session)
-  if (cached && cached.id === op?.operationId && session.seq != null && cached.seq === session.seq) return cached.value
-  const value = readQuestion(session, op?.readFrom ?? op?.seqStart)
-  questionCache.set(session, { seq: session.seq, id: op?.operationId, value })
+  let value
+  if (cached && cached.id === op?.operationId && session.seq != null && cached.seq === session.seq)
+    value = cached.value
+  else {
+    value = readQuestion(session, op?.readFrom ?? op?.seqStart)
+    questionCache.set(session, { seq: session.seq, id: op?.operationId, value })
+  }
+  if (value && op && (sequence.get(value) ?? -1) <= (consumed.get(op) ?? -1)) return
   return value
 }
 
 function readQuestion(session: Session, floor?: number) {
   const settled = new Set()
-  let waiting
+  let waiting,
+    seq = -1
   for (const event of session.snapshotEvents()) {
     if (floor != null && event.seq <= floor) continue
-    if (event.type === 'tool/result' && typeof event.data?.callId === 'string') settled.add(event.data.callId)
-    if (event.type === 'tool/call' && event.data?.name === 'ask_user_question') waiting = event.data
+    const id = event.data?.message?.toolCallId ?? event.data?.callId
+    if (event.type === 'tool/result' && id) settled.add(id)
+    if (event.type === 'tool/call' && event.data?.name === 'ask_user_question' && id) {
+      waiting = event.data
+      seq = event.seq
+      settled.delete(id)
+    }
   }
-  if (waiting === undefined || settled.has(waiting.callId)) return undefined
+  if (!waiting?.callId || settled.has(waiting.callId)) return undefined
   let parsed
   try {
-    parsed = JSON.parse(typeof waiting.arguments === 'string' ? waiting.arguments : '{}')
+    parsed = typeof waiting.arguments === 'string' ? JSON.parse(waiting.arguments) : waiting.arguments
   } catch {
     return undefined
   }
-  const questions: (Question & { multi_select?: boolean })[] = Array.isArray(parsed?.questions) ? parsed.questions : []
+  const questions: (Question & { multi_select?: boolean })[] = Array.isArray(parsed?.questions)
+    ? parsed.questions
+    : []
   if (questions.length === 0) return undefined
-  return {
+  const pending = {
     callId: String(waiting.callId),
     questions: questions.map((question) => ({
       id: String(question?.id ?? ''),
       question: String(question?.question ?? ''),
       ...(typeof question?.header === 'string' ? { header: question.header } : {}),
-      ...(question?.multi_select === true ? { multiSelect: true } : {}),
+      ...(question?.multi_select === true || question?.multiSelect === true ? { multiSelect: true } : {}),
       ...(Array.isArray(question?.options)
         ? {
             options: question.options.map((option) => ({
@@ -157,14 +197,83 @@ function readQuestion(session: Session, floor?: number) {
         : {}),
     })),
   }
+  sequence.set(pending, seq)
+  return pending
 }
 
-/**
- * Sequence number of the first message the caller itself delivered after `sinceSeq`.
- * With steer the reply shares the running turn, so "the last assistant text of the turn"
- * can be a step of the original task; anchoring on our own message keeps it exact.
- * @param ctx - Host context.
- * @param sessionId - session to read.
- * @param sinceSeq - sequence captured before the prompt was delivered.
- * @returns the sequence, or the original value when nothing matches.
- */
+export function consumeQuestion(op: Operation, question: object) {
+  const seq = sequence.get(question)
+  if (seq != null) consumed.set(op, seq)
+}
+
+export function panelQuestion(ctx: Host, state: State, op: Operation): Prompt | undefined {
+  const flow = op.workflowId && state.workflows.get(op.workflowId)
+  const { sessionId, operationId } = op
+  const worker = state.workers?.get(op.taskName)
+  if (
+    !flow ||
+    flow.status !== 'running' ||
+    op.status !== 'accepted' ||
+    op.cancelRequested ||
+    op.handedOff ||
+    ![flow.control, ...flow.tasks].some(
+      (job) => job?.operationId === operationId && job.status === 'running' && job.worker === op.taskName,
+    ) ||
+    worker?.sessionId !== sessionId ||
+    worker.operationId !== operationId ||
+    (worker.workflowId != null && worker.workflowId !== flow.id) ||
+    questionOperation(state, sessionId) !== op
+  )
+    return
+  const pending = pendingQuestion(ctx, sessionId, state)
+  if (!pending) return
+  const open = state.openQuestions.get(sessionId)
+  const seq = sequence.get(pending)
+  if (open ? !open.instance : seq == null || !ctx.get('userQuestions') || !ctx.get('agents')?.get(sessionId))
+    return
+  const { questions } = pending
+  // Never truncate choices or map duplicate ids. An unsupported batch stays read-only.
+  if (
+    !questions.length ||
+    questions.length > 12 ||
+    new Set(questions.map((q) => q.id)).size !== questions.length ||
+    questions.some(
+      (q) =>
+        !q.id ||
+        !q.question ||
+        q.id.length > 128 ||
+        q.question.length > 2048 ||
+        (q.options &&
+          (q.options.length > 32 ||
+            q.options.some((o) => !o.label || o.label.length > 256 || (o.description?.length ?? 0) > 512) ||
+            new Set(q.options.map((o) => o.label)).size !== q.options.length)),
+    ) ||
+    JSON.stringify(questions).length > 16384
+  )
+    return
+  return { operationId, instance: open?.instance ?? 'call:' + seq, questions }
+}
+
+export function validAnswers(prompt: Prompt, answers: Answer[]) {
+  return (
+    Array.isArray(answers) &&
+    answers.length === prompt.questions.length &&
+    prompt.questions.every((q) => {
+      const a = answers.find((item) => item?.id === q.id)
+      if (
+        !a ||
+        !Array.isArray(a.selected) ||
+        (a.custom !== undefined &&
+          (typeof a.custom !== 'string' || !a.custom.trim() || a.custom.length > 2048))
+      )
+        return false
+      const count = a.selected.length + (a.custom ? 1 : 0)
+      return (
+        count > 0 &&
+        (q.multiSelect || count === 1) &&
+        new Set(a.selected).size === a.selected.length &&
+        a.selected.every((v) => q.options?.some((o) => o.label === v))
+      )
+    })
+  )
+}

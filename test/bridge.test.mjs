@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createApi, createBridgeServer, handleJsonRpc, pendingQuestion, saveWorkers, sumUsage, operationReport } from '../lib/index.js'
+import { createApi, createBridgeServer, handleJsonRpc, pendingQuestion, saveWorkers, sumUsage, operationReport } from '../lib/server/index.js'
 
 const SESSION_ID = 'session-test'
 const TOKEN = 'k'.repeat(32)
@@ -732,7 +732,7 @@ test('the worker registry survives a restart', async () => {
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { loadWorkers, saveWorkers } = await import('../lib/index.js')
+  const { loadWorkers, saveWorkers } = await import('../lib/server/index.js')
 
   const dir = await mkdtemp(join(tmpdir(), 'bridge-registry-'))
   const settings = { workersFile: join(dir, 'workers.json') }
@@ -774,7 +774,7 @@ test('the persisted registry drops the oldest closed workers first', async () =>
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { loadWorkers, saveWorkers } = await import('../lib/index.js')
+  const { loadWorkers, saveWorkers } = await import('../lib/server/index.js')
 
   const dir = await mkdtemp(join(tmpdir(), 'bridge-prune-'))
   const settings = { workersFile: join(dir, 'workers.json') }
