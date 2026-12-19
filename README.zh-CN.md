@@ -7,9 +7,7 @@
 
 [English](README.md)
 
-[![协作空间示例。两个模型并行开发搜索功能，独立审查退回界面任务，修改后通过验收。](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-zh.webp)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
-
-[观看高清录屏（17.5 秒，MP4）](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
+![协作空间示例。两个模型并行开发搜索功能，独立审查退回界面任务，修改后通过验收。](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-zh.webp)
 
 **[正式版 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** 在 DSH 左侧栏新增了**协作空间**。在这里可以回放多模型协作、查看任务结果、分配模型和跟踪用量。[升级说明](#升级说明)
 

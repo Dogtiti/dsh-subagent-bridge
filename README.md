@@ -7,9 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-[![Collaboration replay. Two models build search in parallel. An independent reviewer sends the UI back for changes before final approval.](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-en.webp)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-en.mp4)
-
-[Watch the HD recording (17.5 s, MP4)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-en.mp4)
+![Collaboration replay. Two models build search in parallel. An independent reviewer sends the UI back for changes before final approval.](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-en.webp)
 
 **[Version 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** adds **Collaboration** to the DSH sidebar. Replay handoffs, review task results, assign models and track usage. [Upgrade notes](#upgrade-notes)
 
