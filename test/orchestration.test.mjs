@@ -111,6 +111,21 @@ const job = (name, deps = []) => ({
   acceptance: 'tests pass',
 })
 
+test('dsh_task includes the final answer and usage after a memory plugin injects context', async (t) => {
+  const h = await fixture(t)
+  h.service.reply = ({ sessionId }) => {
+    h.emit(h.sessions.get(sessionId), 'user/message', {
+      role: 'user', source: { kind: 'engramory', speaker: { role: 'none' } },
+    })
+    return 'memory-aware reply'
+  }
+  const result = await h.api.task({ prompt: 'check' })
+  assert.equal(result.status, 'completed')
+  assert.equal(result.text, 'memory-aware reply')
+  assert.equal(result.usage.totalTokens, 10)
+  assert.equal(result.seqEnd, h.sessions.get(result.sessionId).seq)
+})
+
 test('immutable results, bounded token windows and cold replay without an extra wait', async (t) => {
   const h = await fixture(t)
   const first = await h.api.task({ prompt: 'one' })
