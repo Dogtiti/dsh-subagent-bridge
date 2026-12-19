@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 
-import { createApi } from '../src/api.js'
-import { loadWorkers, saveWorkers } from '../src/registry.js'
+import { createApi } from '../lib/api.js'
+import { loadWorkers, saveWorkers } from '../lib/registry.js'
 
 async function host(t, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'bridge-reliability-'))

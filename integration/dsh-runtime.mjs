@@ -10,12 +10,12 @@ import { pathToFileURL } from 'node:url'
 
 const rootPath = resolve(process.env.BRIDGE_PACKAGE ?? '.')
 const manifest = JSON.parse(await readFile(join(rootPath, 'package.json'), 'utf8'))
-const sources = manifest.files.find(pattern => pattern.startsWith('src')).split('/')[0]
-const plugin = file => import(pathToFileURL(join(rootPath, file.replace(/^src\//, sources + '/'))))
-const { createApi, createBridgeServer } = await plugin('index.js')
-const { resolveSettings } = await plugin('src/settings.js')
-const { codexHooks } = await plugin('src/codex-hooks.js')
-const { onSessionEvent } = await plugin('src/tracking.js')
+const modules = manifest.files.find(pattern => pattern.endsWith('/**/*.js')).split('/')[0]
+const plugin = file => import(pathToFileURL(join(rootPath, modules, file)))
+const { createApi, createBridgeServer } = await import(pathToFileURL(join(rootPath, manifest.exports['.'])))
+const { resolveSettings } = await plugin('settings.js')
+const { codexHooks } = await plugin('codex-hooks.js')
+const { onSessionEvent } = await plugin('tracking.js')
 
 const version = process.env.DSH_VERSION
 const legacy = version.startsWith('0.2.')
@@ -237,7 +237,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
 
 test('Cordis requires explicit desktop authentication without blocking legacy routes', async t => {
   const { Context, Service } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
-  const { registerDashboard } = await plugin('src/dashboard.js')
+  const { registerDashboard } = await plugin('dashboard.js')
   const ctx = new Context()
   let route
   class Connection extends Service {

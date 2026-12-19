@@ -7,3 +7,4 @@ output/test-node22.txt
 output/dsh-subagent-bridge-*.tgz
 
 /dist/
+/lib/

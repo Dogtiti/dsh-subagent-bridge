@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { handleJsonRpc } from '../index.js'
-import { applyModelSpec } from '../src/sessions.js'
-import { PACKAGE_VERSION } from '../src/constants.js'
+import { handleJsonRpc } from '../lib/index.js'
+import { applyModelSpec } from '../lib/sessions.js'
+import { PACKAGE_VERSION } from '../lib/constants.js'
 
 // Required fields carry a bang. Keep the baseline independent of TOOLS.
 const contract = {

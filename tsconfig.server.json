@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "noEmitOnError": true,
+    "rootDir": "server",
+    "outDir": "lib",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["server"]
+}

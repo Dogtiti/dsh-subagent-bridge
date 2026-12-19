@@ -5,8 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
-import { resolveSettings } from '../src/settings.js'
-import { codexHooks } from '../src/codex-hooks.js'
+import { resolveSettings } from '../lib/settings.js'
+import { codexHooks } from '../lib/codex-hooks.js'
 
 async function listHooks(home) {
   const child = spawn('codex', ['app-server', '--stdio'], {

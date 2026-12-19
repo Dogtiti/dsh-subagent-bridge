@@ -7,9 +7,8 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(process.env.BRIDGE_PACKAGE ?? '.')
-const plugin = await import(pathToFileURL(join(root, 'index.js')))
-const { apply } = plugin
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+const { apply, ...plugin } = await import(pathToFileURL(join(root, manifest.exports['.'])))
 const buildId = manifest.bridgeBuildId ?? 'bridge-source'
 
 if (process.env.BRIDGE_PACKAGE) {
@@ -21,9 +20,21 @@ if (process.env.BRIDGE_PACKAGE) {
     assert.deepEqual(manifest.dependencies ?? {}, {})
     assert.equal(manifest.devDependencies, undefined)
     assert.equal(manifest.scripts, undefined)
-    const modules = manifest.files.find(path => path.startsWith('src-' + source.version + '-'))
+    const modules = manifest.files.find(path => path.startsWith('server-' + source.version + '-'))
     assert.match(modules, /-[0-9a-f]{12}\/\*\*\/\*\.js$/)
+    assert.equal(manifest.exports['.'], './index.js')
     assert.equal(manifest.exports['./client'], './client.js')
+    const files = await readdir(root, { recursive: true })
+    assert.ok(!files.some(f => /^(server|lib|dist|node_modules|ui|shared)\/|\.(tsx?|map)$/.test(f)))
+    const dir = modules.split('/')[0]
+    // Every executable TS module ships as JavaScript, with no build-time loader.
+    const sources = await readdir(new URL('../server/', import.meta.url))
+    const expected = sources.filter(f => f.endsWith('.ts') && !f.endsWith('.d.ts'))
+      .map(f => dir + '/' + f.replace(/\.ts$/, '.js'))
+    assert.deepEqual(files.filter(f => f.startsWith(dir + '/')).sort(), expected.sort())
+    assert.match(await readFile(join(root, 'ORCHESTRATION.md'), 'utf8'), new RegExp(dir + '/prompts\\.js'))
+    const entry = await import(pathToFileURL(join(root, dir, 'index.js')))
+    assert.equal(entry.apply, apply)
     const client = await readFile(join(root, 'client.js'), 'utf8')
     assert.match(buildId, /^[0-9a-f]{12}$/)
     assert.ok(modules.includes('-' + buildId + '/'))
@@ -80,7 +91,7 @@ test('the running build stays pinned when another build replaces the same RC on 
   const { dir } = await fixture(t)
   const src = await mkdtemp(join(dir, 'src-'))
   const path = join(src, 'constants.mjs')
-  const constants = await readFile(new URL('../src/constants.js', import.meta.url), 'utf8')
+  const constants = await readFile(new URL('../lib/constants.js', import.meta.url), 'utf8')
   await writeFile(path, constants.replaceAll('bridge-source', 'aaaaaaaaaaaa'))
   const replace = bridgeBuildId => writeFile(join(dir, 'package.json'), JSON.stringify({ version: manifest.version, bridgeBuildId }))
   await replace('aaaaaaaaaaaa')

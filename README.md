@@ -315,9 +315,10 @@ Run `npm run pack:release` to create the archive in `output/`. Each build stamps
 
 After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
 
+Use Node.js 22.18+ or 24 for development. Some tests import TypeScript modules directly. `npm run build` type-checks the server and UI in strict mode, compiles the server to ESM and bundles Studio with Vite. Both `npm test` and `npm run pack:release` run this build first. DSH loads the compiled JavaScript, so users need no compiler.
+
 ```bash
 npm ci --ignore-scripts
-npm run build
 npm test
 npm run test:studio
 npm run test:compat
@@ -334,26 +335,14 @@ Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) 
 
 GitHub Actions runs `tests (22)` and `tests (24)` on pull requests, pushes to `main` and `v*` tags. Both jobs test the extracted package. Node 24 also runs the DSH compatibility suite. To check a proposed tag locally, run `RELEASE_TAG=vX.Y.Z npm run pack:release` with the version in `package.json`. CI checks the tag and archive before manual publication. It never publishes to npm.
 
-```
-index.js              wiring: apply() + re-exports
-src/constants.js      versions, limits, policy text
-src/utils.js          JSON-RPC helpers, argument validation, sleep
-src/settings.js       defaults and config resolution
-src/tools.js          tool schemas
-src/policy.js         the standing instruction
-src/questions.js      ask_user_question takeover and reporting
-src/sessions.js       session reads, waits, model and workspace placement
-src/guards.js         dispatch rate limits
-src/registry.js       worker registry persistence and capacity
-src/workflows.js      dependencies, ownership, revisions and review
-src/routing.js        project settings, model candidates and costs
-src/tracking.js       operation boundaries and usage
-src/worktrees.js      isolated Git changes
-src/checks.js         observed test and build outcomes
-src/codex-hooks.js    Codex hook configuration
-ui/                   React, TypeScript, shadcn/ui and scoped Tailwind CSS
-src/http.js           loopback server, JSON-RPC, tool dispatch
-src/api.js            the bridge API the tools call
+```text
+server/index.ts     DSH plugin entry and lifecycle
+server/             MCP, orchestration, sessions, routing and Codex hooks
+ui/                 React components, canvas, timeline and synchronization
+shared/             TypeScript contracts shared by the server and Studio
+integration/        Build, packaging and compatibility checks
+lib/                Compiled server (generated)
+dist/client.js      Studio client (generated)
 ```
 
 Tests cover the MCP contract, concurrent dispatch, questions, manual takeover, routing, cancellation, recovery, upgrades and port conflicts.

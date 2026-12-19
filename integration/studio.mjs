@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
-import { example } from '../ui/example.js'
+import { example } from '../ui/example.ts'
 
 const { STUDIO_SHOTS, DSH_REACT_DIR, BRIDGE_PACKAGE } = process.env
 const client = BRIDGE_PACKAGE ? join(BRIDGE_PACKAGE, 'client.js') : 'dist/client.js'

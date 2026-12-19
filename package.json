@@ -19,15 +19,14 @@
     "url": "https://github.com/Dogtiti/dsh-subagent-bridge"
   },
   "exports": {
-    ".": "./index.js",
+    ".": "./lib/index.js",
     "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
     "dist/client.js",
-    "src/**/*.js",
+    "lib/**/*.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -43,9 +42,10 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "node integration/build.mjs",
     "pack:release": "node integration/pack.mjs",
     "verify:install": "node integration/verify-install.mjs",
+    "pretest": "npm run build",
     "test": "node --test \"test/*.test.mjs\"",
     "test:studio": "node integration/studio.mjs",
     "test:compat": "node integration/runtime-matrix.mjs",
@@ -72,6 +72,7 @@
     "@base-ui/react": "1.10.0",
     "@floating-ui/dom": "1.8.1",
     "@tailwindcss/vite": "4.3.5",
+    "@types/node": "22.20.8",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "class-variance-authority": "0.7.1",
