@@ -1,0 +1,376 @@
+// Scripted DSH events in a disposable, in-memory host. Use the production
+// projection and answer endpoint. No user sessions, inference or network.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const root = process.env.BRIDGE_PACKAGE ?? '.'
+const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
+const modules = pkg.files.find((path) => path.endsWith('/**/*.js')).split('/')[0]
+const plugin = (file) => import(pathToFileURL(resolve(root, modules, 'server', file)))
+const { createBridge } = await plugin('api.js')
+const { dashboardRoute } = await plugin('dashboard.js')
+const { attachQuestionAnswerer } = await plugin('questions.js')
+const { DEFAULTS } = await plugin('settings.js')
+const { refresh } = await plugin('tracking.js')
+
+function fixture() {
+  const sessions = new Map(),
+    agents = new Map()
+  const ctx = { get: (key) => ({ sessions, agents })[key] }
+  const { state, api } = createBridge(ctx, {}, DEFAULTS)
+  const flow = {
+    id: 'search-flow',
+    planner: 'caller',
+    orchestrated: true,
+    status: 'running',
+    stage: 'execute',
+    tasks: [],
+    goal: '搜索结果高亮与键盘导航',
+    revisions: 0,
+    reviews: [],
+    createdAt: Date.now() - 120000,
+    cwd: '/work/ops',
+  }
+  state.workflows.set(flow.id, flow)
+  state.reconcile = undefined
+  const route = dashboardRoute(ctx, api, undefined, state)
+  const start = flow.createdAt
+  let n = 0
+  function turn(name, type, file, model, seconds, tokens, deps = [], control = false) {
+    const id = 's' + n++,
+      events = []
+    const worker = control ? 'run_' + flow.id.slice(0, 12) + '_' + name : name
+    const job = {
+      name,
+      worker,
+      type,
+      operationId: id,
+      dependsOn: deps,
+      files: file ? [file] : [],
+      status: 'running',
+    }
+    const op = {
+      workflowId: flow.id,
+      taskName: worker,
+      sessionId: id,
+      operationId: id,
+      seqStart: 0,
+      root: flow.cwd,
+      startedAt: start + seconds * 1000,
+      status: 'accepted',
+    }
+    const session = {
+      id,
+      get seq() {
+        return events.length
+      },
+      snapshotEvents: () => events,
+    }
+    sessions.set(id, session)
+    const agent = {
+      id,
+      ctx: {
+        on: (_, fn) => {
+          agent.ask = fn
+        },
+      },
+    }
+    agents.set(id, agent)
+    state.owned.add(id)
+    state.workers.set(worker, { sessionId: id, operationId: id, status: 'open', workflowId: flow.id })
+    state.operations.set(id, op)
+    if (control) flow.control = job
+    else flow.tasks.push(job)
+    attachQuestionAnswerer(state, agent, ctx)
+    const emit = (type, data) => events.push({ seq: events.length + 1, type, data })
+    emit('user/message', {})
+    emit('request/context', { provider: 'test', model })
+    emit('assistant/message', { usage: { totalTokens: tokens } })
+    const tool = (name, path, done = true) => {
+      const callId = String(events.length)
+      const args = name === 'bash' ? { command: path } : { file_path: path }
+      emit('tool/call', { name, callId, arguments: JSON.stringify(args) })
+      if (done) emit('tool/result', { callId, exitCode: 0 })
+      return callId
+    }
+    return {
+      op,
+      job,
+      agent,
+      emit,
+      tool,
+      finish: (seconds) => {
+        emit('turn/end', { reason: { kind: 'completed' } })
+        refresh(ctx, state, DEFAULTS, op)
+        op.endedAt = start + seconds * 1000
+        op.durationMs = op.endedAt - op.startedAt
+        job.status = 'completed'
+      },
+    }
+  }
+  const core = turn('search-core', 'coding', 'src/search.ts', 'DeepSeek Flash', 1, 6212)
+  core.tool('read', 'src/tokenize.ts')
+  core.tool('grep', 'src/search')
+  core.tool('edit', 'src/search.ts')
+  core.tool('bash', 'node --test search.test.js')
+  core.finish(46)
+  const ui = turn('highlight', 'ui', 'ui/Result.tsx', 'Kimi K3', 48, 3486, ['search-core'])
+  ui.tool('read', 'src/search.ts')
+  ui.tool('read', 'ui/Result.tsx')
+  ui.tool('edit', 'ui/Result.tsx')
+  const keys = turn('shortcuts', 'ui', 'ui/Keys.ts', 'DeepSeek Pro', 50, 2568, ['search-core'])
+  keys.tool('grep', 'ui/hooks')
+  keys.tool('read', 'ui/Keys.ts')
+  keys.tool('edit', 'ui/Keys.ts')
+  const check = keys.tool('bash', 'npm run typecheck', false)
+  const questions = [
+    {
+      id: 'match',
+      question: '多处命中时，高亮哪些匹配项？',
+      options: [{ label: '全部命中' }, { label: '仅首个' }],
+    },
+  ]
+  const ask = (batch) => {
+    ui.emit('tool/call', {
+      name: 'ask_user_question',
+      callId: 'question',
+      arguments: JSON.stringify({ questions: batch }),
+    })
+    ui.job.pendingQuestion = { questions: batch }
+    return ui.agent.ask({ questions: batch })
+  }
+  const first = ask(questions)
+  const respond = () => {
+    ui.emit('tool/result', { callId: 'question' })
+    delete ui.job.pendingQuestion
+  }
+  const post = async (action, args) => {
+    const res = await route.fetch(
+      new Request('http://dsh.internal/api/subagent-bridge', {
+        method: 'POST',
+        headers: { 'x-bridge-panel': '1' },
+        body: JSON.stringify({ action, args }),
+      }),
+    )
+    assert.equal(res.status, 200)
+    if (args.checkBuild) {
+      assert.equal(res.headers.get('x-bridge-build'), pkg.bridgeBuildId ?? 'bridge-source')
+      assert.equal(res.headers.get('x-bridge-installed'), pkg.bridgeBuildId ?? 'bridge-source')
+    }
+    return res.json()
+  }
+  const review = () => {
+    ui.finish(91)
+    keys.emit('tool/result', { callId: check, exitCode: 0 })
+    keys.finish(94)
+    flow.stage = 'independent'
+    const reviewer = turn('bridge_independent_0', 'review', '', 'DeepSeek Pro', 95, 5310, [], true)
+    reviewer.tool('read', 'src/search.ts')
+    reviewer.tool('bash', 'node --test')
+    reviewer.finish(113)
+    flow.status = 'awaiting_review'
+    flow.reviews.push({
+      role: 'independent',
+      revision: 0,
+      verdict: 'accept',
+      at: start + 114000,
+      feedback: '**建议通过**。重复匹配与空查询已覆盖，方向键切换后焦点保持在当前结果。',
+    })
+  }
+  return { post, first, ask, respond, review, flow, keys, workflows: state.workflows }
+}
+
+async function checkInspector(page, docked) {
+  const issues = await page.locator('[data-inspect]').evaluate(async (panel, docked) => {
+    // Allow resize observers to place the card after resizing the viewport.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const sky = panel.parentElement
+    const bounds = sky.getBoundingClientRect()
+    const box = panel.getBoundingClientRect()
+    const problems = []
+    if (box.left < bounds.left + 9.5 || box.right > bounds.right - 9.5) problems.push('clipped')
+    if (panel.hasAttribute('data-docked') !== docked) problems.push('wrong layout')
+    for (const member of sky.querySelectorAll('[data-member]')) {
+      for (const label of member.children) {
+        const r = label.getBoundingClientRect()
+        if (r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom)
+          problems.push('covered ' + member.dataset.member)
+      }
+    }
+    if (!docked) {
+      const badge = sky.querySelector('[aria-pressed=true][data-member] > span').getBoundingClientRect()
+      const line = getComputedStyle(panel, '::before')
+      const x = box.left + parseFloat(line.left)
+      const end = x + parseFloat(line.width)
+      const near = (a, b) => Math.abs(a - b) < 1
+      const connected = box.right < badge.left
+        ? near(x, box.right) && near(end, badge.left - 11)
+        : near(x, badge.right + 11) && near(end, box.left)
+      if (!connected || !near(box.top + parseFloat(line.top), badge.top + badge.height / 2))
+        problems.push('detached guide')
+    }
+    return problems
+  }, docked)
+  assert.deepEqual(issues, [], 'inspector at width ' + page.viewportSize().width + ': ' + issues.join(', '))
+}
+
+export async function liveSuite({ page, nav, shot, appearance, button, locate, escape }) {
+  const f = fixture()
+  await page.exposeFunction('spaceRequest', f.post)
+  await page.setViewportSize({ width: 1232, height: 860 })
+  await appearance('zh', true)
+  await page.evaluate(() => {
+    window.fixture.realProjection = true
+  })
+  await nav('tasks')
+  await button('去回答').click()
+  const ask = locate('[data-question]')
+  const refresh = () => page.evaluate(() => window.fixture.emit(1))
+  await ask.waitFor()
+  await button('全部命中').click()
+  assert.equal(await locate('[data-agent]').count(), 3)
+  assert.equal(await locate('[data-member]').count(), 0)
+  await shot('01-stream-dark')
+  await appearance('zh', false)
+  await shot('01-stream-light')
+  await appearance('en', false)
+  await button('Send answer').waitFor()
+  await page.setViewportSize({ width: 420, height: 740 })
+  const fits = () => locate('[data-studio]').evaluate((el) => el.scrollWidth <= el.clientWidth)
+  assert.equal(await fits(), true)
+  assert.equal(
+    await locate('[data-agent]')
+      .first()
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
+  )
+  await page.setViewportSize({ width: 1232, height: 860 })
+  await appearance('zh', false)
+  await locate('button[aria-label="完整星轨"]').click()
+  const member = (i) => locate('[data-member="' + i + '"]')
+  await member(1).click()
+  await ask.waitFor()
+  assert.equal(await button('全部命中').getAttribute('aria-pressed'), 'true')
+  await button('提交回答').click()
+  await ask.waitFor({ state: 'hidden' })
+  assert.deepEqual((await f.first).answers, [{ id: 'match', selected: ['全部命中'] }])
+  f.respond()
+  await refresh()
+  await ask.waitFor({ state: 'hidden' })
+  await escape()
+  await member(2).click()
+  await locate('[data-inspect]').waitFor()
+  await shot('02-focus-light')
+  await appearance('zh', true)
+  await shot('02-focus-dark')
+  const badge = member(2).locator('span').first()
+  const before = await badge.boundingBox()
+  await button('打开对话').click()
+  assert.equal(await page.evaluate(() => window.fixture.opened), 's2')
+  await escape()
+  await member(2).hover()
+  assert.deepEqual(await badge.boundingBox(), before)
+  await nav('usage')
+  const second = f.ask([
+    {
+      id: 'checks',
+      question: '验证哪些输入方式？',
+      multiSelect: true,
+      options: [{ label: '键盘' }, { label: '鼠标' }],
+    },
+  ])
+  await nav('space')
+  await page.getByText(/新增 1 项待处理/).waitFor()
+  await locate('[data-agent="task:highlight"][data-changed="true"]').waitFor()
+  await button('键盘').click()
+  assert.equal(await page.getByText(/新增 1 项待处理/).count(), 0)
+  await button('鼠标').click()
+  await ask.locator('input').fill('触控')
+  await refresh()
+  await button('提交回答').click()
+  await ask.waitFor({ state: 'hidden' })
+  assert.deepEqual((await second).answers, [{ id: 'checks', selected: ['键盘', '鼠标'], custom: '触控' }])
+  f.respond()
+  f.review()
+  await refresh()
+  await locate('[data-delivery] [data-markdown]').waitFor()
+  await locate('[data-delivery] button').click()
+  await locate('[data-impact=true]').waitFor()
+  const inspector = locate('[data-inspect]')
+  await inspector.getByText('highlight · shortcuts · 独立审查', { exact: true }).waitFor()
+  assert.equal(await member(3).getAttribute('data-dim'), 'false')
+  await checkInspector(page, false)
+  assert.equal(await locate('dialog').count(), 0)
+  assert.equal(await locate('button[aria-label="交付摘要"]').count(), 0)
+  await shot('03-impact-dark')
+  await appearance('zh', false)
+  await shot('03-impact-light')
+  for (const [width, docked] of [[1152, false], [996, true], [766, true], [420, true], [1232, false]]) {
+    await page.setViewportSize({ width, height: 860 })
+    await checkInspector(page, docked)
+  }
+  await escape()
+  await member(1).click()
+  await button('查看返工影响范围').click()
+  await inspector.getByText('独立审查', { exact: true }).waitFor()
+  assert.equal(await member(3).getAttribute('data-dim'), 'false')
+  assert.equal(await member(2).getAttribute('data-dim'), 'true')
+  await checkInspector(page, false)
+  await escape()
+  f.flow.status = 'completed'
+  f.flow.reviews.push({
+    role: 'caller',
+    revision: 0,
+    at: Date.now(),
+    verdict: 'accept',
+    feedback: '已复核 **搜索高亮**、键盘导航及空状态，接受本轮交付。',
+  })
+  await refresh()
+  await button('交付摘要').click()
+  await page.waitForTimeout(230)
+  await shot('04-delivery-light')
+  await appearance('zh', true)
+  await shot('04-delivery-dark')
+  await escape()
+  await button('实时流').click()
+  await locate('button[aria-label="完整星轨"]').click()
+  await button('交付摘要').waitFor()
+  await button('实时流').click()
+  f.keys.job.skippedModels = ['test/missing']
+  await refresh()
+  await button('检查模型分工').click()
+  await page.getByText(/仅影响后续任务/).waitFor()
+  await page.waitForFunction(() => document.activeElement.dataset.role === 'ui')
+  assert.equal(await page.evaluate(() => window.fixture.scope), '/work/ops')
+  // A separate large roster exercises the fold without changing the screenshots.
+  const tasks = Array.from({ length: 8 }, (_, i) => ({
+    name: 'worker-' + i,
+    status: ['queued', 'completed', 'completed', 'queued', 'queued', 'running', 'blocked', 'waiting'][i],
+  }))
+  f.workflows.set('large', {
+    ...f.flow,
+    id: 'large',
+    tasks,
+    status: 'running',
+    stage: 'execute',
+    reviews: [],
+    control: undefined,
+  })
+  await nav('space')
+  await button('另有 4 个成员').waitFor()
+  const cards = locate('[data-agent]')
+  assert.deepEqual(await cards.evaluateAll((nodes) => nodes.map((n) => n.dataset.agent)), [
+    'task:worker-7',
+    'task:worker-6',
+    'task:worker-5',
+    'task:worker-0',
+  ])
+  await button('另有 4 个成员').click()
+  assert.equal(await cards.count(), 8)
+  await page.evaluate(() => {
+    window.fixture.realProjection = false
+  })
+  console.log('Projected activity, inline answers, focused orbit, impact, delivery and routing passed')
+}

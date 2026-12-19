@@ -72,13 +72,20 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
       host.signal.removeEventListener('abort', abort)
     }
   }, [host, page, workflowId])
-  const go = (id: string) => {
+  const [focus, setFocus] = useState<string>()
+  const [jump, jumpTo] = useState<{ key: string; project?: string }>()
+  const route = (key: string, project?: string) => {
+    jumpTo({ key, project })
+    setPage('roles')
+  }
+  const go = (id: string, key?: string) => {
+    setFocus(key)
     pick(id)
     detail(undefined)
     setPage('space')
   }
   return (
-    <Context.Provider value={{ host, dark, lang, revision, go, detail }}>
+    <Context.Provider value={{ host, dark, lang, revision, go, route, detail }}>
       <div className={s.studio} data-studio="" data-build-id={buildId} data-theme={dark ? 'dark' : 'light'} lang={lang}>
         <Tooltip />
         <header className={s.header}>
@@ -97,6 +104,8 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
                 ),
               }))}
               onChange={(id) => {
+                setFocus(undefined)
+                jumpTo(undefined)
                 setPage(id)
                 if (id === 'space') pick(undefined)
               }}
@@ -119,10 +128,10 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
         )}
         {!data[page] && !error && <div className={s.empty}>{t('reading')}</div>}
         {page === 'space' && data.space && (!flow || flow === data.space.space?.workflowId) && (
-          <Space data={data.space} pick={pick} />
+          <Space data={data.space} focus={focus} pick={(id) => { setFocus(undefined); pick(id) }} />
         )}
         {page === 'tasks' && data.tasks && <Tasks board={data.tasks} />}
-        {data.roles && <Topology projects={data.roles.projects} visible={page === 'roles'} />}
+        {data.roles && <Topology jump={jump} projects={data.roles.projects} visible={page === 'roles'} />}
         {page === 'usage' && data.usage && <Insights report={data.usage} />}
         {target && <Drawer target={target} close={() => detail(undefined)} inSpace={page === 'space'} />}
       </div>

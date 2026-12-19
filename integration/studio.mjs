@@ -4,6 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
+import { liveSuite } from './studio-space.mjs'
 import { example } from '../ui/example.ts'
 
 const { STUDIO_SHOTS, DSH_REACT_DIR, BRIDGE_PACKAGE } = process.env
@@ -125,7 +126,7 @@ try {
         },
       },
       theme: { getTheme: () => ({ active: { mode: state.dark ? 'dark' : 'light' } }) },
-      sessions: { list: { getSnapshot: () => ({ ids: ['s0'] }) } },
+      sessions: { list: { getSnapshot: () => ({ ids: state.realProjection ? ['s0', 's1', 's2', 's3'] : ['s0'] }) } },
       workspaces: { list: { getSnapshot: () => ({}) } },
       uiWorkspace: {
         openSession: (id) => {
@@ -159,7 +160,9 @@ try {
       if (action === 'collaboration') state.selected = args.workflowId
       if (action === 'policy') state.scope = args.cwd
       state.requests.push(action)
-      const data = {
+      const data = state.realProjection && ['board', 'collaboration', 'answer'].includes(action)
+        ? { [action]: await window.spaceRequest(action, args) }
+        : {
         projects: { projects },
         models,
         policy: { profile },
@@ -229,7 +232,7 @@ try {
       },
       { lang, dark },
     )
-  await locate('[data-member="0"]').waitFor()
+  await locate('[data-agent]').first().waitFor()
   assert.equal(await locate('aside button').evaluate((el) => getComputedStyle(el).display), 'inline-block')
   assert.equal(await locate('[data-page="space"]').getAttribute('aria-current'), 'page')
   for (const key of ['server', 'installed']) {
@@ -244,7 +247,7 @@ try {
   for (const dark of [false, true]) {
     await appearance('zh', dark)
     for (const [id, selector] of [
-      ['space', '[data-member="0"]'],
+      ['space', '[data-agent]'],
       ['roles', '[data-role="ui"]'],
       ['usage', 'time'],
       ['tasks', 'article'],
@@ -473,6 +476,7 @@ try {
     }
   })
   await nav('space')
+  await locate('button[aria-label="Orbit"]').click()
   await locate('[data-member="0"][data-state="pending"]').waitFor()
   await page.evaluate(async () => {
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
@@ -510,7 +514,8 @@ try {
   })
   await locate('[data-member="0"][data-state="completed"]').waitFor()
   await locate('[data-member="0"]').click()
-  await dialog.waitFor()
+  await locate('[data-inspect]').waitFor()
+  assert.equal(await dialog.count(), 0)
   await escape()
   await button('Replay').click()
   await button('Pause').click()
@@ -534,6 +539,8 @@ try {
   await button('Pause').waitFor()
   assert.ok(await slider.evaluate((el) => el.valueAsNumber < Number(el.max) / 2))
   assert.deepEqual(await page.evaluate(() => window.fixture.counts), { measures: 0, listeners: 0 })
+  await liveSuite({page, nav, shot, appearance, button, locate, escape})
+  await appearance('en',true)
   await page.evaluate(() => (window.fixture.empty = true))
   await nav('tasks')
   await nav('space')

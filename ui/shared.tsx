@@ -10,7 +10,8 @@ export const Context = createContext<{
   dark: boolean
   lang: string
   revision: number
-  go: (id: string) => void
+  go: (id: string, key?: string) => void
+  route: (key: string, project?: string) => void
   detail: (target: Target) => void
 }>(null!)
 export type Target = { workflowId?: string; operationId?: string }

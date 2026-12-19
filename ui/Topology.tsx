@@ -307,7 +307,7 @@ function Rules({
   )
 }
 
-export function Topology({ projects, visible }: { projects: string[]; visible: boolean }) {
+export function Topology({ projects, visible, jump }: { projects: string[]; visible: boolean; jump?: { key: string; project?: string } }) {
   const { host } = useStudio()
   const [scope, setScope] = useState(''),
     [draft, change] = useState<Profile>(),
@@ -352,7 +352,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   }
   useEffect(() => {
     const controller = new AbortController()
-    void load('', controller.signal)
+    void load(jump?.project ?? '', controller.signal)
     void call<string[]>('models', {}, controller.signal)
       .then(models)
       .catch(() => {})
@@ -372,6 +372,18 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     studio.addEventListener('keydown', shortcut)
     return () => studio.removeEventListener('keydown', shortcut)
   }, [visible, dialog, busy, draft])
+  const seen = useRef<typeof jump>(undefined)
+  useEffect(() => {
+    if (!visible || !jump || busy || !draft) return
+    if (jump !== seen.current) {
+      seen.current = jump
+      if ((jump.project ?? '') !== scope) return switchScope(jump.project ?? '')
+    }
+    if (!dialog && (jump.project ?? '') === scope) {
+      const nodes = workspace.current?.querySelectorAll<HTMLButtonElement>('[data-role]')
+      Array.from(nodes ?? []).find(node => node.dataset.role === jump.key)?.focus()
+    }
+  }, [jump, scope, busy, visible, !!draft])
   if (!visible) return null
   async function commit() {
     if (!draft || busy) return
@@ -437,6 +449,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
               {t('limits')}
             </Button>
           </div>
+          {jump && (jump.project ?? '') === scope && <small style={{ textAlign: 'center' }}>{t(jump.key)} · {t('futureOnly')}</small>}
           <div className={s.topology} inert={busy}>
             <Network value={draft} edit={open} />
             {extra.length > 0 && (
