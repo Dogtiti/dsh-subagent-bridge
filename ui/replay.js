@@ -73,6 +73,16 @@ function spacing(prev, event) {
   return 1150 + Math.min(1050, Math.round(Math.sqrt(Math.max(0, event.at - prev.at)) * 5))
 }
 
+// Reviewers can recommend approval even when the owner later requests changes.
+// Keep the recorded verdict and return path intact, including for old runs.
+function approval(space, event, index) {
+  if (event.kind !== 'accept') return
+  if (event.role === 'independent') return 'recommend'
+  const owner = space.caller ? 'caller' : 'review'
+  if (event.role === owner && space.status === 'completed' && index === space.events.length - 1)
+    return 'accept'
+}
+
 export function timeline(space) {
   const agents = position(space, -1)
   let time = 0
@@ -82,7 +92,10 @@ export function timeline(space) {
     const retry = prev?.kind === 'revise' && event.kind === 'start' && prev.task === agents[event.index]?.name
     const paths = retry ? [] : routes(agents, event)
     apply(agents, event)
-    return { time, event, paths }
+    const verdict = approval(space, event, i)
+    const awaiting = space.caller && event.role === 'independent' && (verdict === 'recommend' || event.kind === 'suggest')
+    const hubState = verdict === 'accept' ? 'completed' : awaiting ? 'awaiting_review' : 'running'
+    return { time, event, paths, verdict, hubState }
   })
   return { cues, duration: time + 1700 }
 }

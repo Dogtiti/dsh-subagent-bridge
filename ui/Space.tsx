@@ -30,7 +30,14 @@ type Scene = {
   events: Event[]
   sample?: boolean
 }
-type Cue = { event: Event; time: number; paths: number[][]; color: string; label?: string }
+type Frame = {
+  event: Event
+  time: number
+  paths: number[][]
+  verdict?: 'recommend' | 'accept'
+  hubState: string
+}
+type Cue = Frame & { color: string; label?: string }
 export type SpaceData = {
   space?: Scene
   items: { workflowId: string; goal: string; status: string; createdAt: number }[]
@@ -98,7 +105,7 @@ function Stage({
   const replay = cursor != null
   const track = useMemo(() => {
     const { cues, duration } = timeline(space)
-    const styled: Cue[] = cues.map((c: { event: Event; time: number; paths: number[][] }) => {
+    const styled: Cue[] = cues.map((c: Frame) => {
       const { event: e, paths } = c,
         i = e.index ?? hub,
         a = space.agents[i]
@@ -112,15 +119,16 @@ function Stage({
             ? file(source || a) || (a && label(a))
             : e.kind === 'suggest'
               ? t('reviewChanges')
-              : e.kind === 'accept'
-                ? t('passed')
+              : c.verdict
+                ? t(c.verdict === 'recommend' ? 'handRecommend' : 'handAccept')
                 : t(e.status || 'unknown')
       return { ...c, color, label: text }
     })
     return { cues: styled, duration }
   }, [space, lang])
   const index = Math.min(cursor ?? track.cues.length - 1, track.cues.length - 1)
-  const event = track.cues[index]?.event
+  const cue = track.cues[index]
+  const event = cue?.event
   const agents: Agent[] = position(space, replay ? index : undefined)
   const lead = t(space.caller ? 'handOwner' : space.batch ? 'handBatch' : 'handLead')
   const total = Math.ceil(agents.length / 6)
@@ -139,7 +147,7 @@ function Stage({
   ].filter((g) => g.length)
   const info = (i: number) => {
     const a = agents[i],
-      state = a?.status || (replay ? (event?.kind === 'accept' ? 'completed' : 'running') : space.status)
+      state = a?.status || (replay ? cue?.hubState || 'running' : space.status)
     const color = a ? role(a, i) : '#558bf5'
     const alert = warning(state) || a?.checks?.at(-1)?.status === 'failed'
     const tint = alert ? (state === 'waiting' ? tone(state) : tone('blocked')) : color
@@ -157,8 +165,8 @@ function Stage({
           ? t('handSuggest', event.task || t('flow'))
           : event?.kind === 'created'
             ? t('flowCreated')
-            : event?.kind === 'accept'
-              ? t('handAccept')
+            : cue?.verdict
+              ? cue.label
               : event?.status
                 ? t(event.status)
                 : ''

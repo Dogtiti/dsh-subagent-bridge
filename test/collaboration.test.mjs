@@ -149,6 +149,45 @@ test('replay follows dependencies and review results without leaking later evide
   assert.equal(indexAt(cues, duration), cues.length - 1)
 })
 
+test('a positive independent review can precede caller rework without completing the hub', async () => {
+  const { hub, timeline } = await import('../ui/replay.js')
+  const state = fixture()
+  state.flow.reviews[0].verdict = 'accept'
+  state.flow.reviews.splice(2, 0, { at: 11, role: 'independent', revision: 1, verdict: 'accept' })
+  const { space } = collaboration(state)
+  const { cues } = timeline(space)
+  const decisions = cues.filter(c => c.event.role)
+  assert.deepEqual(decisions.map(c => [c.verdict, c.hubState, c.paths]), [
+    ['recommend', 'awaiting_review', [[1, hub]]],
+    [undefined, 'running', [[hub, 0]]],
+    ['recommend', 'awaiting_review', [[1, hub]]],
+    ['accept', 'completed', []],
+  ])
+  assert.equal(cues.filter(c => c.hubState === 'completed').length, 1)
+  assert.equal(decisions[3].time - decisions[2].time, 1740)
+  state.flow.reviews.pop()
+  state.flow.status = 'awaiting_review'
+  assert.equal(timeline(collaboration(state).space).cues.at(-1).verdict, 'recommend')
+})
+
+test('only the configured planner can accept a completed planner-led replay', async () => {
+  const { timeline } = await import('../ui/replay.js')
+  const space = {
+    caller: false, status: 'completed', agents: [{ role: 'independent' }, { role: 'review' }],
+    events: [
+      { at: 1, kind: 'accept', role: 'independent', index: 0 },
+      { at: 2, kind: 'accept', role: 'review', index: 1 },
+    ],
+  }
+  const { cues } = timeline(space)
+  assert.deepEqual(cues.map(c => [c.verdict, c.hubState]), [['recommend', 'running'], ['accept', 'completed']])
+  space.caller = true
+  assert.equal(timeline(space).cues.at(-1).verdict, undefined)
+  space.caller = false
+  space.status = 'paused'
+  assert.equal(timeline(space).cues.at(-1).verdict, undefined)
+})
+
 test('parallel starts overlap and missing receipts cannot invent a dependency transfer', async () => {
   const { hub, timeline, position } = await import('../ui/replay.js')
   const space = {
@@ -218,6 +257,8 @@ test('the built-in sample starts two agents within one second and replays a real
   const agents = position(sample, indexAt(cues, 999))
   assert.equal(new Set(agents.filter(a => a.status === 'running').map(a => a.model)).size, 2)
   assert.deepEqual(sample.events.filter(e => e.role).map(e => e.kind), ['suggest', 'revise', 'accept', 'accept'])
+  assert.deepEqual(cues.filter(c => c.event.role).map(c => c.hubState),
+    ['awaiting_review', 'running', 'awaiting_review', 'completed'])
   assert.equal(position(sample, sample.events.findIndex(e => e.kind === 'revise'))[1].status, 'queued')
   assert.ok(position(sample, sample.events.length - 1).every(a => a.status === 'completed'))
   assert.doesNotMatch(JSON.stringify(sample), /workflowId|operationId|sessionId/)

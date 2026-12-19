@@ -67,6 +67,7 @@ export const messages = {
   handCheck: ['{0}/{1} 通过', '{0}/{1} passed'],
   handScope: ['负责 {0}', 'Assigned {0}'],
   handAccept: ['验收通过', 'Accepted'],
+  handRecommend: ['建议通过', 'Approval recommended'],
   handBack: ['退回 {0}', 'Sent {0} back for revision'],
   handSuggest: ['建议返工 · {0}', 'Suggested revision · {0}'],
   handSummary: ['已完成 {0}/{1} 项子任务', '{0}/{1} subtasks complete'],
