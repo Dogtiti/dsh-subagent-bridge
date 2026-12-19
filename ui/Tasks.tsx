@@ -51,6 +51,12 @@ type Detail = Task & {
 }
 export type Board = { workers: Task[]; workflows: Task[] }
 const title = (task: Task) => task.goal || task.title || task.task_name || t('directTask')
+function detailHeading(task: Task) {
+  const text = task.title?.trim() || title(task).trim()
+  // Keep dots in file names and versions. The full goal remains available below.
+  const first = text.split(/[\r\n]|[。！？](?=.)|[.!?](?=\s)/, 1)[0].trim() || text
+  return first.replace(/^(.{32}).+/u, '$1…')
+}
 const id = (task: Task) => task.workflowId || task.operationId
 const history = (x: Task) => ['completed', 'cancelled'].includes(x.lane)
 const attention = (x: Task) => ['blocked', 'awaiting_review'].includes(x.lane)
@@ -217,6 +223,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     [busy, working] = useState(false)
   const [pending, ask] = useState<'cancel' | 'resume' | 'rerun'>()
   const flow = target.workflowId
+  const heading = info && detailHeading(info)
   useEffect(() => {
     const ctrl = new AbortController()
     if (!busy)
@@ -253,13 +260,19 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
       {info ? (
         <>
           <Chain task={info} />
-          <h2>{title(info)}</h2>
+          <h2>{heading}</h2>
           <div className={s.line}>
             <Status value={info.questions.length && info.status === 'running' ? 'waiting' : info.status} />
             <small title={info.root}>
               {folder(info.root)}　{info.total ? t('subtasks', info.done, info.total) : ''}
             </small>
           </div>
+          {info.goal && info.goal.trim() !== heading && (
+            <details key={id(info)}>
+              <summary>{t('instructions')}</summary>
+              <p>{info.goal}</p>
+            </details>
+          )}
           <h3>{t('phaseResult')}</h3>
           {info.budgetExceeded && <p className={s.error}>{t('limit')}</p>}
           {info.questions.map((q, i) => (

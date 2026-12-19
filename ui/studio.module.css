@@ -649,7 +649,8 @@
 .focus article:has(.heading:hover) {
   border-color: var(--dim);
 }
-.studio .heading {
+.studio .heading,
+.drawer h2 {
   white-space: normal;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -861,6 +862,18 @@
   max-height: 100%;
   border-radius: 0;
   padding: 30px;
+}
+.drawer h2 {
+  flex: none;
+}
+.drawer summary {
+  color: var(--dim);
+  cursor: pointer;
+}
+.drawer details p {
+  margin-top: 8px;
+  white-space: pre-wrap;
+  font-weight: 400;
 }
 .studio dialog header strong {
   font-size: 16px;

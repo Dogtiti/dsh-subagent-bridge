@@ -300,6 +300,8 @@ try {
   await locate('article').waitFor()
   await locate('article button').first().click()
   await dialog.waitFor()
+  assert.equal(await dialog.locator('h2').textContent(), '优化搜索结果排序')
+  assert.equal(await dialog.locator('details').count(), 0)
   await button('取消编排').click()
   await button('确认').waitFor()
   await escape()
@@ -309,6 +311,38 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.opened), 's0')
   await page.mouse.click(12, 240)
   await dialog.waitFor({ state: 'hidden' })
+  // A workflow goal can contain the entire assignment. Keep it accessible as
+  // plain text without pushing the outcome below the fold.
+  const goal = '缓存命中率与用量边界验收（联测合并）。仅在当前独立测试目录内完成。\n' +
+    'stats.mjs 导出 summarize(rows)。'.repeat(12) + '\n<img src="x"> **text**'
+  for (const [detail, heading] of [
+    [{ goal }, '缓存命中率与用量边界验收（联测合并）'],
+    [{ goal: 'Check stats.mjs in v1.1.0. Run the full suite.' }, 'Check stats.mjs in v1.1.0'],
+    [{ goal, title: 'Custom title' }, 'Custom title'],
+    [{ goal: '长'.repeat(200) }, '长'.repeat(32) + '…'],
+  ]) {
+    await page.evaluate(detail => { window.fixture.detail = { ...detail, result: '**验收通过**' } }, detail)
+    await locate('article button').first().click()
+    const label = dialog.locator('h2')
+    const summary = dialog.locator('summary')
+    const original = dialog.locator('details p')
+    await summary.waitFor()
+    assert.equal(await label.textContent(), heading)
+    assert.ok(await label.evaluate(el => el.clientHeight > 0 && el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) * 2 + 1))
+    assert.equal(await original.isVisible(), false)
+    assert.ok(await dialog.locator('[data-markdown] strong').evaluate(el => el.getBoundingClientRect().bottom < innerHeight))
+    await summary.click()
+    assert.equal(await original.textContent(), detail.goal)
+    assert.equal(await original.locator('img, strong').count(), 0)
+    assert.equal(await original.evaluate(el => getComputedStyle(el).fontWeight), '400')
+    await appearance('en', true)
+    await dialog.getByText('Original instructions', { exact: true }).waitFor()
+    await summary.press('Enter')
+    assert.equal(await original.isVisible(), false)
+    await appearance('zh', false)
+    await escape()
+    await dialog.waitFor({ state: 'hidden' })
+  }
   // The offline host has no Markdown module. Exercise the safe drawer fallback.
   const result = [
     '**范围**：`a..b`',
