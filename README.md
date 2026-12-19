@@ -15,17 +15,19 @@ The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It 
 
 Codex plans the work and reviews the results. DSH runs the tasks on the models you choose.
 
-1. [Connect Codex to the MCP server](#codex), then choose **Task board** in the DSH sidebar. It shows bridge tasks across all projects on this host, even when no conversation is open. If you unpinned it, look under **More**.
-2. Open **Model roles**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its row. Click **Save model roles**.
+1. [Connect Codex to the MCP server](#codex), then choose **Collaboration** in the DSH sidebar. It shows bridge tasks across all projects on this host, even when no conversation is open. If you unpinned it, look under **More**.
+2. Open **Team topology**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its node. Click **Save model roles**.
 3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
-The **Board** groups tasks by status. Each workflow gets one card with subtask progress, blockers and the latest independent review. Filter by project or status. Open a card to see the outcome, pending questions or feedback. Use **Conversations** to open an available DSH chat. Accept work in the conversation that started it.
+**Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see outcomes, pending questions and related conversations. Accept work in the conversation that started it.
 
-Use **View collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
-The panel follows the DSH language setting. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
+The native view follows the DSH theme and language. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact. The published 1.0.0 still has a Chinese-only panel linked from the composer. Its new window may be blocked on Desktop.
 
 With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
@@ -215,7 +217,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
-- **Task panel.** New installations enable the panel by default. If **Task board** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
+- **Task panel.** New installations enable the panel by default. If **Collaboration** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
 - **Automatic orchestration.** Install or update the optional Codex hooks in the task panel, then review and trust the commands in Codex. Upgrading the plugin alone leaves Codex settings unchanged.
 
 ## Configuration
@@ -234,7 +236,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 | `enabled` | `true` | Master switch; when off, no listener and no endpoint file |
 | `port` | `47821` | Loopback port; fixed so the client URL survives restarts |
 | `orchestrator.mode` | `auto` | Codex policy. Choose `auto`, `manual`, `strict` or `off`. Automatic activation requires trusted hooks. |
-| `dashboard` | `false`, enabled by the bundled patch | Show the owner-only task board in the DSH sidebar |
+| `dashboard` | `false`, enabled by the bundled patch | Show the owner-only Collaboration view in the DSH sidebar |
 | `endpointFile` | `~/.dsh/bridge/endpoint.json` | Where the endpoint and token are written |
 | `maxResultChars` | `20000` | Cap on a single result payload (the head is kept) |
 | `taskTimeoutSeconds` | `240` | `dsh_task` wait cap (client may override, max 240) |
@@ -310,6 +312,8 @@ Use `X.Y.Z-rc.N` for release candidates. Increment N from `1.1.0-rc.1` and publi
 Run `npm run pack:release` to create the installable archive in `output/`. Release builds version their internal module paths to avoid stale imports when the host reloads the entry. If the host keeps the old entry, restart DSH and check the MCP handshake or `dsh_policy` version. After `npm run test:compat`, keep both archives in `output/` and run `node integration/upgrade.mjs 0.24.0` to exercise in-process upgrade, reload, rollback and uninstall in a temporary repository directory.
 
 ```bash
+npm ci --ignore-scripts
+npm run build
 npm test
 npm run test:compat
 npm run test:codex
@@ -338,7 +342,7 @@ src/tracking.js       operation boundaries and usage
 src/worktrees.js      isolated Git changes
 src/checks.js         observed test and build outcomes
 src/codex-hooks.js    Codex hook configuration
-panel/                local task dashboard
+ui/                   native React and TypeScript client with scoped CSS
 src/http.js           loopback server, JSON-RPC, tool dispatch
 src/api.js            the bridge API the tools call
 ```

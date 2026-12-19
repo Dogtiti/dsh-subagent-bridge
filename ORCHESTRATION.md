@@ -4,23 +4,25 @@
 
 ## 中文
 
-在 DSH 左侧栏点「任务看板」。如果已取消固定，从「更多」进入。看板独立于会话，汇总当前 DSH 实例中由桥派发的任务。进入「模型分工」，保留「当前主会话（Codex）」负责方案与验收。点「默认执行模型」选择 DSH 模型，点「应用」，再点「保存分工」。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
+在 DSH 左侧栏点「协作空间」。如果已取消固定，从「更多」进入。协作空间独立于会话，汇总当前 DSH 实例中由桥派发的任务。进入「团队拓扑」，保留「当前主会话（Codex）」负责方案与验收。点「默认执行模型」选择 DSH 模型，点「应用」，再点「保存分工」。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
 
-**任务看板**按进行中、等待验收、已阻塞、已完成、已取消分列。每次编排显示一张卡，独立派发的任务单独显示。点开卡片查看结果、待回答的问题和验收意见。需要查看执行过程时，点「相关对话」中的会话名。仅在 DSH 中显示可用的关联对话。点遮罩、右上角关闭按钮或按 Esc 收起详情。等待回答的问题、暂停、执行失败和明确返回 `BLOCKED:` 的任务归入「已阻塞」。同一执行器有任务排队时优先显示当前待回答的问题。独立审查通过或建议返工都会保留在「等待验收」中，卡片会标出本轮意见。状态自动更新，所有子任务执行完毕后仍可能需要主会话验收。看板仅展示仍保留详情的任务，默认收起空列。勾选「显示空列」可查看全部状态。
+**任务流**将进行中、等待验收和已阻塞的任务置顶，已完成和已取消的任务按时间排列。按项目、状态或关键词筛选，点开任务查看阶段结论、待回答的问题和相关对话。请在发起任务的主会话中验收。
 
-点编排卡片右上角的**查看协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
+点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
+
+**效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
 
 面板通过 DSH 的用户专属通道接收 SSE 版本号，版本变化时刷新当前页面。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
 
-面板跟随 DSH 的明暗主题，独立打开时跟随系统。在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从左侧栏重新打开「任务看板」。
+插件界面实时跟随 DSH 的明暗主题和语言，任务和模型回复保留原文。
 
 ### 一次配置 Codex Hook
 
 1. 完成 [Codex MCP 连接](README.zh-CN.md#codex)，确保 DSH 和本机 Codex 使用同一个用户目录。本地 Hook 需要独立的 Node.js，建议 22 或更高版本。
-2. 在本机面板选 **任务 → 模型分工 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
-3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看任务看板。
+2. 在本机面板选 **协作空间 → 团队拓扑 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
+3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看协作空间。
 4. 直接说「给登录页加验证码，补测试和文档」。无需维护个人 Skill。未安装 Hook 的客户端可以明确要求「用编排模式」或使用 MCP 提示词 `orchestrate`。
 
 | 模式 | 行为 |
@@ -56,7 +58,7 @@
 - **返工** 编排与批量任务不会附加普通派发的自动假设指令。默认在同一会话由原模型处理。达到返工上限后，只有明确启用升级并配置 `complex` 才能再尝试一次。独立审查是验收前的额外一轮，最终由负责人判断。
 - **阻塞与验收** 执行者以 `BLOCKED:` 报告证据后，DSH 负责人可要求原执行者在同一文件范围和验收标准内调整做法，消耗一次返工额度。若需扩大范围，或由当前会话负责方案，则等待负责人决定。工作流的 `reviews` 依次保留评审意见、返工和最终验收依据。
 - **约束** 插件只向 DSH Worker 派发任务，不会启动其他代理 CLI 或原生 Codex subagent。文件清单约束调度与提示词。实际文件权限由 DSH 和本机环境决定。外部编辑不受调度器控制。
-- **任务面板** 仅向 DSH 允许的所有者开放，沿用宿主的登录和网络边界，无需复制 MCP 令牌。看板显示任务进度、待回答的问题和验收意见。执行过程可从「相关对话」查看。自动关闭后，成功任务仍能通过「已完成」查到。独立部署到远程 DSH 时，页面跟随该宿主。用量页能按需查询已安装的 `dsh-quota-meter` 支持的提供商，供应商额度和本地预估费用分开显示。
+- **任务面板** 仅向 DSH 允许的所有者开放，沿用宿主的登录和网络边界，无需复制 MCP 令牌。看板显示任务进度、待回答的问题和验收意见。执行过程可从「相关对话」查看。自动关闭后，成功任务仍能通过「已完成」查到。独立部署到远程 DSH 时，页面跟随该宿主。效能洞察页能按需查询已安装的 `dsh-quota-meter` 支持的提供商，供应商额度和本地预估费用分开显示。
 
 ### 一次完整的调用
 
@@ -159,23 +161,25 @@ dsh_worktree({ operationId, action: "cleanup", confirm: true })
 
 ## English
 
-Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. Choose **Task board** in the DSH sidebar or under **More** if unpinned. The board lists tasks dispatched by the bridge across this DSH instance, even when no conversation is open. If it is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
+Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. Choose **Collaboration** in the DSH sidebar or under **More** if unpinned. Task flow lists tasks dispatched by the bridge across this DSH instance, even when no conversation is open. If it is missing after an upgrade, add `dashboard: true` to the plugin configuration. The owner-only API serves JSON and streams revisions to the native DSH view.
 
-The **Board** groups tasks into Running, Awaiting approval, Blocked, Completed and Cancelled. Each workflow or direct dispatch with retained details has one card. Open a card to see its outcome, questions and review feedback. **Conversations** links to available chats in DSH. Click the backdrop or the close button, or press Esc to dismiss the details. Pending questions take precedence over queued follow-ups. Questions, pauses, failures and explicit `BLOCKED:` reports appear under Blocked. Independent review verdicts stay visible under Awaiting approval until the caller decides. Status updates automatically. Even with all subtasks finished, the original conversation may still need to approve the work. Empty columns are hidden by default. Select **Show empty columns** to see all statuses.
+**Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see outcomes, pending questions and related conversations. Accept work in the conversation that started it.
 
-Use **View collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
 The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
 
-The panel follows the DSH theme when embedded and the system theme when opened separately. When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen **Task board** from the sidebar.
+The native view follows the DSH theme and language. Tasks and model responses keep their original text.
 
 ### Verify the Codex hooks
 
 The local installer requires standalone Node.js (22+ recommended). It backs up any existing `$CODEX_HOME/hooks.json`, merges the two [command hooks](https://learn.chatgpt.com/docs/hooks) into that file and writes a helper under `$CODEX_HOME/dsh-subagent-bridge/`. You still need to register the MCP server and trust the hooks in Codex.
 
-After trusting both hooks, send a request in a new Codex conversation. Return to **Model roles** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
+After trusting both hooks, send a request in a new Codex conversation. Return to **Team topology** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
 Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Subagent Bridge",
-    "description": "Plan in Codex and route tasks to DeepSeek Harness workers over local MCP. Track parallel work, reviews and revisions in the task board and collaboration space. Includes model routing, usage and optional Codex hooks."
+    "description": "Plan in Codex and route tasks to DeepSeek Harness workers over local MCP. Track parallel work, reviews and revisions in Collaboration. Includes task flow, team topology, usage insights and optional Codex hooks."
   }
 }

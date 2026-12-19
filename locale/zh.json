@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "子智能体桥",
-    "description": "通过本机 MCP 将任务派给 DeepSeek Harness，由 Codex 规划与验收。在任务看板和协作空间查看并行进度、审查与返工，直达执行会话。支持模型分工、用量统计和可选的 Codex Hook。"
+    "description": "通过本机 MCP 将任务派给 DeepSeek Harness，由 Codex 规划与验收。在协作空间查看并行进度、审查与返工，直达执行会话。支持任务流、团队拓扑、效能洞察和可选的 Codex Hook。"
   }
 }
