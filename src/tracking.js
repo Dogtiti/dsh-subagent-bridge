@@ -112,7 +112,7 @@ export function refresh(ctx, state, settings, op, observedEnd, snapshot) {
     if (label) logs.push({ seq: e.seq, event: e.type, label: String(label).slice(0, 120), step: e.data?.step })
     if (boundary != null && e.seq > boundary) continue
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
-    observeCheck(checks, e)
+    if (observeCheck(checks, e) && state.workflows?.get(op.workflowId)?.orchestrated) op.checkLimit = true
     if (e.type !== 'assistant/message') continue
     const blocks = e.data?.message?.content
     if (Array.isArray(blocks)) {
@@ -239,6 +239,7 @@ export function describe(ctx, state, op) {
 
 export function onSessionEvent(ctx, state, settings, session, event) {
   if (state.disposed || !state.dispatched.has(session.id)) return
+  state.panelEvents?.touch()
   if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type) || isHostContext(event)) return
   let changed = false
   for (const op of state.operations.values()) {

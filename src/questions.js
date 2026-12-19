@@ -38,11 +38,13 @@ export function attachQuestionAnswerer(state, agent) {
         questions,
         settle(answer) {
           state.openQuestions.delete(sessionId)
+          state.panelEvents?.touch()
           waiter.cleanup()
           resolve(answer)
         },
         fail(error) {
           state.openQuestions.delete(sessionId)
+          state.panelEvents?.touch()
           waiter.cleanup()
           reject(error)
         },
@@ -56,6 +58,7 @@ export function attachQuestionAnswerer(state, agent) {
       }
       signal?.addEventListener?.('abort', onAbort)
       state.openQuestions.set(sessionId, waiter)
+      state.panelEvents?.touch()
     })
   }
   try {

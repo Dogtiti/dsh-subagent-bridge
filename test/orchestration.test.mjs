@@ -9,6 +9,8 @@ import { createApi, handleJsonRpc, loadWorkers } from '../index.js'
 import { resolveSettings } from '../src/settings.js'
 import { onSessionEvent } from '../src/tracking.js'
 import { dashboardRoute } from '../src/dashboard.js'
+import { boardSnapshot } from '../src/board.js'
+import { assignment, planPrompt, reviewPrompt } from '../src/prompts.js'
 
 async function fixture(t, config = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-orchestration-'))
@@ -241,7 +243,124 @@ test('DSH planning and independent review run in separate sessions', async (t) =
   })
   assert.equal(run.status, 'completed', run.error)
   assert.deepEqual(h.selections, ['planner', 'a', 'review', 'planner'])
+  assert.match(h.requests[0].content[0].text, /assign routine joint checks to the reviewer/)
+  assert.match(h.requests[1].content[0].text, /independent reviewer owns shared builds/)
+  assert.match(h.requests[3].content[0].text, /only missing or invalidated checks/)
+  assert.match(h.requests[2].content[0].text, /Run the requested joint checks once/)
+  assert.doesNotMatch(h.requests[3].content[0].text, /Run the requested joint checks once/)
+  for (const req of h.requests.slice(1))
+    assert.match(req.content[0].text, /separate foreground bash call/)
   assert.equal(run.review, 'verified')
+})
+
+test('parallel workers can finish before the joint test file exists', async t => {
+  const h = await fixture(t)
+  const goal = 'Implement summarize(rows). No network. Reviewer runs node --test check.test.mjs after both tasks.'
+  const tasks = [
+    { ...job('stats'), files: ['stats.mjs'], message: 'Implement summarize', acceptance: 'node --check stats.mjs' },
+    { ...job('cases'), files: ['check.test.mjs'], message: 'Write tests', acceptance: 'node --check check.test.mjs' },
+  ]
+  h.service.reply = req => req.content[0].text.startsWith('Review only')
+    ? '{"accept":true,"evidence":"suite passed"}' : 'Local syntax passed'
+  const run = await h.api.orchestrate({ cwd: h.dir, goal, tasks, concurrency: 2, independentReview: true, timeoutMs: 5000 })
+  assert.equal(run.status, 'awaiting_review', run.error)
+  assert.equal(run.revisions, 0)
+  const prompts = h.requests.map(req => req.content[0].text)
+  assert.equal(prompts.length, 3)
+  for (const task of tasks) {
+    const worker = prompts.find(p => p.includes('Only edit: ' + task.files[0]))
+    assert.ok(worker.includes('Project context (preserve specifications and constraints): ' + goal))
+    assert.ok(worker.includes('Your task (' + task.name + '): ' + task.message))
+    assert.ok(worker.includes('Your acceptance: ' + task.acceptance))
+    assert.match(worker, /independent reviewer owns shared builds/)
+    assert.match(worker, /Do not wait for, check or report missing parallel outputs/)
+    assert.match(worker, /BLOCKED:.*your own task/)
+  }
+  assert.match(prompts[2], /Run the requested joint checks once/)
+  assert.ok(prompts[2].includes(goal))
+})
+
+test('joint checks require independent review and a shared checkout', () => {
+  const base = { goal: 'verify', tasks: [job('one')], orchestrated: true, stage: 'independent', independentReview: true }
+  for (const override of [
+    { isolation: 'worktree' },
+    { tasks: [{ ...job('one'), isolation: 'worktree' }] },
+    { tasks: [{ ...job('one'), worktree: { path: '/other' } }] },
+    { independentReview: false, stage: 'review' },
+  ]) {
+    const flow = { ...base, ...override }
+    assert.doesNotMatch(planPrompt(flow), /joint checks/)
+    assert.doesNotMatch(assignment(flow, flow.tasks[0]), /reviewer owns|missing parallel outputs/)
+    assert.doesNotMatch(reviewPrompt(flow), /joint checks/)
+  }
+})
+
+test('two failed attempts at one check stop only the owning turn and block automatic retries', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const first = await h.api.orchestrate({
+    cwd: h.dir, goal: 'verify', tasks: [job('one'), job('two')], timeoutMs: 200, retries: 2, concurrency: 2,
+  })
+  const { workflowId } = first
+  const session = h.sessions.get(h.requests[0].sessionId)
+  const check = (callId, command, exitCode) => {
+    h.emit(session, 'tool/call', { name: 'bash', callId, arguments: { command } })
+    h.emit(session, 'tool/result', { callId, meta: { exitCode } })
+  }
+  const cmd = 'npm run test:studio -- private-arg'
+  check('a', cmd, 1)
+  check('b', 'npm run test:compat', 1)
+  check('c', cmd, 0)
+  check('d', cmd, 1)
+  await delay(480)
+  assert.equal(h.state.operations.get(first.tasks[0].operationId).checkLimit, undefined)
+  let calls = 0
+  h.service.cancel = ({ sessionId }) => {
+    assert.equal(sessionId, session.id)
+    calls++
+    return { accepted: true }
+  }
+  check('e', cmd, 1)
+  const pending = await h.api.workflow({ workflowId, timeoutMs: 850 })
+  assert.equal(calls, 1)
+  assert.equal(pending.status, 'running')
+  assert.equal(pending.tasks[0].status, 'running', 'keep lease until receipt')
+  h.finish(session.id, '', 'aborted')
+  h.finish(h.requests[1].sessionId)
+  const stopped = await h.api.workflow({ workflowId, timeoutMs: 3000 })
+  assert.equal(stopped.status, 'blocked')
+  assert.match(stopped.tasks[0].error, /failed twice/)
+  assert.equal(stopped.tasks[1].status, 'completed')
+  assert.equal(h.requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(stopped), /private-arg/)
+  assert.doesNotMatch(await readFile(h.settings.workersFile, 'utf8'), /private-arg/)
+  h.service.hold = false
+  const fixed = await h.api.workflow({ workflowId, action: 'revise', task: 'one', feedback: 'fix', timeoutMs: 4000 })
+  assert.equal(fixed.status, 'awaiting_review')
+  assert.match(h.requests.at(-1).content[0].text, /only affected behavior/)
+})
+
+test('an explicit integration task survives planning and a failed reviewer check blocks approval', async t => {
+  const h = await fixture(t, { routes: { review: 'p/reviewer' } })
+  assert.match(h.api.policy({ cwd: h.dir }).instructions, /independentReview enabled in a shared checkout/)
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) return 'done'
+    const session = h.sessions.get(req.sessionId)
+    h.emit(session, 'tool/call', { name: 'bash', callId: 'test', arguments: { command: 'npm test' } })
+    h.emit(session, 'tool/result', { callId: 'test', meta: { exitCode: 1 } })
+    return '{"accept":true,"evidence":"claimed success"}'
+  }
+  const run = await h.api.orchestrate({
+    cwd: h.dir, goal: 'verify', independentReview: true, timeoutMs: 5000,
+    tasks: [job('a'), { ...job('integration', ['a']), type: 'review', files: [] }],
+  })
+  assert.equal(run.status, 'blocked')
+  assert.equal(run.tasks[1].status, 'completed')
+  assert.equal(h.requests.length, 3)
+  assert.match(h.requests[1].content[0].text, /explicitly assigned integration checks/)
+  assert.match(h.requests[1].content[0].text, /"name":"a","result":"done"/)
+  assert.equal(run.control.checks[0].status, 'failed')
+  assert.match(run.error, /Observed check failed/)
 })
 
 test('batch validates cycles and sends dependencies only after completion', async (t) => {
@@ -311,10 +430,15 @@ test('owner panel handles scoped configuration and never exposes an arbitrary to
   const url = 'http://localhost/api/subagent-bridge'
   const call = (action, args, headers = { 'x-bridge-panel': '1' }) =>
     route.fetch(new Request(url, { method: 'POST', headers, body: JSON.stringify({ action, args }) }))
-  assert.match(await (await route.fetch(new Request(url))).text(), /data-page="settings" data-i18n="roles"/)
+  assert.equal((await route.fetch(new Request(url))).status, 404)
   assert.equal((await call('configure', {}, {})).status, 403)
   assert.equal((await call('dispatchCodex')).status, 400)
   const profile = { planner: 'caller', executor: { pool: ['p/one', 'p/two'], strategy: 'random' } }
+  for (const action of ['policy', 'configure']) {
+    const invalid = await call(action, { cwd: 'beta', profile })
+    assert.equal(invalid.status, 400)
+    assert.match((await invalid.json()).error, /absolute project directory/)
+  }
   assert.equal((await call('configure', { profile, cwd: h.dir })).status, 200)
   const settings = (await h.cold()).policy({ cwd: h.dir })
   assert.equal(settings.profile.executor.strategy, 'random')
@@ -417,6 +541,7 @@ test('workflow cancellation halts queued dependencies until the host confirms an
   const args = { workflowId: run.workflowId }
   const cancel = h.api.workflow({ ...args, action: 'cancel' })
   while (h.state.workflows.get(run.workflowId).status !== 'cancelling') await delay(5)
+  await assert.rejects(h.api.workflow({ ...args, action: 'rerun', confirm: true }), /Wait for all/)
   await delay(400)
   h.finish(h.requests[0].sessionId, '', 'aborted')
   await cancel
@@ -426,6 +551,64 @@ test('workflow cancellation halts queued dependencies until the host confirms an
     settled.tasks.map((task) => task.status),
     ['cancelled', 'cancelled'],
   )
+  assert.equal(h.requests.length, 1)
+})
+
+test('confirmed rerun copies only the cancelled plan once and stores both history links', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const run = await h.api.orchestrate({
+    goal: 'ship', cwd: h.dir, tasks: [job('a'), job('b', ['a'])], timeoutMs: 150, maxRevisions: 2,
+  })
+  const args = { workflowId: run.workflowId }
+  const original = await h.api.workflow({ ...args, action: 'cancel' })
+  assert.equal(original.canRerun, true)
+  for (const action of ['resume', 'revise']) {
+    await assert.rejects(h.api.workflow({ ...args, action, task: 'a', feedback: 'again' }), /Cancelled work/)
+  }
+  const route = dashboardRoute(h.ctx, h.api, Promise.resolve(), h.state, h.settings)
+  const send = confirm => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { 'x-bridge-panel': '1' },
+    body: JSON.stringify({ action: 'workflow', args: { ...args, action: 'rerun', confirm, goal: 'override' } }),
+  }))
+  assert.equal((await send(false)).status, 400)
+  h.state.preferences = { '*': { mode: 'off' } }
+  assert.equal((await send(true)).status, 400)
+  assert.equal(h.requests.length, 1)
+  h.state.preferences = {}
+  h.service.hold = false
+  const [a, b] = await Promise.all([send(true), send(true)])
+  const child = await a.json()
+  assert.equal(a.status, 200, JSON.stringify(child))
+  assert.equal((await b.json()).workflowId, child.workflowId)
+  assert.notEqual(child.workflowId, run.workflowId)
+  assert.equal(child.rerunOf, run.workflowId)
+  const next = await h.api.workflow({ workflowId: child.workflowId, timeoutMs: 3500 })
+  assert.equal(next.status, 'awaiting_review')
+  assert.equal(next.goal, run.goal)
+  assert.deepEqual(next.tasks[1].dependsOn, ['a'])
+  assert.notEqual(next.tasks[0].operationId, run.tasks[0].operationId)
+  assert.notEqual(h.requests[0].sessionId, h.requests[1].sessionId)
+  assert.equal(h.requests.length, 3)
+  assert.equal(next.revisions, 0)
+  const restored = await h.cold()
+  const source = await restored.workflow(args)
+  assert.equal(source.status, 'cancelled')
+  assert.equal(source.rerunId, next.workflowId)
+  // Optional undefined fields are omitted by the JSON registry.
+  assert.deepEqual(JSON.parse(JSON.stringify(source.tasks)), JSON.parse(JSON.stringify(original.tasks)))
+  assert.equal((await restored.workflow({ ...args, action: 'rerun', confirm: true })).workflowId, next.workflowId)
+})
+
+test('an individually aborted worker also offers a new run, never a revision of that worker', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const first = await h.api.orchestrate({ goal: 'ship', cwd: h.dir, tasks: [job('a')], timeoutMs: 150 })
+  const args = { workflowId: first.workflowId }
+  await h.api.cancel({ operationId: first.tasks[0].operationId })
+  const original = await h.api.workflow({ ...args, timeoutMs: 2500 })
+  assert.equal(original.canRerun, true)
+  await assert.rejects(h.api.workflow({ ...args, action: 'revise', task: 'a', feedback: 'fix' }), /Use rerun/)
   assert.equal(h.requests.length, 1)
 })
 
@@ -880,6 +1063,61 @@ test('a confirmed retry uses the same session and a new operation under the work
   assert.ok(Math.abs(run.spent - 21e-6) < 1e-12)
 })
 
+test('retries of retired planning and review jobs stay on the workflow after a cold load', async (t) => {
+  const h = await fixture(t)
+  const prompt = h.service.prompt
+  const accept = JSON.stringify({ accept: true, evidence: 'verified' })
+  const replies = [null, JSON.stringify({ tasks: [job('a')] }), 'implemented', null, accept, accept]
+  h.service.hold = true
+  h.service.prompt = async (req) => {
+    const receipt = await prompt(req)
+    const reply = replies.shift()
+    h.finish(req.sessionId, reply ?? 'failed', reply ? 'completed' : 'error')
+    return receipt
+  }
+  const run = await h.api.orchestrate({
+    goal: 'test control retries', cwd: h.dir, planner: 'p/main', independentReview: true, retries: 1, timeoutMs: 6500,
+  })
+  assert.equal(run.status, 'completed', JSON.stringify(run))
+  const retries = [...h.state.operations.values()].filter((op) => op.kind === 'followup')
+  assert.equal(retries.length, 2)
+  await h.state.saving
+  const restored = {}
+  const api = createApi(h.ctx, restored, h.settings)
+  await loadWorkers(h.settings, restored)
+  const board = await boardSnapshot(h.ctx, restored, h.settings)
+  assert.deepEqual(board.workers, [])
+  assert.deepEqual(board.workflows.map((w) => w.workflowId), [run.workflowId])
+  for (const { operationId } of retries)
+    assert.equal((await api.result({ operationId })).workflowId, run.workflowId)
+})
+
+test('a running retry does not carry the failed report under its new operation ID', async (t) => {
+  const h = await fixture(t)
+  const prompt = h.service.prompt
+  h.service.hold = true
+  h.service.prompt = async (req) => {
+    const receipt = await prompt(req)
+    if (h.requests.length === 1) h.finish(req.sessionId, 'old failed report', 'error')
+    return receipt
+  }
+  const { workflowId } = await h.api.orchestrate({
+    goal: 'retry', cwd: h.dir, tasks: [job('a')], retries: 1, independentReview: false,
+  })
+  const flow = h.state.workflows.get(workflowId)
+  for (let i = 0; i < 150 && !(flow.tasks[0].attempts === 2 && flow.tasks[0].status === 'running'); i++)
+    await delay(20)
+  const [retry] = (await h.api.workflow({ workflowId })).tasks
+  assert.equal(retry.status, 'running')
+  assert.notEqual(retry.operationId, retry.history[0].operationId)
+  assert.equal(retry.text, undefined)
+  h.finish(h.requests[1].sessionId, 'new report')
+  const run = await h.api.workflow({ workflowId, timeoutMs: 3000 })
+  assert.equal(run.status, 'awaiting_review')
+  assert.equal(run.tasks[0].text, 'new report')
+  assert.equal(run.tasks[0].history.length, 2)
+})
+
 test('a paid workflow with missing usage cannot mark success or admit another worker', async (t) => {
   const h = await fixture(t, { prices: { 'p/a': costs, 'p/b': costs } })
   const prompt = h.service.prompt
@@ -984,6 +1222,46 @@ test('summary exposes a retained result link, two independent truncation limits 
   const short = await h.api.batch({ tasks: [job('c')], timeoutMs: 3000 })
   assert.equal(short.tasks[0].retentionLimitReached, true)
   assert.equal((await h.api.result(short.tasks[0].result.arguments)).truncated, true)
+})
+
+test('workers and reviewers request standalone checks and collect only attributable results', async t => {
+  const h = await fixture(t, { routes: { review: 'p/reviewer' } })
+  h.service.reply = req => {
+    const session = h.sessions.get(req.sessionId)
+    const command = 'node --test check.test.mjs'
+    const run = (callId, command, count) => {
+      h.emit(session, 'tool/call', { name: 'bash', callId, arguments: { command } })
+      h.emit(session, 'tool/result', {
+        meta: { exitCode: 0 },
+        message: { toolCallId: callId, content: [{ type: 'text',
+          text: `ℹ tests ${count}\nℹ pass ${count}\nℹ fail 0` }] },
+      })
+    }
+    // A successful tail or trailing command cannot vouch for the test runner.
+    run('pipe', command + ' 2>&1 | tail -25', 9)
+    run('chain', 'cd "$(pwd)" && node --version && ' + command, 9)
+    run('direct', command, 12)
+    return req.content[0].text.startsWith('Review only') ? '{"accept":true,"evidence":"verified"}' : 'done'
+  }
+  const args = { cwd: h.dir, goal: 'verify', tasks: [job('cases')], independentReview: true, timeoutMs: 5000 }
+  const first = await h.api.orchestrate(args)
+  assert.equal(first.status, 'awaiting_review')
+  const retry = await h.api.workflow({
+    workflowId: first.workflowId, action: 'revise', task: 'cases', feedback: 'add boundary', timeoutMs: 5000,
+  })
+  assert.equal(retry.status, 'awaiting_review')
+  assert.equal(h.requests.length, 4)
+  assert.equal(h.requests.filter(req => req.content[0].text.includes('Run the requested joint checks once')).length, 2)
+  for (const req of h.requests)
+    assert.match(req.content[0].text, /separate foreground bash call.*pipes, redirects or chained commands/)
+  for (const flow of [first, retry]) {
+    for (const job of [flow.tasks[0], flow.control]) {
+      const { checks } = await h.api.result({ operationId: job.operationId })
+      assert.deepEqual(checks, [{
+        runner: 'node --test', source: 'bash', exitCode: 0, status: 'passed', counts: { tests: 12, pass: 12, fail: 0 },
+      }])
+    }
+  }
 })
 
 test('an observed failure overrides a success claim until that exact check passes', async t => {

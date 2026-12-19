@@ -18,8 +18,7 @@ DSH 是通过 `dsh-bridge` MCP 接上来的另一个编码代理。用法和"给
 
 工具列表里应当有：`dsh_task`、`dsh_spawn`、`dsh_wait`、`dsh_followup`、`dsh_close`、`dsh_list_workers`、`dsh_dispatch`、`dsh_read_result`、`dsh_list_sessions`。
 
-- 没有 `dsh_task` → DSH 没启动或 MCP 未接入。直接告诉用户"需要先启动 DeepSeek Harness"，**不要假装调用成功**。
-- 调用报连接错误 → 报错误原文，然后自己把这件事做掉，不要反复重试。
+- 缺少 DSH 工具、DSH 离线或连接失败时，向用户报告阻塞原因，请用户启动或重新连接 DSH。保留已有任务 ID，恢复连接后先查询原任务。不要静默改为自己执行、切换其他代理或重复派发。
 
 ## 默认动作：`dsh_task`
 
@@ -216,7 +215,7 @@ worker 收到的是**一条普通用户消息**，它看不到你这边有没有
 ## 拿到结果之后
 
 - `completed` → 读 `text`，判断是否真的达成交付；需要复核就自己跑一遍验证命令。
-- `turn-…`（如 `turn-aborted`、`turn-error`）→ 那一轮没正常结束，把 `text` 里的信息转述给用户，必要时自己接手。
+- `turn-…`（如 `turn-aborted`、`turn-error`）→ 那一轮没正常结束，报告阻塞原因并核对已有改动。若 DSH 离线，等待重新连接，不自行接手。
 - `timeout`（带 `running: true`）→ 工作**没有丢**，DSH 那边还在跑。**必须继续等**：`dsh_wait({targets:[…]})`，直到不是 running。**不要**用 `dsh_task` 续等（运行中会被拒绝，跑完则会多派一条消息）。
 
 ## 同一个 worker 继续干

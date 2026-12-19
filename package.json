@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-bridge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Plan and verify in your main agent, run tasks on routed DeepSeek Harness workers, and track them in DSH. Includes MCP, Git worktrees, and optional Codex hooks.",
   "keywords": [
@@ -20,14 +20,13 @@
   },
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js",
+    "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
-    "client.js",
-    "panel/*",
+    "dist/client.js",
     "src/**/*.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -44,8 +43,11 @@
     "access": "public"
   },
   "scripts": {
+    "build": "tsc --noEmit && vite build",
     "pack:release": "node integration/pack.mjs",
+    "verify:install": "node integration/verify-install.mjs",
     "test": "node --test \"test/*.test.mjs\"",
+    "test:studio": "node integration/studio.mjs",
     "test:compat": "node integration/runtime-matrix.mjs",
     "test:codex": "node --test integration/codex-runtime.mjs"
   },
@@ -53,7 +55,11 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-react",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -61,5 +67,21 @@
   },
   "bugs": {
     "url": "https://github.com/Dogtiti/dsh-subagent-bridge/issues"
+  },
+  "devDependencies": {
+    "@base-ui/react": "1.10.0",
+    "@floating-ui/dom": "1.8.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.94.0",
+    "playwright-core": "1.66.1",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
   }
 }

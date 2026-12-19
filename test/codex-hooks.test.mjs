@@ -236,3 +236,34 @@ test('nested routing overrides inherit strict policy both online and offline', a
   await h.profile('off', nested)
   assert.deepEqual(await runHook(h.settings, { ...tool, cwd }), {})
 })
+
+test('desktop Hook actions require DSH to verify the forwarded local owner session', async () => {
+  const cookie = 'dsh-desktop-session=test-session'
+  const host = '127.0.0.1:12345'
+  const calls = []
+  let principal = 'owner'
+  const connection = {
+    admit({ headers }) {
+      if (headers.cookie !== cookie) return { rejection: 401 }
+      assert.deepEqual(headers, { host, cookie })
+      return { peer: { principal: { kind: principal } } }
+    },
+  }
+  const route = dashboardRoute({ connection }, { codexHooks: action => calls.push(action) })
+  const post = (headers, confirm = true) => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST',
+    headers: { host, cookie, 'x-bridge-panel': '1', ...headers },
+    body: JSON.stringify({ action: 'codexHooks', args: { action: 'install', confirm } }),
+  }))
+  for (const headers of [
+    { cookie: '' }, { cookie: 'dsh-desktop-session=invalid' }, { cookie: cookie + '; other=session' },
+    { host: 'remote.invalid' }, { origin: 'null' }, { origin: 'https://example.org' }, { 'sec-fetch-site': 'cross-site' },
+  ]) assert.equal((await post(headers)).status, 403)
+  principal = 'guest'
+  assert.equal((await post({})).status, 403)
+  principal = 'owner'
+  assert.equal((await post({}, false)).status, 400)
+  assert.deepEqual(calls, [])
+  assert.equal((await post({})).status, 200)
+  assert.deepEqual(calls, ['install'])
+})

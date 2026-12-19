@@ -4,15 +4,25 @@
 
 ## 中文
 
-在 DSH 输入区点「任务」，会打开当前 DSH 实例的任务页面。进入「模型分工」，把负责人保留为「当前主会话（Codex）」，选一个 DSH 执行模型，保存。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
+在 DSH 左侧栏点「协作空间」。如果已取消固定，从「更多」进入。协作空间独立于会话，汇总当前 DSH 实例中由桥派发的任务。进入「团队拓扑」，保留「当前主会话（Codex）」负责方案与验收。点「默认执行模型」选择 DSH 模型，点「应用」，再点「保存分工」。新安装的插件包会启用入口。升级后仍使用旧配置时，在插件配置中增加 `dashboard: true`。关闭入口不影响 MCP。
 
-在 DSH 中切换语言后，已打开的面板会在下次刷新时更新界面文案，任务和模型回复保留原文。如果旧版 DSH 无法提供语言变更通知，请从输入区重新打开面板。
+**任务流**将进行中、等待验收和已阻塞的任务置顶，已完成和已取消的任务按时间排列。按项目、状态或关键词筛选，点开任务查看阶段结论、待回答的问题和相关对话。请在发起任务的主会话中验收。
+
+点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
+
+**效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
+
+**回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。独立审查给出「建议通过」后仍可返工。只有主会话或指定的规划模型最终确认后，才显示「验收通过」。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
+
+面板通过 DSH 的用户专属 SSE 通道接收版本号和编排活跃标记。版本变化时只刷新当前页面，离开协作空间后侧栏直接用标记更新提示点，无需逐次请求版本号。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
+
+插件界面实时跟随 DSH 的明暗主题和语言，任务和模型回复保留原文。
 
 ### 一次配置 Codex Hook
 
 1. 完成 [Codex MCP 连接](README.zh-CN.md#codex)，确保 DSH 和本机 Codex 使用同一个用户目录。本地 Hook 需要独立的 Node.js，建议 22 或更高版本。
-2. 在本机面板选 **任务 → 模型分工 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
-3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看任务列表。
+2. 在本机面板选 **协作空间 → 团队拓扑 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
+3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看协作空间。
 4. 直接说「给登录页加验证码，补测试和文档」。无需维护个人 Skill。未安装 Hook 的客户端可以明确要求「用编排模式」或使用 MCP 提示词 `orchestrate`。
 
 | 模式 | 行为 |
@@ -44,11 +54,21 @@
 
 - **方案与验收** 默认由当前会话负责。它读代码，拆工单，检查实际差异和测试，最后确认交付。指定 DSH 模型后，插件可以自动派发方案、执行和验收任务。
 - **执行** 只走 DSH。每项任务选一个模型，默认顺序轮转，可改随机。模型选择失败时依次尝试其余候选和备用模型。明确指定的模型优先，失败时报告原错误。执行期间只有 DSH 明确返回限流、额度不足、服务不可用等错误并确认本轮结束，且没有助手消息或工具执行记录时，才尝试下一个候选。插话、回执丢失、取消和明确指定模型时不会自动换模。每次尝试有独立的 `operationId`，可沿 `retryOf` 和 `nextOperationId` 查看。非阻塞派发按 worker 查询最新进度。
-- **高级设置** 可为代码、界面、文档、独立审查、难题和调研指定模型池。单次指定 > 项目分类 > 全局分类 > 默认执行池。没有传 `type` 的普通派发保留原来的会话选择。项目配置按绝对路径保存。面板保存当前整套分工。子目录单独配置分类路由时，继续继承父项目的模式。
+- **按任务分工** 点任务类型，按供应商或模型名称搜索，也可以输入完整的 `provider/model`。可为代码、界面、文档、独立审查、难题和调研指定模型池。单次指定 > 项目分类 > 全局分类 > 默认执行池。没有传 `type` 的普通派发保留原来的会话选择。项目配置按绝对路径保存。面板保存当前整套分工。子目录单独配置分类路由时，继续继承父项目的模式。
 - **返工** 编排与批量任务不会附加普通派发的自动假设指令。默认在同一会话由原模型处理。达到返工上限后，只有明确启用升级并配置 `complex` 才能再尝试一次。独立审查是验收前的额外一轮，最终由负责人判断。
 - **阻塞与验收** 执行者以 `BLOCKED:` 报告证据后，DSH 负责人可要求原执行者在同一文件范围和验收标准内调整做法，消耗一次返工额度。若需扩大范围，或由当前会话负责方案，则等待负责人决定。工作流的 `reviews` 依次保留评审意见、返工和最终验收依据。
 - **约束** 插件只向 DSH Worker 派发任务，不会启动其他代理 CLI 或原生 Codex subagent。文件清单约束调度与提示词。实际文件权限由 DSH 和本机环境决定。外部编辑不受调度器控制。
-- **任务面板** 仅向 DSH 允许的所有者开放，沿用宿主的登录和网络边界，无需复制 MCP 令牌。面板可查看进度、待回答问题、费用、变更文件、测试、评审历史和执行尝试，也可发起取消。自动关闭后，成功任务仍能通过“已完成”查到。独立部署到远程 DSH 时，页面跟随该宿主。用量页能按需查询已安装的 `dsh-quota-meter` 支持的提供商，供应商额度和本地预估费用分开显示。
+- **任务面板** 仅向 DSH 允许的所有者开放，沿用宿主的登录和网络边界，无需复制 MCP 令牌。看板显示任务进度、待回答的问题和验收意见。执行过程可从「相关对话」查看。自动关闭后，成功任务仍能通过「已完成」查到。独立部署到远程 DSH 时，页面跟随该宿主。效能洞察页能按需查询已安装的 `dsh-quota-meter` 支持的提供商，供应商额度和本地预估费用分开显示。
+
+**避免重复联测**　启用 `independentReview` 且所有任务共享同一工作目录时，在目标里写明联测命令和预期证据。执行者只做局部验证，独立审查负责统一联测。返工后先查受影响的部分，通过前再核齐全部证据。跨服务、独立环境、测试矩阵和用户明确指定的检查仍单独安排。关闭独立审查时，请指定检查负责人。
+
+例如，实现与测试并行时，实现者通过自己的语法检查即可交付。仅供后续联测使用的测试文件尚未生成，无需等待或报告阻塞。如果当前任务本身需要另一个任务的产物，请用 `dependsOn` 声明依赖。必需输入缺失或权限不足时仍应报告阻塞。
+
+插件通过提示词分配检查，不拦截 DSH 工具。单次编排派发中，若同一条可识别的前台检查命令连续两次失败，插件会请求停止该执行者，等宿主确认结束后标记阻塞。管道、后台命令和复合命令不计入。检查记录不保存命令参数和输出。
+
+**重新执行**　取消后不能恢复或返工。等 `canRerun` 为真，用户确认后调用 `dsh_workflow({ workflowId, action: "rerun", confirm: true })`。新任务从头执行，可能再次改动文件并产生费用。原记录的 `rerunId` 与新记录的 `rerunOf` 相互关联。重复确认返回同一新任务。
+
+升级后如果 MCP 客户端看不到 `rerun` 或 `confirm`，先运行 `npm run verify:install` 核对安装与运行版本。版本一致时，重新连接客户端以刷新工具列表。请勿用历史任务试跑来检查参数。
 
 ### 一次完整的调用
 
@@ -143,7 +163,7 @@ dsh_worktree({ operationId, action: "apply", files: ["test/login.js"], confirm: 
 dsh_worktree({ operationId, action: "cleanup", confirm: true })
 ```
 
-使用 `cwd` 指定 Git 仓库根目录。`dsh_status`、`dsh_result` 与 `dsh_worktree` 提供文件和差异摘要，`checks` 列出最多 40 项识别到的前台 Bash 测试或构建检查。它记录运行器、结果及可用的退出码，不保存命令参数或原始输出。复合命令、后台任务和无法识别的工具可能没有结果。缺少记录不能视为通过。
+使用 `cwd` 指定 Git 仓库根目录。`dsh_status`、`dsh_result` 与 `dsh_worktree` 提供文件和差异摘要，`checks` 列出最多 40 项识别到的前台 Bash 测试或构建检查。它记录运行器、结果及可用的退出码，不保存命令参数或原始输出。每项检查请单独在前台运行，例如 `node --test check.test.mjs`。管道、重定向、组合命令和后台任务会被跳过，因为它们可能掩盖实际退出码。缺少记录不能视为通过。
 
 从项目根目录的当前 HEAD 新建 `feat/dsh-…` 分支，目录位于 `~/.codex/worktrees/<name>/<repo>`，可配置 `worktreeRoot`。不复制未提交的修改。项目仍按原仓库归属。不同 worktree 不会自动同步，依赖任务能得到前序报告和工作目录。需要上游改动时，先核对并合入或使用同一目录串行执行。应用只写明示文件，先检查冲突，不提交、不推送。清理只移除干净工作树，保留分支。
 
@@ -151,15 +171,25 @@ dsh_worktree({ operationId, action: "cleanup", confirm: true })
 
 ## English
 
-Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. The bundled patch enables **Tasks** in the DSH composer. If the button is missing after an upgrade, add `dashboard: true` to the plugin configuration. The panel is available to the owner at the host's `api/subagent-bridge` route.
+Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select execution models and enable automatic delegation. Choose **Collaboration** in the DSH sidebar or under **More** if unpinned. Task flow lists tasks dispatched by the bridge across this DSH instance, even when no conversation is open. If it is missing after an upgrade, add `dashboard: true` to the plugin configuration. The owner-only API serves JSON and streams revisions to the native DSH view.
 
-When you change the DSH language, the panel updates its labels on the next refresh. Tasks and model responses keep their original text. On older hosts without language change notifications, reopen the panel from the composer.
+**Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see outcomes, pending questions and related conversations. Accept work in the conversation that started it.
+
+Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
+
+**Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. After “Approval recommended”, the owner can still request changes. Only final approval by the caller or the designated planner marks the workflow as accepted. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
+
+The owner-only DSH channel sends a revision number and a workflow activity flag over SSE. The active page refreshes when its data changes. Outside Studio, the sidebar updates its indicator from the flag without requesting each revision. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
+
+The native view follows the DSH theme and language. Tasks and model responses keep their original text.
 
 ### Verify the Codex hooks
 
 The local installer requires standalone Node.js (22+ recommended). It backs up any existing `$CODEX_HOME/hooks.json`, merges the two [command hooks](https://learn.chatgpt.com/docs/hooks) into that file and writes a helper under `$CODEX_HOME/dsh-subagent-bridge/`. You still need to register the MCP server and trust the hooks in Codex.
 
-After trusting both hooks, send a request in a new Codex conversation. Return to **Model roles** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
+After trusting both hooks, send a request in a new Codex conversation. Return to **Team topology** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
 Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
@@ -172,11 +202,16 @@ Mode defaults to `auto`. The hook queries policy for the working directory on pr
 The bridge's [original prompts](src/prompts.js) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 
 - `dsh_orchestrate` returns a workflow ID. Follow with `dsh_workflow` to inspect, resume after restart, cancel, revise a named task with feedback, or accept after verification. Independent review precedes planner acceptance. The caller must actively check the work and provide evidence. Workers never invoke native subagents via the bridge.
+- With `independentReview` in a shared checkout, put joint checks and expected evidence in the goal. Workers check local changes. The reviewer checks affected areas first on revision and verifies the full suite before approval. Keep explicit requests, cross-service tests, isolated environments and test matrices separate. With review disabled, assign each check to a worker or the caller.
+- A worker can finish local verification while a parallel worker is still writing tests for the reviewer. Declare required upstream artifacts with `dependsOn`. Report missing inputs or permissions that block the worker's own assignment.
+- Prompts assign checks without intercepting DSH tools. When the same recognized foreground check fails twice in succession in one orchestrated turn, the bridge requests cancellation of that turn and waits for confirmation before blocking it. Pipes, background jobs and compound commands are excluded. Check records omit arguments and output.
+- Cancelled work cannot resume or be revised. When `canRerun` is true and the user confirms, call `dsh_workflow({ workflowId, action: "rerun", confirm: true })`. This starts the plan from scratch and may change files and incur costs again. The original run links to the new one through `rerunId`, and the new one points back through `rerunOf`. Repeated confirmations return the same new run.
+- If your MCP client still lacks `rerun` or `confirm` after upgrading, check the installed and running builds with `npm run verify:install`. Once they match, reconnect the client to refresh its tool list. You can check the schema without rerunning any work.
 - `dsh_batch` accepts 1–24 tasks and supports dependencies, ownership, concurrency, up to two retries of settled failures and automatic close. Waiting for any result or first success leaves siblings running. Use the same workflow ID to collect them.
 - `dsh_status`, `dsh_result`, `dsh_logs` and `dsh_cancel` accept a worker or operation ID. Check cancellation confirmation. A wait timeout never cancels or reissues a prompt. Worker listings accept root, status, offset, limit and includeResults. Default previews cover 160 characters.
 - Explicit models take priority over project and global categories, then the default execution pool. The host checks catalog availability and call settings before session creation. Categories without a reserve can use the configured executor pool. Inspect `skippedModels` for skipped candidates. Selection rotates or uses random order. After selection, fallback requires a settled rate limit, quota or server error before any tool use or reply. Uncertain receipts hold ownership until confirmed. A pinned model stays pinned. Revisions reuse the worker. Optional escalation uses the complex route once after the revision limit.
 - `dsh_usage` groups retained results by root, model and type. [Example prices](#可选配置) are per million tokens. A batch or orchestration budget covers planning, retries, revisions and reviews. It requires model prices and serializes the run to account for remaining funds. Per-dispatch and UTC daily budgets are estimates. Unpriced models, delayed usage and unsupported cancellation can exceed these soft limits. Provider quota is separate.
-- [Worktree isolation](#git-隔离) starts at HEAD without local edits. Review the diff or conflicts using `dsh_worktree`. Applying explicitly selected files and removing a clean tree require confirmation. No automatic merge, commit, push or branch deletion. Independent trees exchange reports and paths only. Batch isolation applies to tasks without file lists as well. Observed foreground Bash checks expose the runner, outcome and available exit code. Missing evidence does not establish a pass.
+- [Worktree isolation](#git-隔离) starts at HEAD without local edits. Review the diff or conflicts using `dsh_worktree`. Applying explicitly selected files and removing a clean tree require confirmation. No automatic merge, commit, push or branch deletion. Independent trees exchange reports and paths only. Batch isolation applies to tasks without file lists as well. Observed foreground Bash checks expose the runner, outcome and available exit code. Run each check in its own foreground Bash call, for example `node --test check.test.mjs`. Pipes, redirects, chained commands and background jobs can mask the exit status, so the bridge skips them. Missing evidence does not establish a pass.
 - Coding and review turns use a scoped set of local tools where supported. Pass `compactTools: false` for broader integrations. Dependency summaries are bounded. Use `dsh_result` with the supplied operation ID for a truncated preview, subject to the retention limit. Actual check failures block orchestration until the same command succeeds or the worker is revised.
 - Missing prices produce null totals with unpriced counts and partial subtotals when available. After reload, confirmed receipts can restore a run to caller review without another dispatch. Pending work stays paused.
 - Local state includes assignments, results, usage and settings. Retention targets are 200 workers, 200 operations and 100 workflows. Active, pending review, unclosed counted workers and worktree records may be retained longer. Keep credentials out of prompts.

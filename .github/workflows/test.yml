@@ -27,6 +27,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
       - name: Test the bridge and MCP response size
         run: npm test
       - name: Verify the release archive and run packaged smoke tests
@@ -38,6 +40,9 @@ jobs:
           archive=$(node -p "require('./output/validation/pack.json').filename")
           tar -xzf "output/$archive" -C output/validation
           BRIDGE_PACKAGE=output/validation/package node --test test/instance.test.mjs
+      - name: Test Studio controls and topology in headless Chrome
+        if: matrix.node == 24
+        run: BRIDGE_PACKAGE=output/validation/package npm run test:studio
       - name: Test the packaged bridge against DSH
         if: matrix.node == 24
         run: BRIDGE_PACKAGE=output/validation/package npm run test:compat

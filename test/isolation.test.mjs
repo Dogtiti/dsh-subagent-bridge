@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createApi, handleJsonRpc } from '../index.js'
 import { dashboardRoute } from '../src/dashboard.js'
+import { boardSnapshot } from '../src/board.js'
 import { resolveSettings } from '../src/settings.js'
 import { onSessionEvent } from '../src/tracking.js'
 
@@ -208,6 +209,37 @@ async function withQueue() {
   const queued = await h.api.followup({ worker: 'first', message: 'later' })
   return { ...h, job, queued }
 }
+
+test('an uncertain queued followup remains visible unless the first turn needs an answer', async () => {
+  const { api, ctx, state, worker } = host()
+  await api.spawn({ taskName: 'first', message: 'one' })
+  worker.status = 'running'
+  ctx.get('sessionController').prompt = () => { throw new Error('timeout') }
+  await assert.rejects(api.followup({ worker: 'first', message: 'later' }))
+  const { workers } = await boardSnapshot(ctx, state, { workersFile: '' })
+  assert.equal(workers.length, 1)
+  assert.equal(workers[0].status, 'unknown')
+  assert.equal(workers[0].lane, 'blocked')
+})
+
+test('the board opens the actual question owner ahead of a queued followup', async () => {
+  const {api,ctx,state,handler,job,worker}=await withQueue()
+  const pending = handler()({ questions: [{ id:'q', question:'Continue?' }] })
+  const route=dashboardRoute(ctx,api,undefined,state,{workersFile:''})
+  const post=async (action,args) => (await route.fetch(new Request('http://dsh.internal/api/subagent-bridge',{
+    method:'POST', headers:{'x-bridge-panel':'1'}, body:JSON.stringify({action,args}),
+  }))).json()
+  const {workers}=await post('snapshot')
+  assert.equal(workers.length,1)
+  assert.equal(workers[0].operationId,job.operationId)
+  assert.equal(workers[0].lane,'blocked')
+  assert.equal(workers[0].issue,'Continue?')
+  const detail=await post('result',{operationId:workers[0].operationId})
+  assert.equal(detail.status,'waiting')
+  assert.equal(detail.canCancel,false)
+  await api.answer({worker:worker.id,answers:[{id:'q',selected:['yes']}]})
+  await pending
+})
 
 test('a queued followup leaves the original active question answerable', async () => {
   const { api, handler, job, state, worker } = await withQueue()

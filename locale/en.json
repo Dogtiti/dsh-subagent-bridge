@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Subagent Bridge",
-    "description": "Loopback MCP endpoint that lets another agent hand work to DeepSeek Harness sessions, with metadata-only session listing and result reads limited to dispatched sessions."
+    "description": "Plan in Codex and route tasks to DeepSeek Harness workers over local MCP. Track parallel work, reviews and revisions in Collaboration. Includes task flow, team topology, usage insights and optional Codex hooks."
   }
 }

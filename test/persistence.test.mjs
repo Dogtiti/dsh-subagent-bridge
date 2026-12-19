@@ -228,3 +228,35 @@ test('a blocking task does not regain a spawn slot after a reload', async () => 
     assert.equal(spawned.task_name, 's1')
   })
 })
+
+test('independent followups survive reload without inheriting a completed workflow', async () => {
+  const { boardSnapshot } = await import('../src/board.js')
+  await withDir(async ({ file }) => {
+    const settings = { workersFile: file }
+    const { ctx } = liveHost()
+    const state = emptyState()
+    const api = createApi(ctx, state, settings)
+    const flow = { id: 'flow', goal: 'First job', status: 'completed', tasks: [] }
+    state.workflows.set(flow.id, flow)
+    const first = await api.spawn({ taskName: 'worker', workflowId: flow.id, message: 'first' })
+    await api.result({ operationId: first.operationId })
+    flow.tasks.push({ name: 'first', operationId: first.operationId, status: 'completed' })
+    const next = await api.followup({ worker: 'worker', message: 'independent' })
+    assert.equal(state.workers.get('worker').workflowId, undefined)
+    // Also restore registrations left by older versions, before and after a cold load.
+    for (const stale of ['clean', 'worker', 'pruned', 'both', 'both-pruned']) {
+      if (stale.endsWith('pruned')) state.workflows.delete(flow.id)
+      else state.workflows.set(flow.id, flow)
+      if (stale !== 'clean') state.workers.get('worker').workflowId = flow.id
+      if (stale.startsWith('both')) state.operations.get(next.operationId).workflowId = flow.id
+      await saveWorkers(settings, state)
+      const cold = emptyState()
+      createApi(ctx, cold, settings)
+      await loadWorkers(settings, cold)
+      const board = await boardSnapshot(ctx, cold, settings)
+      assert.equal(cold.operations.get(first.operationId).workflowId, flow.id)
+      assert.equal(cold.operations.get(next.operationId).workflowId, undefined)
+      assert.deepEqual(board.workers.map(row => row.operationId), [next.operationId])
+    }
+  })
+})

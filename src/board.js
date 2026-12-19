@@ -1,0 +1,195 @@
+import { MAX_PERSISTED_WORKERS } from './constants.js'
+import { questionOperation } from './questions.js'
+import { saveWorkers } from './registry.js'
+import { safeTitle } from './sessions.js'
+import { describe, refresh } from './tracking.js'
+
+function column(status) {
+  if (status === 'completed' || status === 'awaiting_review') return status
+  if (['cancelled', 'aborted', 'closed'].includes(status)) return 'cancelled'
+  if (['running', 'queued', 'pending', 'accepted', 'dispatching', 'cancelling'].includes(status)) return 'running'
+  return 'blocked'
+}
+
+const excerpt = (value) => (typeof value === 'string' ? value.trim().slice(0, 180) : undefined)
+
+// An advisory review never replaces the caller's acceptance. Only the latest
+// round is relevant after a revision.
+export function currentReview(flow) {
+  const review = flow.reviews?.at(-1)
+  if (flow.status !== 'awaiting_review' || review?.role !== 'independent') return
+  if (review.revision != null && review.revision !== flow.revisions) return
+  if (!['accept', 'revise'].includes(review.verdict)) return
+  return { verdict: review.verdict, task: review.task, feedback: excerpt(review.feedback) }
+}
+
+const chain = tasks => tasks.map(({ name, status, pendingQuestion }) => ({ name, status: pendingQuestion ? 'waiting' : status }))
+
+function workflowCard(flow) {
+  const tasks = flow.tasks
+  const jobs = [flow.control, ...tasks].filter(Boolean)
+  const pending = jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
+  const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
+  const current = pending ?? jobs.find((job) => ['running', 'dispatching', 'accepted'].includes(job.status))
+  const status = flow.status === 'running' && pending ? 'waiting' : flow.status
+  const lane = column(status)
+  const focus = lane === 'blocked' ? (pending ?? problem) : status === 'running' ? current : undefined
+  const lastReview = flow.reviews?.at(-1)
+  const completedAt =
+    lastReview?.verdict === 'accept'
+      ? lastReview.at
+      : Math.max(0, ...tasks.map((job) => job.history?.at(-1)?.endedAt ?? 0))
+  return {
+    workflowId: flow.id,
+    agents: chain(tasks),
+    goal: (flow.goal === 'Batch' && tasks.length ? tasks.map((job) => job.name).join(' · ') : (flow.goal ?? '')).slice(
+      0,
+      120,
+    ),
+    root: flow.cwd || '(default)',
+    models: [...new Set([current, ...tasks].map((job) => job?.modelUsed?.model).filter(Boolean))],
+    createdAt: flow.createdAt,
+    completedAt: status === 'completed' && completedAt ? completedAt : undefined,
+    stage: flow.stage,
+    status,
+    lane,
+    total: tasks.length,
+    done: tasks.filter((job) => job.status === 'completed').length,
+    focus: focus === flow.control ? undefined : focus?.name,
+    issue:
+      lane === 'blocked'
+        ? excerpt(pending?.pendingQuestion?.questions?.[0]?.question || flow.error || problem?.error)
+        : undefined,
+    budgetExceeded: flow.budgetExceeded,
+    review: currentReview(flow),
+  }
+}
+
+function taskStatus(info, text) {
+  if (info.status === 'completed' && /^BLOCKED:/i.test(text?.trimStart())) return 'blocked'
+  return info.status
+}
+
+// A later manual turn can change the session title after the bridge's receipt
+// is frozen. Never borrow that title or link to the new conversation.
+export function linkedSession(ctx, state, op) {
+  if (!op || op.handedOff || !state.owned?.has(op.sessionId)) return
+  const record = state.workers.get(op.taskName)
+  if (record?.sessionId !== op.sessionId || record.handedOff) return
+  const live = ctx?.get?.('sessions')?.get?.(op.sessionId)
+  if (!live || (op.endedAt && (!Number.isFinite(op.endCursor) || live.seq !== op.endCursor))) return
+  return live
+}
+
+function conversations(ctx, state, jobs) {
+  return jobs.flatMap((job) => {
+    const op = state.operations.get(job.operationId)
+    return linkedSession(ctx, state, op) ? [{ name: job.name, sessionId: op.sessionId }] : []
+  })
+}
+
+const questions = (jobs) => jobs.flatMap((job) => job.pendingQuestion?.questions?.map((q) => q.question) ?? [])
+const brief = (text) => (text?.length > 420 ? text.slice(0, 420) + '…' : text)
+
+// The drawer needs the decision and outstanding questions, not the event log.
+// Keep the full reports on the original MCP tools.
+export function boardWorkflow(ctx, state, flow) {
+  const jobs = [flow.control, ...flow.tasks].filter(Boolean)
+  const review = currentReview(flow)
+  const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
+  const settled = ['completed', 'cancelled'].includes(flow.status)
+  return {
+    workflowId: flow.workflowId,
+    canRerun: flow.canRerun,
+    rerunOf: state.workflows.has(flow.rerunOf) ? flow.rerunOf : undefined,
+    rerunId: state.workflows.has(flow.rerunId) ? flow.rerunId : undefined,
+    agents: chain(flow.tasks),
+    goal: flow.goal,
+    root: flow.cwd,
+    status: flow.status,
+    total: flow.tasks.length,
+    done: flow.tasks.filter((job) => job.status === 'completed').length,
+    canResume: flow.canResume,
+    budgetExceeded: !settled && flow.budgetExceeded,
+    unpriced: flow.unpriced,
+    questions: settled ? [] : questions(jobs),
+    issue: settled ? undefined : flow.error || problem?.error,
+    review: review && { ...review, feedback: flow.reviews.at(-1).feedback },
+    result:
+      flow.status === 'completed'
+        ? brief(flow.review || (flow.tasks.length === 1 ? flow.tasks[0].text : undefined))
+        : undefined,
+    conversations: conversations(ctx, state, !settled && flow.control?.pendingQuestion ? jobs : flow.tasks),
+  }
+}
+
+export function boardResult(state, info, ctx) {
+  const op = state.operations.get(info.operationId)
+  const latest = state.workers.get(info.task_name)?.operationId === info.operationId
+  const status = taskStatus(info, info.text)
+  return {
+    goal: info.task_name,
+    root: info.root,
+    status,
+    questions: questions([info]),
+    issue:
+      status === 'blocked'
+        ? info.text?.trim().replace(/^BLOCKED:\s*/i, '') || info.errorCode
+        : info.fallbackError || info.errorCode,
+    result: status === 'completed' ? brief(info.text) : undefined,
+    conversations: conversations(ctx, state, [info]),
+    workflowId: state.workflows.has(info.workflowId) ? info.workflowId : undefined,
+    canCancel: latest && !op?.queued && !op?.endedAt && ['running', 'waiting'].includes(info.status),
+  }
+}
+
+// Workflows own all their attempts, even after the parent leaves history.
+// Scan retained workers once. The paginated MCP list can cut off live work.
+export async function boardSnapshot(ctx, state, settings) {
+  await state.reconcile?.()
+  const active = [],
+    history = []
+  let changed = false
+  for (const record of state.workers.values()) {
+    let op = state.operations.get(record.operationId)
+    if (!op || op.workflowId) continue
+    if (refresh(ctx, state, settings, op)) changed = true
+    // The newest receipt can be queued behind a turn awaiting an answer.
+    if (op.queued || state.openQuestions?.has(record.sessionId)) {
+      const owner = questionOperation(state, record.sessionId)
+      if (owner && owner !== op && !owner.workflowId) {
+        if (refresh(ctx, state, settings, owner)) changed = true
+        if (!owner.endedAt && describe(ctx, state, owner).pendingQuestion) op = owner
+      }
+    }
+    const info = describe(ctx, state, op)
+    const status = taskStatus(info, op.text)
+    const lane = column(status)
+    const live = linkedSession(ctx, state, op)
+    const title = live && safeTitle(ctx.get('sessionTitle'), live)
+    const rows = op.endedAt && (lane === 'completed' || lane === 'cancelled') ? history : active
+    rows.push({
+      operationId: op.operationId,
+      task_name: record.taskName,
+      title: title?.slice(0, 120),
+      root: record.root || '(default)',
+      models: op.model?.model ? [op.model.model] : [],
+      type: op.type,
+      createdAt: op.startedAt,
+      completedAt: status === 'completed' ? op.endedAt : undefined,
+      status,
+      lane,
+      issue:
+        status === 'blocked' && info.status === 'completed'
+          ? excerpt(op.text.trimStart().replace(/^BLOCKED:\s*/i, ''))
+          : excerpt(info.pendingQuestion?.questions?.[0]?.question) || op.errorCode,
+      budgetExceeded: op.budgetExceeded,
+    })
+  }
+  if (changed) await saveWorkers(settings, state)
+  history.sort((a, b) => b.createdAt - a.createdAt)
+  return {
+    workers: active.concat(history.slice(0, MAX_PERSISTED_WORKERS)),
+    workflows: [...state.workflows.values()].reverse().map(workflowCard),
+  }
+}

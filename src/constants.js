@@ -1,12 +1,20 @@
 import { readFileSync } from 'node:fs'
 
-export const PACKAGE_VERSION = (() => {
+function manifest() {
   try {
-    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version ?? '0.0.0'
+    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   } catch {
-    return '0.0.0'
+    return {}
   }
-})()
+}
+
+export const PACKAGE_VERSION = manifest().version ?? '0.0.0'
+export const BUILD_ID = 'bridge-source'
+
+export function buildInfo() {
+  const installedBuildId = manifest().bridgeBuildId ?? 'bridge-source'
+  return { buildId: BUILD_ID, installedBuildId, restartRequired: BUILD_ID !== installedBuildId }
+}
 
 /** MCP protocol revisions this server understands, newest first. */
 

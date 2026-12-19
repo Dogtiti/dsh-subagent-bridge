@@ -7,7 +7,11 @@
 
 [English](README.md)
 
-**[正式版 1.0.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.0.0)** 包含任务面板、模型分工和可选的 Codex Hook。已有用户请先看[升级说明](#升级说明)。
+[![协作空间示例。两个模型并行开发搜索功能，独立审查退回界面任务，修改后通过验收。](https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-zh.webp)](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
+
+[观看高清录屏（17.5 秒，MP4）](https://github.com/Dogtiti/dsh-subagent-bridge/releases/download/v1.1.0/collaboration-zh.mp4)
+
+**[正式版 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** 在 DSH 左侧栏新增了**协作空间**。在这里可以回放多模型协作、查看任务结果、分配模型和跟踪用量。[升级说明](#升级说明)
 
 插件运行在 Harness 宿主进程内，对外暴露一个回环 MCP 端点。它通过宿主的会话、模型和项目服务工作，无需读取 DSH 凭据文件。
 
@@ -15,11 +19,19 @@
 
 由当前 Codex 会话制定方案、验收结果，DSH 使用你选定的模型执行任务。
 
-1. [将 Codex 连接到 MCP 服务](#codex)，在本机 DSH 输入区点 **任务**。
-2. 打开 **模型分工**，负责人保留为 **当前主会话（Codex）**，选择一个或多个执行模型，点 **保存分工**。
+1. [将 Codex 连接到 MCP 服务](#codex)，在 DSH 左侧栏点 **协作空间**。任务流汇总当前 DSH 实例中各项目由桥派发的任务，无需先打开会话。取消固定后，可从 **更多** 进入。
+2. 打开 **团队拓扑**，保留 **当前主会话（Codex）** 负责方案与验收。点 **默认执行模型**，按供应商或模型名搜索并选择，点 **应用**。需要单独指定审查或代码模型时，点对应的任务类型。最后点 **保存分工**。
 3. 如需自动派发，在 **Codex Hook** 区域点 **一键配置**。在 Codex 的 **设置 → Hooks** 中或通过命令行的 `/hooks` 检查并信任两项 Hook。
 
-任务面板跟随 DSH 的语言设置。中文环境使用简体中文，其他语言使用英文。切换语言会保留筛选条件和未保存的配置。已发布的 1.0.0 版面板仅支持中文。
+**任务流**将进行中、等待验收和已阻塞的任务置顶，已完成和已取消的任务按时间排列。按项目、状态或关键词筛选，点开任务查看支持 Markdown 的阶段结论和审查意见、待回答的问题及相关对话。取消确认后，点**重新执行**可按原计划创建新任务，两次记录互相关联。请在发起任务的主会话中验收。
+
+点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
+
+**效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
+
+**回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
+
+插件界面实时跟随 DSH 的明暗主题和语言。中文环境使用简体中文，其他语言使用英文。切换语言会保留筛选条件和未保存的配置。
 
 信任 Hook 后，默认使用**自动**模式，直接说“给登录页加验证码，补测试”即可。未安装 Hook 时，可以明确要求“用编排模式”，或选择 MCP 提示词 `orchestrate`。两种方式都无需维护个人调度 Skill。
 
@@ -207,7 +219,7 @@ worker 真的提问时，`dsh_wait` 会把问题带出来：
 
 - **派发方向** Codex 和 Claude Code 仍可通过 MCP 使用 `dsh_dispatch` 向 DSH 派发任务。RC7 移除了反向调用本机 CLI 的 `codex_dispatch` 和 `claude_dispatch`。旧 CLI 配置会被忽略。手动复制过 `delegate-to-external-agent` 的用户可移除该 Skill。
 - **连接和历史任务** 保留原来的端口和端点文件即可复用 MCP 连接。`dsh_wait` 可以读取已保存的结果。无法确认由插件创建的旧会话不能续派，请新建 Worker。
-- **任务面板** 新安装默认启用。沿用旧配置时，若 DSH 输入区未显示“任务”，请在插件的 `config` 中加入 `dashboard: true` 并重新加载插件。
+- **任务面板** 新安装默认启用。沿用旧配置时，若左侧栏和 **更多** 里都找不到 **协作空间**，请在插件的 `config` 中加入 `dashboard: true` 并重新加载插件。
 - **自动编排** 如需启用或更新 Codex Hook，请在任务面板操作，并在 Codex 中检查并信任命令。升级插件本身不会写入 Codex 配置。
 
 ## 配置
@@ -226,7 +238,7 @@ worker 真的提问时，`dsh_wait` 会把问题带出来：
 | `enabled` | `true` | 总开关；关闭后不监听、不写端点文件 |
 | `port` | `47821` | 回环端口；固定端口让客户端 URL 重启后依然有效 |
 | `orchestrator.mode` | `auto` | Codex 编排策略，可选 `auto`、`manual`、`strict`、`off`。一键安装 Hook 后支持自动触发 |
-| `dashboard` | `false`，新安装的插件配置为 `true` | 在 DSH 输入区提供任务面板入口，沿用宿主的所有者权限 |
+| `dashboard` | `false`，新安装的插件配置为 `true` | 在 DSH 左侧栏显示协作空间，仅限宿主所有者访问 |
 | `endpointFile` | `~/.dsh/bridge/endpoint.json` | 端点与令牌写入位置 |
 | `maxResultChars` | `20000` | 单次结果载荷上限（保留开头） |
 | `taskTimeoutSeconds` | `240` | `dsh_task` 等待上限（客户端可覆盖，最大 240） |
@@ -297,13 +309,24 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## 开发
 
-使用 `npm run pack:release` 在 `output/` 生成安装包。发布包按版本区分内部模块路径，避免宿主热加载入口时复用旧模块。若宿主未重新加载入口，请重启 DSH，并通过 MCP 握手或 `dsh_policy` 核对版本。先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 0.24.0` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
+预发布版本使用 `X.Y.Z-rc.N`，序号从 1 开始递增，发布到 npm 的 `next` 标签。验收通过后，正式版本使用 `X.Y.Z` 和 `latest` 标签。兼容性矩阵中的版本号属于 DSH 宿主。
+
+使用 `npm run pack:release` 在 `output/` 生成安装包。前端、后端和安装清单共享按内容生成的构建标识。安装到默认桌面配置后，可在仓库运行 `npm run verify:install`。如果 MCP 握手返回的 `buildId` 不一致或缺失，请完全退出并重新打开 DSH 后复查。打开或刷新插件页面时也会核对前端、后端和安装包。
+
+先运行 `npm run test:compat`，再把新旧两个安装包放在 `output/` 中，使用 `node integration/upgrade.mjs 0.24.0` 可在仓库内的独立目录验证同进程升级、重载、回退和卸载。
 
 ```bash
+npm ci --ignore-scripts
+npm run build
 npm test
+npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后上限为 80 KiB。安装插件无需额外下载依赖。
+
+`npm run test:studio` 使用本机 Chrome 无头模式和离线样例，检查四个页面、项目搜索、模型分工、键盘操作、主题和语言切换，并在三种窗口宽度下检查节点位置。
 
 `npm test` 检查桥的行为和 MCP 工具契约。回归测试模拟 50 个带简短结果和用量统计的任务，要求 `dsh_list_workers` 默认返回的文本不超过 42 KiB。测试用 UTF-8 字节数衡量响应体积，实际 Token 数取决于模型。
 
@@ -328,7 +351,7 @@ src/tracking.js       单次操作的起止判定和用量统计
 src/worktrees.js      使用 Git 工作树隔离改动
 src/checks.js         记录测试和构建结果
 src/codex-hooks.js    Codex Hook 配置
-panel/                本机任务面板
+ui/                   React、TypeScript、shadcn/ui 和局部 Tailwind CSS 样式
 src/http.js           本机回环服务、JSON-RPC 和工具派发
 src/api.js            供工具调用的桥接接口
 ```
