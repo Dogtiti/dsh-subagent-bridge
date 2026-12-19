@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-<video src="https://github.com/user-attachments/assets/07ed8bd8-bbfa-4947-b138-73bef63f864a" controls muted playsinline width="100%" aria-label="协作空间中文演示"></video>
+<img src="https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-zh.webp" width="100%" alt="两个智能体并行开发搜索功能，独立审查员要求修改界面，返工后通过验收。">
 
 **[正式版 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** 在 DSH 左侧栏新增了**协作空间**。在这里可以回放多模型协作、查看任务结果、分配模型和跟踪用量。[升级说明](#升级说明)
 
