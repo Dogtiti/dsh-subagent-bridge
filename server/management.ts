@@ -1,3 +1,4 @@
+import { BridgeError } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Target, Operation, Changes, TreeAction } from './types.js'
 import type { Host } from './host.js'
@@ -14,7 +15,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
     const record = worker ? resolveWorker(state, worker)?.record : undefined
     const id = operationId ?? record?.operationId
     const op = id == null ? undefined : state.operations.get(id)
-    if (!op || (worker && record?.sessionId !== op.sessionId)) throw new Error('Unknown operation or worker')
+    if (!op || (worker && record?.sessionId !== op.sessionId)) throw new BridgeError('unknownWorker')
     return op
   }
   const read = async (args: Target) => {
@@ -38,16 +39,16 @@ export function management(ctx: Host, state: State, settings: Settings) {
     const op = await read(args)
     if (op.endedAt) return { accepted: false, confirmed: op.status === 'aborted', status: op.status }
     if (state.workers.get(op.taskName)?.operationId !== op.operationId || op.queued || op.status !== 'accepted') {
-      throw new Error('Cannot cancel a queued, superseded or uncertain dispatch')
+      throw new BridgeError('cannotCancel')
     }
     const controller = ctx.get('sessionController')
-    if (typeof controller?.cancel !== 'function') throw new Error('Host does not support cancellation')
-    if (ctx.get('agents')?.get?.(op.sessionId)?.status !== 'running') throw new Error('No active turn to cancel')
+    if (typeof controller?.cancel !== 'function') throw new BridgeError('cancelUnsupported')
+    if (ctx.get('agents')?.get?.(op.sessionId)?.status !== 'running') throw new BridgeError('noActiveTurn')
     if (!op.cancelRequested) {
       op.cancelRequested = true
       try {
         const receipt = await controller.cancel({ sessionId: op.sessionId })
-        if (!receipt?.accepted) throw new Error('Host refused cancellation')
+        if (!receipt?.accepted) throw new BridgeError('cancelRefused')
       } catch (error) {
         delete op.cancelRequested
         throw error

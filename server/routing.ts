@@ -1,3 +1,4 @@
+import { BridgeError } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Profile, Operation, Model, RouteOptions, Route, Candidate, Choice, Usage } from './types.js'
 import type { Host } from './host.js'
@@ -6,7 +7,7 @@ import { applyModelSpec, prepareModel } from './sessions.js'
 
 function candidate(entry?: Choice) {
   const value = typeof entry === 'string' ? { model: entry } : entry
-  if (typeof value?.model !== 'string' || !value.model.trim()) throw new Error('Each candidate needs a model')
+  if (typeof value?.model !== 'string' || !value.model.trim()) throw new BridgeError('candidateModel')
   return { model: value.model.trim(), reasoningEffort: value.reasoningEffort }
 }
 
@@ -21,7 +22,7 @@ export function normalizeRoute(entry?: Route) {
     !Array.isArray(route?.fallback ?? []) ||
     (route?.fallback?.length ?? 0) > 32
   )
-    throw new Error('Invalid model pool')
+    throw new BridgeError('modelPool')
   return {
     pool: pool.map(candidate),
     fallback: (route?.fallback ?? []).map(candidate),
@@ -60,7 +61,7 @@ export function preferences(state: State, settings: Settings, root?: string) {
 
 export function validatePreferences(input: Profile) {
   const mode = input.mode ?? 'auto'
-  if (!modes.includes(mode)) throw new Error('Invalid orchestration mode')
+  if (!modes.includes(mode)) throw new BridgeError('invalidMode')
   const result = {
     ...(input.mode == null ? {} : { mode }),
     planner: input.planner === 'caller' ? 'caller' : candidate(input.planner),
@@ -79,9 +80,9 @@ export function validatePreferences(input: Profile) {
     result.maxRevisions < 0 ||
     result.maxRevisions > 5
   )
-    throw new Error('Invalid concurrency or revisions')
+    throw new BridgeError('invalidLimits')
   for (const [key, route] of Object.entries(input.routes ?? {})) {
-    if (!/^[a-z][a-z0-9_-]{0,40}$/.test(key)) throw new Error('Invalid task type')
+    if (!/^[a-z][a-z0-9_-]{0,40}$/.test(key)) throw new BridgeError('taskType')
     result.routes[key] = normalizeRoute(route)
   }
   return result
@@ -91,7 +92,7 @@ function candidates(state: State, settings: Settings, root: string | undefined, 
   const profile = preferences(state, settings, root)
   const named = Object.hasOwn(profile.routes, type)
   const route = named ? profile.routes[type] : profile.executor
-  if (!route) throw new Error('Configure an executor or a route for ' + type)
+  if (!route) throw new BridgeError('routeRequired', type)
   const { pool, fallback, strategy } = normalizeRoute(route)
   const key = JSON.stringify([root, named ? type : '*'])
   state.cursors ??= {}

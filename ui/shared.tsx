@@ -1,8 +1,8 @@
 import { Button } from './components/controls'
 import { Icon } from './components/Icon'
-import { createContext, useContext, type CSSProperties } from 'react'
+import { createContext, useContext, useState, type CSSProperties } from 'react'
 import type { Runtime } from './runtime'
-import { t } from './i18n.js'
+import { diagnostic, t, type Issue } from './i18n.js'
 import s from './studio.module.css'
 
 export const Context = createContext<{
@@ -15,6 +15,13 @@ export const Context = createContext<{
 }>(null!)
 export type Target = { workflowId?: string; operationId?: string }
 export const useStudio = () => useContext(Context)
+// Resolve the current label during render, including errors already on screen
+// when DSH changes language. Never retry a failed operation just to translate it.
+export function useFailure() {
+  const [value, set] = useState<Issue | 'requestFailed' | 'needDefaultExecutor'>()
+  return [typeof value === 'string' ? t(value) : value && diagnostic(value), set] as const
+}
+
 export const colors = ['#15b397', '#9369eb', '#ed9c43', '#499fea', '#df708f', '#549c69']
 export const ink = (color: string) => ({ '--tone': color }) as CSSProperties
 export function tone(state: string) {

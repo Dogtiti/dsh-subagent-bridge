@@ -9,7 +9,9 @@ import { createApi, handleJsonRpc, loadWorkers } from '../lib/index.js'
 import { resolveSettings } from '../lib/settings.js'
 import { onSessionEvent } from '../lib/tracking.js'
 import { dashboardRoute } from '../lib/dashboard.js'
-import { boardSnapshot } from '../lib/board.js'
+import { createState } from '../lib/api.js'
+import { boardSnapshot, boardWorkflow } from '../lib/board.js'
+import { collaboration } from '../lib/collaboration.js'
 import { assignment, planPrompt, reviewPrompt } from '../lib/prompts.js'
 
 async function fixture(t, config = {}) {
@@ -345,6 +347,15 @@ test('two failed attempts at one check stop only the owning turn and block autom
   const stopped = await h.api.workflow({ workflowId, timeoutMs: 3000 })
   assert.equal(stopped.status, 'blocked')
   assert.match(stopped.tasks[0].error, /failed twice/)
+  assert.ok(!('diagnostic' in stopped.tasks[0]), 'keep panel metadata off MCP')
+  const expected = { code: 'repeatedCheck' }
+  const card = (await boardSnapshot(h.ctx, h.state, h.settings)).workflows[0]
+  assert.deepEqual(card.diagnostic, expected)
+  assert.deepEqual(boardWorkflow(h.ctx, h.state, stopped).diagnostic, expected)
+  assert.deepEqual(collaboration(h.state, workflowId, h.ctx).space.agents[0].attention.diagnostic, expected)
+  const restored = createState()
+  await loadWorkers(h.settings, restored)
+  assert.deepEqual(restored.workflows.get(workflowId).tasks[0].diagnostic, expected)
   assert.equal(stopped.tasks[1].status, 'completed')
   assert.equal(h.requests.length, 2)
   assert.doesNotMatch(JSON.stringify(stopped), /private-arg/)
@@ -353,6 +364,8 @@ test('two failed attempts at one check stop only the owning turn and block autom
   const fixed = await h.api.workflow({ workflowId, action: 'revise', task: 'one', feedback: 'fix', timeoutMs: 4000 })
   assert.equal(fixed.status, 'awaiting_review')
   assert.match(h.requests.at(-1).content[0].text, /only affected behavior/)
+  assert.equal(h.state.workflows.get(workflowId).tasks[0].diagnostic, undefined)
+  assert.equal(boardWorkflow(h.ctx, h.state, fixed).diagnostic, undefined)
 })
 
 test('an explicit integration task survives planning and a failed reviewer check blocks approval', async t => {
@@ -376,6 +389,7 @@ test('an explicit integration task survives planning and a failed reviewer check
   assert.match(h.requests[1].content[0].text, /"name":"a","result":"done"/)
   assert.equal(run.control.checks[0].status, 'failed')
   assert.match(run.error, /Observed check failed/)
+  assert.equal(boardWorkflow(h.ctx, h.state, run).diagnostic.code, 'checkFailed')
 })
 
 test('batch validates cycles and sends dependencies only after completion', async (t) => {
@@ -452,7 +466,18 @@ test('owner panel handles scoped configuration and never exposes an arbitrary to
   for (const action of ['policy', 'configure']) {
     const invalid = await call(action, { cwd: 'beta', profile })
     assert.equal(invalid.status, 400)
-    assert.match((await invalid.json()).error, /absolute project directory/)
+    const failure = await invalid.json()
+    assert.equal(failure.code, 'projectPath')
+    assert.match(failure.error, /absolute project directory/)
+  }
+  for (const [override, code] of [
+    [{ planner: {} }, 'candidateModel'], [{ executor: [] }, 'modelPool'],
+    [{ mode: 'invalid' }, 'invalidMode'], [{ maxRevisions: 10 }, 'invalidLimits'],
+    [{ routes: { 'not valid': 'p/a' } }, 'taskType'],
+  ]) {
+    const invalid = await call('configure', { profile: { ...profile, ...override } })
+    assert.equal(invalid.status, 400)
+    assert.equal((await invalid.json()).code, code)
   }
   assert.equal((await call('configure', { profile, cwd: h.dir })).status, 200)
   const settings = (await h.cold()).policy({ cwd: h.dir })
@@ -471,7 +496,9 @@ test('the MCP prompt and policy respect the Codex hook and explicit activation',
   assert.match(init.instructions, /Follow the Codex DSH hook/)
   assert.match(init.instructions, /Without it.*explicit/)
   assert.equal(init.capabilities.prompts.listChanged, false)
-  const { name } = (await rpc('prompts/list')).result.prompts[0]
+  assert.match(init.instructions, /编排模式/)
+  const { name, description } = (await rpc('prompts/list')).result.prompts[0]
+  assert.doesNotMatch(description, /\p{Script=Han}/u)
   assert.equal(name, 'orchestrate')
   assert.equal((await rpc('prompts/get', { name, arguments: { goal: '  ' } })).error.code, -32602)
   const prompt = (await rpc('prompts/get', { name, arguments: { goal: '补测试' } })).result.messages[0]

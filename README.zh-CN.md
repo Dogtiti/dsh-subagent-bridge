@@ -317,11 +317,14 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ```bash
 npm ci --ignore-scripts
+npm run check:i18n
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+运行 `npm run check:i18n` 可检查面板文案、插件简介与错误占位符。界面文案统一放在 `ui/i18n.ts`。新增插件错误时，在 `server/diagnostics.ts` 定义稳定的错误码和英文回退文案，并在 `ui/i18n.ts` 补上中文模板。供应商报错和用户内容保留原文。
 
 协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后上限为 80 KiB。安装插件无需额外下载依赖。
 

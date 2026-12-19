@@ -146,7 +146,7 @@ export function Insights({ report: { priced, usage } }: { report: Report }) {
           <div>
             {t('totalTokens')}
             <strong>{fmt(g.total)}</strong>
-            <small>{g.total.toLocaleString(lang)} tokens</small>
+            <small>{t('tokenCount', g.total.toLocaleString(lang))}</small>
           </div>
           <div title={t('cacheHelp')}>
             {t('cacheHit')}
@@ -223,7 +223,7 @@ export function Insights({ report: { priced, usage } }: { report: Report }) {
               ))}
             </div>
             <span title={row.total.toLocaleString(lang)}>
-              {fmt(row.total)} tok<small>{t('historyCount', row.count)}</small>
+              {t('compactTokens', fmt(row.total))}<small>{t('historyCount', row.count)}</small>
             </span>
             <time>{duration(row.time)}</time>
             {priced && (

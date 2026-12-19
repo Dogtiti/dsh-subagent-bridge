@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { createRuntime, path, type Host } from './runtime'
 import { Icon } from './shared'
+import { t } from './i18n.js'
 import { Studio } from './Studio'
 import './tailwind.css'
 import s from './studio.module.css'
@@ -40,7 +41,7 @@ export function apply(ctx: Host) {
             name: 'sidebar.panellist',
             id,
             order: 30,
-            label: () => (runtime.snapshot().lang === 'en' ? 'Collaboration' : '协作空间'),
+            label: () => t('space'),
           },
           Mark,
         ),

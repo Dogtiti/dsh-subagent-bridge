@@ -2,7 +2,7 @@ import { Button, Segments, Input, SearchField } from './components/controls'
 import { Picker } from './components/combobox'
 import { Confirm } from './components/dialog'
 import { useEffect, useState } from 'react'
-import { call, message } from './runtime'
+import { call, asIssue } from './runtime'
 import {
   Chat,
   colors,
@@ -15,13 +15,14 @@ import {
   Status,
   type Target,
   tone,
+  useFailure,
   useStudio,
 } from './shared'
-import { diagnostic, t } from './i18n.js'
+import { diagnostic, t, type Issue } from './i18n.js'
 import { Markdown } from './Markdown'
 import s from './studio.module.css'
 
-type Task = Target & {
+type Task = Target & Issue & {
   goal?: string
   title?: string
   task_name?: string
@@ -32,7 +33,6 @@ type Task = Target & {
   stage?: string
   createdAt: number
   completedAt?: number
-  issue?: string
   done?: number
   total?: number
   agents?: { name: string; status: string }[]
@@ -164,7 +164,7 @@ export function Tasks({ board }: { board: Board }) {
               <Chain task={task} />
               {(task.issue || task.review) && (
                 <p>
-                  {task.issue ||
+                  {diagnostic(task) ||
                     task.review?.feedback ||
                     t(task.review?.verdict === 'accept' ? 'reviewPassed' : 'reviewChanges')}
                 </p>
@@ -219,7 +219,7 @@ export function Tasks({ board }: { board: Board }) {
 export function Drawer({ target, close, inSpace }: { target: Target; close: () => void; inSpace: boolean }) {
   const { revision, host, go } = useStudio()
   const [info, show] = useState<Detail>(),
-    [error, fail] = useState(''),
+    [error, fail] = useFailure(),
     [busy, working] = useState(false)
   const [pending, ask] = useState<'cancel' | 'resume' | 'rerun'>()
   const flow = target.workflowId
@@ -232,7 +232,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           if (!ctrl.signal.aborted) show(data)
         })
         .catch((e) => {
-          if (!ctrl.signal.aborted) fail(message(e))
+          if (!ctrl.signal.aborted) fail(asIssue(e))
         })
     return () => ctrl.abort()
   }, [target, revision, busy, flow])
@@ -240,7 +240,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     if (busy) return
     ask(undefined)
     working(true)
-    fail('')
+    fail(undefined)
     try {
       const next = await call<Detail>(
         flow ? 'workflow' : 'cancel',
@@ -249,7 +249,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
       if (action === 'rerun' && next.workflowId) go(next.workflowId)
       host.refresh()
     } catch (e) {
-      fail(message(e))
+      fail(asIssue(e))
     } finally {
       working(false)
     }
@@ -280,7 +280,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               {q}
             </p>
           ))}
-          {info.issue && <p className={s.error}>{diagnostic(info.issue)}</p>}
+          {info.issue && <p className={s.error}>{diagnostic(info)}</p>}
           {info.review && (
             <div className={s.conclusion} data-result="review">
               <strong>{t(info.review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed')}</strong>

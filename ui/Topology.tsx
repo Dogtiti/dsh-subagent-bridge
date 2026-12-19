@@ -2,32 +2,32 @@ import { Button, Segments, Switch } from './components/controls'
 import { CommandList } from './components/combobox'
 import { Confirm } from './components/dialog'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { call, message } from './runtime'
-import { colors, folder, projectOption, Icon, ink, Modal, modelName, useStudio } from './shared'
+import { call, asIssue } from './runtime'
+import { colors, folder, projectOption, Icon, ink, Modal, modelName, useFailure, useStudio } from './shared'
 import { Models, normalize, profile, type Profile, type Policy, type Route } from './Models'
-import { diagnostic, t } from './i18n.js'
+import { diagnostic, t, type Issue } from './i18n.js'
 import { orbit } from './orbit.js'
 import s from './studio.module.css'
 
 const types = ['coding', 'ui', 'documentation', 'review', 'complex', 'research']
 const modes = ['off', 'manual', 'auto', 'strict']
-type Health = { installed: boolean; needsUpdate: boolean; issue?: string; lastSeenAt?: number }
+type Health = Issue & { installed: boolean; needsUpdate: boolean; lastSeenAt?: number }
 function Hooks() {
   const [show, open] = useState(false),
     [info, set] = useState<Health>()
   const [removing, remove] = useState(false)
   const [busy, wait] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useFailure()
   const { host, lang } = useStudio()
   async function check(action: string, signal = host.signal) {
     remove(false)
     wait(true)
-    fail('')
+    fail(undefined)
     try {
       const value = await call<Health>('codexHooks', { action, confirm: action !== 'status' }, signal)
       if (!signal.aborted) set(value)
     } catch (e) {
-      if (!signal.aborted) fail(message(e))
+      if (!signal.aborted) fail(asIssue(e))
     } finally {
       if (!signal.aborted) wait(false)
     }
@@ -60,14 +60,14 @@ function Hooks() {
         style={ink(error || info?.issue ? '#e96363' : seen ? '#22bd87' : '#e8a342')}
       >
         <i />
-        Codex Hook
+        {t('hookName')}
         <Icon name="down" size={13} />
       </Button>
       {show && (
-        <Modal title="Codex Hook" close={() => open(false)}>
+        <Modal title={t('hookName')} close={() => open(false)}>
           <strong>{t(health)}</strong>
           {error || info?.issue ? (
-            <p className={s.error}>{error || diagnostic(info?.issue ?? '')}</p>
+            <p className={s.error}>{error || (info && diagnostic(info))}</p>
           ) : (
             <p>
               {seen
@@ -315,14 +315,14 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   const [dialog, open] = useState(''),
     [catalog, models] = useState<string[]>([])
   const [busy, wait] = useState(false),
-    [error, fail] = useState('')
+    [error, fail] = useFailure()
   const workspace = useRef<HTMLDivElement>(null)
   const [query, search] = useState('')
   const path = /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(query.trim()) ? query.trim() : ''
   const [pendingScope, askScope] = useState<string>()
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const patch = (next: Partial<Profile>) => {
-    fail('')
+    fail(undefined)
     change({ ...draft!, ...next })
   }
   const close = () => {
@@ -336,7 +336,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   }
   async function load(cwd: string, signal = host.signal) {
     wait(true)
-    fail('')
+    fail(undefined)
     close()
     try {
       const { profile: p } = await call<{ profile: Policy }>('policy', { cwd: cwd || undefined }, signal)
@@ -345,7 +345,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
       change(profile(p))
       save(profile(p))
     } catch (e) {
-      if (!signal.aborted) fail(message(e))
+      if (!signal.aborted) fail(asIssue(e))
     } finally {
       if (!signal.aborted) wait(false)
     }
@@ -375,9 +375,9 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   if (!visible) return null
   async function commit() {
     if (!draft || busy) return
-    if (!draft.executor?.pool.length && draft.mode !== 'off') return fail(t('needDefaultExecutor'))
+    if (!draft.executor?.pool.length && draft.mode !== 'off') return fail('needDefaultExecutor')
     wait(true)
-    fail('')
+    fail(undefined)
     try {
       const p = profile(
         await call<Policy>('configure', { cwd: scope || undefined, profile: draft }, host.signal),
@@ -386,7 +386,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
       change(p)
       host.refresh()
     } catch (e) {
-      fail(message(e))
+      fail(asIssue(e))
     } finally {
       wait(false)
     }
@@ -456,7 +456,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
                 disabled={busy}
                 onClick={() => {
                   change(saved)
-                  fail('')
+                  fail(undefined)
                 }}
               >
                 {t('reset')}

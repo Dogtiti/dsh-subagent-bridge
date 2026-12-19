@@ -319,11 +319,14 @@ Use Node.js 22.18+ or 24 for development. Some tests import TypeScript modules d
 
 ```bash
 npm ci --ignore-scripts
+npm run check:i18n
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+Run `npm run check:i18n` to check the Studio catalog, plugin metadata and diagnostic placeholders. Put interface text in `ui/i18n.ts`. For a bridge error, add a stable code and English fallback in `server/diagnostics.ts` and the matching Chinese template in `ui/i18n.ts`. Leave provider messages and user content untouched.
 
 Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) components use Base UI, Lucide and prefixed Tailwind CSS utilities without Preflight. Canvas effects and responsive layout stay in CSS Modules. The client loads from one script with an 80 KiB gzip budget. The plugin requires no extra packages at installation.
 

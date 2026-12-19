@@ -1,3 +1,4 @@
+import { BridgeError } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Operation, Outcome, Worker, RouteOptions, Model, Retry, Workflow, Waiter } from './types.js'
 import type { Host } from './host.js'
@@ -192,7 +193,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
     const flow = options.workflowId ? state.workflows.get(options.workflowId) : undefined
     const selection = options.appliedModel ?? ctx.get('agents')?.get?.(sessionId)?.model?.current?.()
       ?? prior?.model ?? (flow?.budget == null ? undefined : ctx.get('agentDefaultModel')?.currentSelection?.())
-    if (flow?.budgetExceeded) throw new Error('Workflow budget reached')
+    if (flow?.budgetExceeded) throw new BridgeError('budgetReached')
     if (flow?.budget != null && estimate(settings, selection, { inputTokens: 1, outputTokens: 1 }) == null) {
       throw new Error('Workflow budget requires prices for every selected model')
     }

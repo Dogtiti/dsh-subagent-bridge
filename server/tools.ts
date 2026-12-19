@@ -271,7 +271,7 @@ add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removi
   ...target, action: { type: 'string', enum: ['summary', 'diff', 'apply', 'cleanup'] }, files: strings, confirm: bool,
 })
 add('dsh_batch', 'Run a dependency graph on DSH only. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
-add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration (编排模式). No native subagents.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
+add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration. No native subagents.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
 add('dsh_orchestrate', 'Use when the project policy or user requests orchestration. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
   ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])

@@ -31,7 +31,10 @@ function observation(ctx: Host, state: State, op: Operation | undefined, endedAt
 
 function attention(state: State, job: Job, op?: Operation) {
   if (['blocked', 'failed', 'uncertain'].includes(job.status))
-    return { issue: typeof job.error === 'string' ? job.error.slice(0, 420) : short(op?.errorCode) }
+    return {
+      issue: typeof job.error === 'string' ? job.error.slice(0, 420) : short(op?.errorCode),
+      diagnostic: job.diagnostic,
+    }
   if (!op || job.status !== 'running' || op.endedAt || op.handedOff || !state.owned?.has(op.sessionId)) return
   const record = state.workers.get(op.taskName)
   if (record?.sessionId !== op.sessionId || record.handedOff) return

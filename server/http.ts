@@ -210,7 +210,7 @@ export async function handleJsonRpc(message: unknown, api: BridgeApi, options: {
     case 'ping':
       return ok(id, {})
     case 'prompts/list':
-      return ok(id, { prompts: [{ name: 'orchestrate', description: '编排模式 · Plan and verify here, execute through DSH',
+      return ok(id, { prompts: [{ name: 'orchestrate', description: 'Plan and verify here, execute through DSH',
         arguments: [{ name: 'goal', description: 'Goal and constraints', required: true }] }] })
     case 'prompts/get': {
       const goal = params?.arguments?.goal

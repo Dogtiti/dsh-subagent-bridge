@@ -1,6 +1,7 @@
+import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { Settings, State } from './types.js'
-type Handler = { type?: string; command?: string }
+type Handler = { type?: string; command?: string; statusMessage?: string }
 type HookGroup = { hooks: Handler[]; matcher?: string }
 type HookFile = { hooks: Record<string, HookGroup[]> }
 
@@ -10,6 +11,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
+const minimumNode = 22
 const events = ['UserPromptSubmit', 'PreToolUse']
 const marker = ' --dsh-bridge-hook-v1'
 const matcher =
@@ -18,9 +20,9 @@ const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const writable = new Set()
 
 function quote(value: string) {
-  if (/[\r\n\0]/.test(value)) throw new Error('Hook 路径包含不支持的字符。')
+  if (/[\r\n\0]/.test(value)) throw new BridgeError('hookPath')
   if (process.platform === 'win32') {
-    if (/["%\x60$!]/.test(value)) throw new Error('Hook 路径包含不支持的字符。')
+    if (/["%\x60$!]/.test(value)) throw new BridgeError('hookPath')
     return '"' + value + '"'
   }
   return "'" + value.replaceAll("'", "'\\''") + "'"
@@ -40,7 +42,7 @@ async function nodeBinary() {
   const nvm = join(homedir(), '.nvm', 'versions', 'node')
   const versions = await readdir(nvm).catch(() => [])
   for (const version of versions
-    .filter((v) => /^v\d+\.\d+\.\d+$/.test(v) && Number(v.slice(1).split('.')[0]) >= 22)
+    .filter((v) => /^v\d+\.\d+\.\d+$/.test(v) && Number(v.slice(1).split('.')[0]) >= minimumNode)
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })))
     paths.push(join(nvm, version, 'bin'))
   for (const dir of paths.filter(isAbsolute)) {
@@ -50,13 +52,13 @@ async function nodeBinary() {
       return file
     } catch {}
   }
-  throw new Error('找不到独立的 Node.js 运行环境。请安装 Node.js 22 或更高版本后再配置。')
+  throw new BridgeError('hookNode', minimumNode)
 }
 
 async function regular(path: string) {
   try {
     const stat = await lstat(path)
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('配置路径不是独立的普通文件，已停止修改。')
+    if (!stat.isFile() || stat.nlink !== 1) throw new BridgeError('hookFile')
     return await readFile(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -66,7 +68,7 @@ async function regular(path: string) {
 
 async function ensureDir(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 })
-  if (!(await lstat(path)).isDirectory()) throw new Error('配置目录不能是符号链接。')
+  if (!(await lstat(path)).isDirectory()) throw new BridgeError('hookDirectory')
 }
 
 async function replace(path: string, before: string|null, after: string) {
@@ -75,7 +77,7 @@ async function replace(path: string, before: string|null, after: string) {
   await writeFile(tmp, after, { flag: 'wx', mode: 0o600 })
   try {
     if (before != null) await writeFile(path + '.dsh-' + suffix + '.bak', before, { flag: 'wx', mode: 0o600 })
-    if ((await regular(path)) !== before) throw new Error('配置已被其他程序修改，请重新检查。')
+    if ((await regular(path)) !== before) throw new BridgeError('hookConflict')
     await rename(tmp, path)
   } finally {
     await unlink(tmp).catch(() => {})
@@ -98,11 +100,11 @@ function parse(raw: string|null): HookFile {
     }
     return data
   } catch {
-    throw new Error('hooks.json 无法安全合并，请检查 JSON 格式。原文件未修改。')
+    throw new BridgeError('hookJson')
   }
 }
 
-function group(event: string, command: string) {
+function group(event: string, command: string, statusMessage?: string) {
   return {
     ...(event === 'PreToolUse' ? { matcher } : {}),
     hooks: [
@@ -110,7 +112,9 @@ function group(event: string, command: string) {
         type: 'command',
         command,
         timeout: 5,
-        statusMessage: event === 'UserPromptSubmit' ? 'DSH · 读取编排策略' : 'DSH · 检查执行方式',
+        statusMessage: statusMessage ?? (event === 'UserPromptSubmit'
+          ? 'DSH · Reading orchestration policy'
+          : 'DSH · Checking execution mode'),
       },
     ],
   }
@@ -129,7 +133,7 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
   const folder = join(home, 'dsh-subagent-bridge')
   const file = join(home, 'hooks.json')
   async function manage(action: string) {
-    if (!isAbsolute(home)) throw new Error('CODEX_HOME 必须为绝对路径。')
+    if (!isAbsolute(home)) throw new BridgeError('hookHome')
     const raw = await regular(file)
     const data = parse(raw)
     const old = new Map<string, string>()
@@ -157,12 +161,12 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
       ')\n'
     const runtime = join(folder, 'bridge-' + digest(script) + '.mjs')
     const installed = current.length > 0
-    let command: string | undefined, issue: string | undefined
+    let command: string | undefined, issue: unknown
     if (action !== 'remove') {
       try {
         command = quote(await nodeBinary()) + ' ' + quote(runtime) + marker
       } catch (error) {
-        issue = errorMessage(error)
+        issue = error
       }
     }
     const active =
@@ -170,24 +174,30 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
       !!command &&
       current.length === 2 &&
       events.every((event) =>
-        current.some((entry) => entry.event === event && isDeepStrictEqual(entry.g, group(event, command!))),
+        current.some(({ event: installedEvent, g }) => {
+          // A previous version may have installed a localized status label.
+          // Never invalidate trust or rewrite hooks solely for display copy.
+          const label = g.hooks[0]?.statusMessage
+          return installedEvent === event && typeof label === 'string' && isDeepStrictEqual(g, group(event, command!, label))
+        }),
       ) &&
       (await regular(runtime)) === script
     if (action === 'status' || (action === 'install' && active) || (action === 'remove' && !installed)) {
       return {
         installed,
         needsUpdate: installed && !active && action !== 'remove',
-        issue,
+        issue: issue == null ? undefined : errorMessage(issue),
+        diagnostic: diagnosticOf(issue),
         lastSeenAt: installed ? state.lastCodexHookAt : undefined,
       }
     }
-    if (issue) throw new Error(issue)
+    if (issue) throw issue
     await ensureDir(home)
     await ensureDir(folder)
     if (action === 'install') {
       const previous = await regular(runtime)
       if (previous == null) await writeFile(runtime, script, { flag: 'wx', mode: 0o600 })
-      else if (previous !== script) throw new Error('Hook 脚本内容已被修改，已停止安装。')
+      else if (previous !== script) throw new BridgeError('hookScript')
     }
     for (const event of events) {
       if (!data.hooks[event] && action === 'remove') continue
@@ -213,8 +223,8 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
     return { installed: action === 'install', needsUpdate: false, changed: true, backedUp: raw != null }
   }
   return async (action: string) => {
-    if (!['status', 'install', 'remove'].includes(action)) throw new Error('未知的 Hook 操作。')
-    if (writable.has(file)) throw new Error('正在更新 Codex Hook，请稍后重试。')
+    if (!['status', 'install', 'remove'].includes(action)) throw new BridgeError('hookAction')
+    if (writable.has(file)) throw new BridgeError('hookBusy')
     writable.add(file)
     try {
       return await manage(action)

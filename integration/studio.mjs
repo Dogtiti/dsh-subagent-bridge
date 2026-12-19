@@ -159,6 +159,8 @@ try {
       if (action === 'collaboration') state.selected = args.workflowId
       if (action === 'policy') state.scope = args.cwd
       state.requests.push(action)
+      if (action === 'codexHooks' && state.hookError)
+        return Response.json(state.hookError, { status: 400 })
       const data = {
         projects: { projects },
         models,
@@ -385,7 +387,21 @@ try {
   await button('Codex Hook').hover()
   await locate('[role=tooltip]').waitFor()
   await button('Codex Hook').click()
+  await page.evaluate(() => {
+    window.fixture.hookError = { code: 'hookNode', params: [22], error: 'Standalone Node.js 22 missing' }
+  })
   await button('检查状态').click()
+  await dialog.getByText(/请安装 Node.js 22/).waitFor()
+  const hookCount = () => page.evaluate(() => window.fixture.requests.filter(action => action === 'codexHooks').length)
+  const attempts = await hookCount()
+  await appearance('en', true)
+  await dialog.getByText('Standalone Node.js 22 missing').waitFor()
+  await appearance('zh', false)
+  await dialog.getByText(/请安装 Node.js 22/).waitFor()
+  assert.equal(await hookCount(), attempts, 'language changes must not repeat a hook request')
+  await page.evaluate(() => { delete window.fixture.hookError })
+  await button('检查状态').click()
+  await dialog.getByText('已写入').waitFor()
   await escape()
   await locate('aside button').focus()
   await page.keyboard.press('Control+k')
@@ -452,11 +468,11 @@ try {
   await page.getByText(/75.0%/).waitFor()
   await page.evaluate(() => (window.fixture.groups[0].totalTokens = 21000))
   await button('刷新').click()
-  await page.getByText('35,900 tokens').waitFor()
+  await page.getByText('35,900 Token').waitFor()
   assert.match(await button('供应商').innerText(), /opencode-go/)
   await page.evaluate(() => window.fixture.groups.pop())
   await button('刷新').click()
-  await page.getByText('21,000 tokens').waitFor()
+  await page.getByText('21,000 Token').waitFor()
   assert.match(await button('供应商').innerText(), /zai/)
   assert.equal(await page.getByText(/75.0%/).count(), 0, 'do not reuse quota for a different provider')
   await button('供应商').click()
@@ -465,6 +481,7 @@ try {
   await page.getByText(/75.0%/).waitFor()
   await appearance('en', true)
   await button('Check quota').waitFor()
+  await page.getByText('21,000 tokens').waitFor()
   await page.evaluate(() => {
     const { sample } = window.fixture
     window.fixture.scene = {

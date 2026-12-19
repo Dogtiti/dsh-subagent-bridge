@@ -141,6 +141,21 @@ test('blocked turns and pending questions have actionable reasons, without chang
   assert.equal(boardResult(h.state, info).status, 'blocked')
 })
 
+test('pending questions and old worker output never inherit a matching bridge code', async () => {
+  const h = host()
+  const task = { name: 'job', status: 'blocked', error: 'Forbidden' }
+  const flow = h.flow('old', { status: 'blocked', tasks: [task] })
+  const card = async () => (await h.snapshot()).workflows[0]
+  assert.equal((await card()).diagnostic, undefined)
+  flow.diagnostic = { code: 'forbidden' }
+  flow.error = task.error
+  assert.deepEqual((await card()).diagnostic, flow.diagnostic)
+  task.pendingQuestion = { questions: [{ question: 'Forbidden' }] }
+  assert.equal((await card()).diagnostic, undefined)
+  flow.status = 'cancelled'
+  assert.equal(boardWorkflow(h.ctx, h.state, { ...flow, workflowId: flow.id }).diagnostic, undefined)
+})
+
 test('review advice follows the current revision and does not accept the workflow', async () => {
   const h = host()
   const flow = h.flow('f', {

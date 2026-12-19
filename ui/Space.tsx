@@ -468,7 +468,7 @@ const Inspection = memo(
             <strong>{tokens?.toLocaleString(lang) ?? '—'}</strong>
           </div>
         </div>
-        {a.attention?.issue && <p className={s.error}>{diagnostic(a.attention.issue)}</p>}
+        {a.attention?.issue && <p className={s.error}>{diagnostic(a.attention)}</p>}
         {a.attention?.questions?.map((q, i) => (
           <p key={i} className={s.notice}>
             {q}

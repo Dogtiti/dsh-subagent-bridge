@@ -1,4 +1,5 @@
 // Persistent records must also describe old snapshots with missing optional fields.
+import type { Diagnostic } from './diagnostics.js'
 import type { HostEvent, Question } from './host.js'
 import type { panelEvents } from './panel-events.js'
 
@@ -149,6 +150,7 @@ export interface Job extends Partial<TaskSpec> {
   worker?: string
   operationId?: string
   error?: string
+  diagnostic?: Diagnostic
   retry?: Retry
   retryAt?: number
   failures?: number
@@ -206,6 +208,7 @@ export type Workflow = {
   workspace: boolean | string
   review?: string
   error?: string
+  diagnostic?: Diagnostic
   blocker?: string
   waitingReceipt?: boolean
   rerunOf?: string
