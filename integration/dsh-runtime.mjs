@@ -23,6 +23,8 @@ const load = (name) =>
   import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/dsh-' + name + '/lib/index.js')
 const session = await load('session')
 const agent = await load('agent')
+// 0.2.2 has AgentModel but still uses the original Session constructor.
+const legacySelection = typeof agent.AgentModel !== 'function'
 const store = legacy ? session : await load('session-store')
 const data = legacy ? null : await load('session-data')
 
@@ -35,7 +37,7 @@ function createSession(id) {
 function liveAgent(s) {
   const events = new Map()
   const instance = { session: s, status: 'idle', current: undefined }
-  if (legacy) {
+  if (legacySelection) {
     const selection = {}
     agent.installModelSelection(
       {
@@ -82,7 +84,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   let defaultWrites = 0,
     review = 0
   const sessionController = {
-    agents: legacy ? { selectForNextRequest: (target, choice) => target.select(choice) } : {},
+    agents: legacySelection ? { selectForNextRequest: (target, choice) => target.select(choice) } : {},
     selectModel: () => {
       defaultWrites++
       throw new Error('global model write')
@@ -105,9 +107,15 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         { role: 'user', source: { kind: 'user', rpcId: req.requestId }, content: req.content },
         { surfaceOp: 'append' },
       )
-      // The desktop host appends context as user-role messages after the prompt.
-      for (const kind of ['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']) {
-        send('user/message', { role: 'user', source: { kind }, content: [{ type: 'text', text: 'context' }] }, { surfaceOp: 'append' })
+      // A context plugin can inject a user-role message between host reminders (#12).
+      for (const source of [
+        { kind: 'agent-instructions' },
+        { kind: 'runtime-context' },
+        { kind: 'skill-catalog' },
+        { kind: 'engramory', speaker: { role: 'none' } },
+        { kind: 'time-context' },
+      ]) {
+        send('user/message', { role: 'user', source, content: [{ type: 'text', text: 'context' }] }, { surfaceOp: 'append' })
       }
       if (current.model === 'primary') {
         send('turn/end', { turn, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'fixture' } } })

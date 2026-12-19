@@ -3,9 +3,15 @@
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
-for (const version of ['0.2.1-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) {
-  const legacy = version.startsWith('0.2.')
-  const modules = ['agent', 'session', 'llm', 'scope', ...(legacy ? [] : ['error', 'session-store', 'session-data'])]
+const sessionModules = ['error', 'session-store', 'session-data']
+for (const [version, cordis, extra] of [
+  ['0.2.1-rc.5', '~4.0.5', []],
+  ['0.2.2-rc.5', '~4.1.0', ['error', 'util-values']],
+  ['0.3.0-rc.1', '~4.2.0', sessionModules],
+  ['0.3.0-rc.2', '~4.2.0', sessionModules],
+  ['0.3.0-rc.3', '~4.2.0', sessionModules],
+]) {
+  const modules = ['agent', 'session', 'llm', 'scope', ...extra]
   execFileSync(
     'npm',
     [
@@ -19,7 +25,7 @@ for (const version of ['0.2.1-rc.5', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']) 
       '--no-save',
       '--package-lock=false',
       ...modules.map((name) => '@deepseek-ai/dsh-' + name + '@' + version),
-      '@deepseek-ai/cordis@' + (legacy ? '~4.0.5' : '~4.2.0'),
+      '@deepseek-ai/cordis@' + cordis,
     ],
     { stdio: 'inherit' },
   )
