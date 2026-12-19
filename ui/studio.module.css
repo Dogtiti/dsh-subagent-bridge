@@ -1168,7 +1168,11 @@
   background-size:7px 7px;
   background-repeat:no-repeat;
 }
-.transport {height:108px; padding-block:12px 15px}
+.workspace:has(.sky) {
+  --hud-height: 108px;
+  scrollbar-gutter: stable;
+}
+.transport {height:var(--hud-height); padding-block:12px 15px}
 .transport[hidden] {display:none}
 .transport[data-replay=false]:not([hidden]) {
   display:grid;
@@ -1188,8 +1192,5 @@
 @container studio (width > 760px) {
   .cast:has(> div:nth-child(3)) > :is(:first-child, :last-child) {flex:0 1 18%}
 }
-.sky:has([data-docked]) {flex:none; --orbit-height:545px}
-.sky:has([data-docked]) :is(.cast,canvas) {height:var(--orbit-height)}
-@container studio (max-width:760px) {
-  .sky:has([data-docked]) {--orbit-height:480px}
-}
+/* Let a docked card scroll below the HUD without resizing the canvas. */
+.sky:has([data-docked]) {overflow:visible}

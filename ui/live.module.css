@@ -431,10 +431,9 @@
   pointer-events: none;
 }
 .anchor[data-docked] {
-  position: relative;
-  top: auto !important;
-  left: auto !important;
-  margin: calc(var(--orbit-height) + 10px) auto 10px;
+  top: calc(100% + var(--hud-height)) !important;
+  left: 50% !important;
+  transform: translateX(-50%);
   width: min(460px, 100% - 20px);
   max-height: 420px;
 }

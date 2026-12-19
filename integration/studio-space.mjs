@@ -192,6 +192,8 @@ async function checkInspector(page, docked) {
     const problems = []
     if (box.left < bounds.left + 9.5 || box.right > bounds.right - 9.5) problems.push('clipped')
     if (panel.hasAttribute('data-docked') !== docked) problems.push('wrong layout')
+    if (docked && box.top < sky.nextElementSibling.getBoundingClientRect().bottom - 1)
+      problems.push('covered HUD')
     for (const member of sky.querySelectorAll('[data-member]')) {
       for (const label of member.children) {
         const r = label.getBoundingClientRect()

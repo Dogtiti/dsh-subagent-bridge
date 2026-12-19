@@ -293,7 +293,7 @@ function Stage({
     observer.observe(sky)
     place()
     // On a narrow panel the inspector is docked below the canvas.
-    if (getComputedStyle(node).position === 'relative') node.scrollIntoView({ block: 'nearest' })
+    if (node.hasAttribute('data-docked')) node.scrollIntoView({ block: 'nearest' })
     return () => observer.disconnect()
   }, [selected, members])
   useLayoutEffect(() => {
