@@ -12,7 +12,7 @@
 
 **效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
 
-**回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
+**回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。独立审查给出「建议通过」后仍可返工。只有主会话或指定的规划模型最终确认后，才显示「验收通过」。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
 
 面板通过 DSH 的用户专属通道接收 SSE 版本号，版本变化时刷新当前页面。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
 
@@ -153,7 +153,7 @@ dsh_worktree({ operationId, action: "apply", files: ["test/login.js"], confirm: 
 dsh_worktree({ operationId, action: "cleanup", confirm: true })
 ```
 
-使用 `cwd` 指定 Git 仓库根目录。`dsh_status`、`dsh_result` 与 `dsh_worktree` 提供文件和差异摘要，`checks` 列出最多 40 项识别到的前台 Bash 测试或构建检查。它记录运行器、结果及可用的退出码，不保存命令参数或原始输出。复合命令、后台任务和无法识别的工具可能没有结果。缺少记录不能视为通过。
+使用 `cwd` 指定 Git 仓库根目录。`dsh_status`、`dsh_result` 与 `dsh_worktree` 提供文件和差异摘要，`checks` 列出最多 40 项识别到的前台 Bash 测试或构建检查。它记录运行器、结果及可用的退出码，不保存命令参数或原始输出。每项检查请单独在前台运行，例如 `node --test check.test.mjs`。管道、重定向、组合命令和后台任务会被跳过，因为它们可能掩盖实际退出码。缺少记录不能视为通过。
 
 从项目根目录的当前 HEAD 新建 `feat/dsh-…` 分支，目录位于 `~/.codex/worktrees/<name>/<repo>`，可配置 `worktreeRoot`。不复制未提交的修改。项目仍按原仓库归属。不同 worktree 不会自动同步，依赖任务能得到前序报告和工作目录。需要上游改动时，先核对并合入或使用同一目录串行执行。应用只写明示文件，先检查冲突，不提交、不推送。清理只移除干净工作树，保留分支。
 
@@ -169,7 +169,7 @@ Use **Open collaboration** on a workflow card or choose a workflow in **Collabor
 
 **Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
-**Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
+**Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. After “Approval recommended”, the owner can still request changes. Only final approval by the caller or the designated planner marks the workflow as accepted. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
 The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
 
@@ -196,7 +196,7 @@ The bridge's [original prompts](src/prompts.js) draw on the public descriptions 
 - `dsh_status`, `dsh_result`, `dsh_logs` and `dsh_cancel` accept a worker or operation ID. Check cancellation confirmation. A wait timeout never cancels or reissues a prompt. Worker listings accept root, status, offset, limit and includeResults. Default previews cover 160 characters.
 - Explicit models take priority over project and global categories, then the default execution pool. The host checks catalog availability and call settings before session creation. Categories without a reserve can use the configured executor pool. Inspect `skippedModels` for skipped candidates. Selection rotates or uses random order. After selection, fallback requires a settled rate limit, quota or server error before any tool use or reply. Uncertain receipts hold ownership until confirmed. A pinned model stays pinned. Revisions reuse the worker. Optional escalation uses the complex route once after the revision limit.
 - `dsh_usage` groups retained results by root, model and type. [Example prices](#可选配置) are per million tokens. A batch or orchestration budget covers planning, retries, revisions and reviews. It requires model prices and serializes the run to account for remaining funds. Per-dispatch and UTC daily budgets are estimates. Unpriced models, delayed usage and unsupported cancellation can exceed these soft limits. Provider quota is separate.
-- [Worktree isolation](#git-隔离) starts at HEAD without local edits. Review the diff or conflicts using `dsh_worktree`. Applying explicitly selected files and removing a clean tree require confirmation. No automatic merge, commit, push or branch deletion. Independent trees exchange reports and paths only. Batch isolation applies to tasks without file lists as well. Observed foreground Bash checks expose the runner, outcome and available exit code. Missing evidence does not establish a pass.
+- [Worktree isolation](#git-隔离) starts at HEAD without local edits. Review the diff or conflicts using `dsh_worktree`. Applying explicitly selected files and removing a clean tree require confirmation. No automatic merge, commit, push or branch deletion. Independent trees exchange reports and paths only. Batch isolation applies to tasks without file lists as well. Observed foreground Bash checks expose the runner, outcome and available exit code. Run each check in its own foreground Bash call, for example `node --test check.test.mjs`. Pipes, redirects, chained commands and background jobs can mask the exit status, so the bridge skips them. Missing evidence does not establish a pass.
 - Coding and review turns use a scoped set of local tools where supported. Pass `compactTools: false` for broader integrations. Dependency summaries are bounded. Use `dsh_result` with the supplied operation ID for a truncated preview, subject to the retention limit. Actual check failures block orchestration until the same command succeeds or the worker is revised.
 - Missing prices produce null totals with unpriced counts and partial subtotals when available. After reload, confirmed receipts can restore a run to caller review without another dispatch. Pending work stays paused.
 - Local state includes assignments, results, usage and settings. Retention targets are 200 workers, 200 operations and 100 workflows. Active, pending review, unclosed counted workers and worktree records may be retained longer. Keep credentials out of prompts.

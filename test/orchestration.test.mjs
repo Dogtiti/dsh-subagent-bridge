@@ -242,6 +242,8 @@ test('DSH planning and independent review run in separate sessions', async (t) =
   })
   assert.equal(run.status, 'completed', run.error)
   assert.deepEqual(h.selections, ['planner', 'a', 'review', 'planner'])
+  for (const req of h.requests.slice(1))
+    assert.match(req.content[0].text, /separate foreground bash call/)
   assert.equal(run.review, 'verified')
 })
 
@@ -1040,6 +1042,45 @@ test('summary exposes a retained result link, two independent truncation limits 
   const short = await h.api.batch({ tasks: [job('c')], timeoutMs: 3000 })
   assert.equal(short.tasks[0].retentionLimitReached, true)
   assert.equal((await h.api.result(short.tasks[0].result.arguments)).truncated, true)
+})
+
+test('workers and reviewers request standalone checks and collect only attributable results', async t => {
+  const h = await fixture(t, { routes: { review: 'p/reviewer' } })
+  h.service.reply = req => {
+    const session = h.sessions.get(req.sessionId)
+    const command = 'node --test check.test.mjs'
+    const run = (callId, command, count) => {
+      h.emit(session, 'tool/call', { name: 'bash', callId, arguments: { command } })
+      h.emit(session, 'tool/result', {
+        meta: { exitCode: 0 },
+        message: { toolCallId: callId, content: [{ type: 'text',
+          text: `ℹ tests ${count}\nℹ pass ${count}\nℹ fail 0` }] },
+      })
+    }
+    // A successful tail or trailing command cannot vouch for the test runner.
+    run('pipe', command + ' 2>&1 | tail -25', 9)
+    run('chain', 'cd "$(pwd)" && node --version && ' + command, 9)
+    run('direct', command, 12)
+    return req.content[0].text.startsWith('Review only') ? '{"accept":true,"evidence":"verified"}' : 'done'
+  }
+  const args = { cwd: h.dir, goal: 'verify', tasks: [job('cases')], independentReview: true, timeoutMs: 5000 }
+  const first = await h.api.orchestrate(args)
+  assert.equal(first.status, 'awaiting_review')
+  const retry = await h.api.workflow({
+    workflowId: first.workflowId, action: 'revise', task: 'cases', feedback: 'add boundary', timeoutMs: 5000,
+  })
+  assert.equal(retry.status, 'awaiting_review')
+  assert.equal(h.requests.length, 4)
+  for (const req of h.requests)
+    assert.match(req.content[0].text, /separate foreground bash call.*pipes, redirects or chained commands/)
+  for (const flow of [first, retry]) {
+    for (const job of [flow.tasks[0], flow.control]) {
+      const { checks } = await h.api.result({ operationId: job.operationId })
+      assert.deepEqual(checks, [{
+        runner: 'node --test', source: 'bash', exitCode: 0, status: 'passed', counts: { tests: 12, pass: 12, fail: 0 },
+      }])
+    }
+  }
 })
 
 test('an observed failure overrides a success claim until that exact check passes', async t => {
