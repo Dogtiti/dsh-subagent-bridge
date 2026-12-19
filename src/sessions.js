@@ -2,12 +2,17 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ok, text } from './utils.js'
 
-// DSH records host-generated reminders as user messages. Never infer the
-// source from text or exempt an unknown source or a request with an ID.
+// DSH records built-in reminders and plugin context as user messages.
 const contextKinds = new Set(['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context'])
 export const requestIdOf = event => event.data?.source?.rpcId ?? event.data?.requestId ?? event.data?.message?.source?.rpcId
-export const isHostContext = event => event.type === 'user/message' &&
-  contextKinds.has(event.data?.source?.kind) && requestIdOf(event) == null
+export function isHostContext(event) {
+  if (event.type !== 'user/message' || requestIdOf(event) != null) return false
+  const source = event.data?.source
+  const kind = source?.kind
+  if (contextKinds.has(kind)) return true
+  // Only a named, non-user source can opt in. Never infer context from message text.
+  return typeof kind === 'string' && kind.trim() !== '' && kind !== 'user' && source.speaker?.role === 'none'
+}
 
 export function lastTurn(ctx, sessionId) {
   const session = ctx.get('sessions')?.get?.(sessionId)

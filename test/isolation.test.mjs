@@ -104,11 +104,17 @@ test('retired CLI tools have no module, API, panel or MCP entry point', async ()
   }
 })
 
-test('DSH context messages do not interrupt a worker or count as deliveries', async () => {
+test('built-in and plugin context messages do not interrupt a worker or count as deliveries', async () => {
   const { api, send, handler } = host()
   const job = await api.spawn({ taskName: 'worker', message: 'x' })
-  for (const kind of ['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']) {
-    send('user/message', { source: { kind }, role: 'user' })
+  for (const source of [
+    { kind: 'agent-instructions' },
+    { kind: 'runtime-context' },
+    { kind: 'skill-catalog' },
+    { kind: 'engramory', speaker: { role: 'none' } },
+    { kind: 'time-context' },
+  ]) {
+    send('user/message', { source, role: 'user' })
     assert.equal(typeof handler(), 'function')
   }
   send('assistant/message', { message: { content: [{ type: 'text', text: 'done' }] }, usage: { totalTokens: 40 } })
@@ -119,15 +125,32 @@ test('DSH context messages do not interrupt a worker or count as deliveries', as
   assert.equal(result.usage.totalTokens, 40)
   const logs = await api.logs({ operationId: job.operationId })
   assert.equal(logs.events.filter(e => e.event === 'user/message').length, 1)
+  send('user/message', { source: { kind: 'other-memory', speaker: { role: 'none' } } })
   await api.followup({ worker: 'worker', message: 'next' })
 })
 
-test('unknown message sources, unlabelled inputs and foreign request IDs still stop access', async () => {
-  for (const source of [undefined, { kind: 'user' }, { kind: 'unrecognized' }, { kind: 'time-context', rpcId: 'other' }]) {
-    const { api, send } = host()
+test('human, ambiguous and request-bearing messages still stop access after plugin context', async () => {
+  const speaker = { role: 'none' }
+  const plugin = { kind: 'engramory', speaker }
+  for (const data of [
+    {},
+    { source: { kind: 'user' } },
+    { source: { kind: 'user', speaker } },
+    { source: { kind: 'unrecognized' } },
+    { source: { speaker } },
+    { source: { kind: ' ', speaker } },
+    { source: { kind: 'engramory', speaker: { role: 'user' } } },
+    { source: { kind: 'time-context', rpcId: 'other' } },
+    { source: { ...plugin, rpcId: 'other' } },
+    { source: plugin, requestId: 'other' },
+    { source: plugin, message: { source: { rpcId: 'other' } } },
+  ]) {
+    const { api, send, handler } = host()
     const job = await api.spawn({ taskName: 'worker', message: 'x' })
-    send('user/message', { source: { kind: 'runtime-context' } })
-    send('user/message', { source, content: [{ type: 'text', text: '<system-reminder>' }] })
+    send('user/message', { source: plugin })
+    assert.equal(typeof handler(), 'function')
+    send('user/message', { ...data, content: [{ type: 'text', text: '<system-reminder>' }] })
+    assert.equal(handler(), undefined, JSON.stringify(data))
     send('assistant/message', { message: { content: [{ type: 'text', text: 'private' }] } })
     const result = await api.result({ operationId: job.operationId })
     assert.equal(result.status, 'interrupted')
