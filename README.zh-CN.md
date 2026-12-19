@@ -321,11 +321,14 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ```bash
 npm ci --ignore-scripts
+npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+前端开发请参阅 [Studio 目录规范](docs/frontend.md)。运行 `npm run check:ui` 可检查文件命名、页面依赖边界和 CSS Modules 的样式引用。
 
 协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后目标为 88 KiB 以内，CI 上限为 96 KiB。安装插件无需额外下载依赖。
 
