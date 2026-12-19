@@ -1,10 +1,10 @@
 // Native EventSource is not portable to the desktop's custom protocol. Parse
-// our numeric SSE frames on the same authenticated fetch channel as the page.
+// revisions and the optional sidebar activity bit on the owner's fetch channel.
 async function listen(controller, changed, path) {
   const timeout = setTimeout(() => controller.abort(), 3000)
   const { signal } = controller
   try {
-    const response = await fetch(path + '?asset=events', { signal })
+    const response = await fetch(path + '?asset=events', { signal, headers: { 'x-bridge-panel': '1' } })
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) return
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -17,9 +17,10 @@ async function listen(controller, changed, path) {
       buffer = frames.pop()
       if (buffer.length > 64) return
       for (const frame of frames) {
-        if (!/^data: \d+$/.test(frame)) return
+        const match = /^data: (\d+)(?: ([01]))?$/.exec(frame)
+        if (!match) return
         clearTimeout(timeout)
-        changed(Number(frame.slice(6)))
+        changed(Number(match[1]), match[2] == null ? undefined : match[2] === '1')
       }
     }
   } finally {
@@ -28,11 +29,16 @@ async function listen(controller, changed, path) {
   }
 }
 
-export function watch(refresh, path = '', status = (value) => {}) {
+export function watch(refresh, path = '', status = (value) => {}, sidebar) {
   let connection, probeTimer, retryTimer, fallback, active, seen, latest
   let streamed = false, retryDelay = 0
-  function changed(rev, resync = false) {
+  function changed(rev, flowActive, resync = false) {
     latest = rev
+    // With no mounted page, this frame is already the complete snapshot.
+    if (flowActive != null && sidebar?.(flowActive)) {
+      seen = rev
+      return
+    }
     if (resync || (seen != null && rev > seen)) refresh()
   }
   function schedule() {
@@ -46,7 +52,7 @@ export function watch(refresh, path = '', status = (value) => {}) {
         const data = await res.json()
         if (current !== connection) return
         active = data.active
-        changed(data.rev)
+        changed(data.rev, data.flowActive)
       } catch {
         // An active task can retry on the next probe.
       } finally {
@@ -66,7 +72,7 @@ export function watch(refresh, path = '', status = (value) => {}) {
   async function connect() {
     const current = connection = new AbortController()
     try {
-      await listen(current, rev => {
+      await listen(current, (rev, flowActive) => {
         if (current !== connection) return
         // A reloaded plugin can reuse or reset its revision. Catch up on
         // the first valid frame, even if the last snapshot was idle.
@@ -74,7 +80,7 @@ export function watch(refresh, path = '', status = (value) => {}) {
         if (!streamed || recovered) status('live')
         streamed = true
         retryDelay = 0
-        changed(rev, recovered)
+        changed(rev, flowActive, recovered)
       }, path)
     } catch {
       // Network failures and clean EOF use the same recovery path.

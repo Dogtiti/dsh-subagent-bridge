@@ -14,7 +14,7 @@
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。独立审查给出「建议通过」后仍可返工。只有主会话或指定的规划模型最终确认后，才显示「验收通过」。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
 
-面板通过 DSH 的用户专属通道接收 SSE 版本号，版本变化时刷新当前页面。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
+面板通过 DSH 的用户专属 SSE 通道接收版本号和编排活跃标记。版本变化时只刷新当前页面，离开协作空间后侧栏直接用标记更新提示点，无需逐次请求版本号。事件流中断后，即使没有活跃任务，面板也会自动重连。重试间隔从 1 秒逐次翻倍，最长 30 秒，重连成功后立即刷新一次。如果宿主从未返回有效事件，面板只在任务活跃期间每 1.75 秒检查版本号，空闲时可切回页面或手动刷新。
 
 插件界面实时跟随 DSH 的明暗主题和语言，任务和模型回复保留原文。
 
@@ -173,7 +173,7 @@ Use **Open collaboration** on a workflow card or choose a workflow in **Collabor
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. After “Approval recommended”, the owner can still request changes. Only final approval by the caller or the designated planner marks the workflow as accepted. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
-The owner-only DSH channel sends version numbers over SSE. The active page refreshes when its data changes. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
+The owner-only DSH channel sends a revision number and a workflow activity flag over SSE. The active page refreshes when its data changes. Outside Studio, the sidebar updates its indicator from the flag without requesting each revision. If the stream drops, the panel reconnects even when idle. The retry delay doubles from 1 second up to 30 seconds. The first event after reconnection triggers a refresh. If the host never delivers a valid event, the panel checks the version every 1.75 seconds during active work. When idle on those hosts, return to the page or refresh manually.
 
 The native view follows the DSH theme and language. Tasks and model responses keep their original text.
 

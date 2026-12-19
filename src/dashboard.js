@@ -1,6 +1,6 @@
 import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
 import { collaboration } from './collaboration.js'
-import { hasActiveWork, panelEvents } from './panel-events.js'
+import { hasActiveFlow, hasActiveWork, panelEvents } from './panel-events.js'
 
 function projects(state, settings) {
   const roots = new Set([...Object.keys(state.preferences ?? {}), ...Object.keys(settings?.projectRoutes ?? {})])
@@ -33,7 +33,7 @@ function localHookRequest(admit, request) {
 // version events. Never expose the MCP endpoint or token here.
 export function dashboardRoute(ctx, api, ready, state = {}, settings, admit = input => ctx.connection?.admit?.(input)) {
   const updates = state.panelEvents ??= panelEvents()
-  const activeFlow = () => [...(state.workflows?.values() ?? [])].some(f => ['running', 'cancelling'].includes(f.status))
+  const activeFlow = () => hasActiveFlow(state)
   const headers = {
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
@@ -53,9 +53,13 @@ export function dashboardRoute(ctx, api, ready, state = {}, settings, admit = in
         const key = url.searchParams.get('asset')
         if (key === 'probe') return json({ enabled: true })
         if (key === 'rev') return json({ rev: updates.rev, active: hasActiveWork(state), flowActive: activeFlow() })
-        if (key === 'events') return new Response(updates.stream(request.signal), {
-          headers: { ...headers, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' },
-        })
+        if (key === 'events') {
+          // Already loaded clients still expect a numeric frame until DSH reloads.
+          const activity = request.headers.get('x-bridge-panel') === '1' ? activeFlow : undefined
+          return new Response(updates.stream(request.signal, activity), {
+            headers: { ...headers, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' },
+          })
+        }
         return json({ error: 'Unknown resource' }, 404)
       }
       if (

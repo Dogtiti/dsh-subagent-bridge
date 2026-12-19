@@ -42,8 +42,7 @@ export const call = async <T>(action: string, args?: object, signal?: AbortSigna
 export const message = (error: unknown) =>
   error instanceof Error ? diagnostic(error.message) : t('requestFailed')
 
-// One stream per plugin instance. With no open Studio, only read the revision
-// for sidebar activity. Never load task data just to paint the sidebar.
+// One stream per plugin instance. The sidebar only needs the activity bit.
 export function createRuntime(ctx: Host, signal: AbortSignal) {
   const listeners = new Set<() => void>()
   const locale = ctx.get('locale')
@@ -68,13 +67,18 @@ export function createRuntime(ctx: Host, signal: AbortSignal) {
   const offLocale = locale?.subscribe?.(theme)
   const offTheme = ctx.on('theme/change', theme)
   let current: (() => void) | undefined
-  const stream = watch(refresh, path, (status) => update({ status }))
+  let idleRead = 0
+  const stream = watch(refresh, path, (status) => update({ status }), (flowActive: boolean) => {
+    if (current) return false
+    idleRead++ // Ignore an older bootstrap read that finishes after this frame.
+    if (flowActive !== state.flowActive) update({ flowActive })
+    return true
+  })
   function acknowledge(snapshot: { rev: number; active: boolean; flowActive: boolean }) {
     if (signal.aborted) return
     if (snapshot.flowActive !== state.flowActive) update({ flowActive: snapshot.flowActive })
     stream.acknowledge(snapshot)
   }
-  let idleRead = 0
   function refresh() {
     if (document.hidden || signal.aborted) return
     if (current) return current()

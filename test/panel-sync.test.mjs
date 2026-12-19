@@ -17,7 +17,7 @@ function panel() {
   return { state, get, post }
 }
 
-test('SSE is version only, ignores unrelated sessions, coalesces and ends on abort or plugin unload', async () => {
+test('legacy SSE is version only, ignores unrelated sessions, coalesces and ends on abort or unload', async () => {
   const { state, get, post } = panel()
   const controller = new AbortController()
   const res = await get('events', controller.signal)
@@ -39,6 +39,45 @@ test('SSE is version only, ignores unrelated sessions, coalesces and ends on abo
   await other.read()
   state.panelEvents.close()
   assert.ok((await other.read()).done)
+})
+
+test('sidebar consumes SSE activity without probing rev and a mounted page still refreshes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { state } = panel()
+  const route = dashboardRoute({}, {}, undefined, state)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    calls.push(path)
+    return route.fetch(new Request(path, init))
+  })
+  let mounted = false, refreshes = 0
+  const flags = []
+  const sync = watch(() => refreshes++, url, undefined, flag => {
+    if (mounted) return false
+    flags.push(flag)
+    return true
+  })
+  t.after(sync.stop)
+  sync.start()
+  await flush()
+  async function push(status) {
+    state.workflows.set('private-task', { status })
+    state.panelEvents.touch()
+    t.mock.timers.tick(180)
+    await flush()
+  }
+  for (const status of ['running', 'running', 'cancelling', 'completed']) await push(status)
+  assert.deepEqual(flags, [false, true, true, true, false])
+  assert.equal(refreshes, 0)
+  mounted = true
+  sync.acknowledge({ rev: state.panelEvents.rev, active: false })
+  await push('running')
+  assert.equal(refreshes, 1)
+  mounted = false
+  await push('completed')
+  assert.equal(refreshes, 1)
+  assert.equal(flags.at(-1), false)
+  assert.deepEqual(calls, [url + '?asset=events'])
 })
 
 test('the panel serves only data, suggests only known project roots and reports missing prices', async () => {

@@ -1,5 +1,5 @@
-// A version belongs to this plugin instance. Subscribers receive invalidations
-// only. The authenticated panel actions remain the sole source of task data.
+// A version belongs to this plugin instance. The optional activity bit drives
+// the sidebar without exposing any task, session or project data.
 export function panelEvents() {
   let rev = Date.now(), timer, closed = false
   const subscribers = new Set()
@@ -14,7 +14,7 @@ export function panelEvents() {
         for (const subscriber of subscribers) subscriber.send()
       }, 180)
     },
-    stream(signal) {
+    stream(signal, flowActive) {
       let cleanup, last, send
       return new ReadableStream({
         start(controller) {
@@ -22,8 +22,10 @@ export function panelEvents() {
             send() {
               if (last === rev || controller.desiredSize <= 0) return
               try {
-                controller.enqueue(new TextEncoder().encode('data: ' + rev + '\n\n'))
+                const flag = flowActive ? (flowActive() ? ' 1' : ' 0') : ''
+                // Fulfilling a pending read can synchronously trigger pull().
                 last = rev
+                controller.enqueue(new TextEncoder().encode('data: ' + rev + flag + '\n\n'))
               } catch {
                 // The transport may already have closed during a batch.
                 cleanup()
@@ -61,9 +63,14 @@ export function panelEvents() {
   }
 }
 
-export function hasActiveWork(state) {
+export function hasActiveFlow(state) {
   for (const flow of state.workflows?.values() ?? [])
     if (['running', 'cancelling'].includes(flow.status)) return true
+  return false
+}
+
+export function hasActiveWork(state) {
+  if (hasActiveFlow(state)) return true
   for (const op of state.operations?.values() ?? [])
     if (!op.endedAt && !op.handedOff) return true
   return false
