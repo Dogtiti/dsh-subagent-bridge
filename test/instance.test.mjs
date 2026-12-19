@@ -18,7 +18,14 @@ if (process.env.BRIDGE_PACKAGE) {
     assert.equal(manifest.version, source.version)
     assert.equal(manifest.publishConfig.tag, source.version.includes('-rc.') ? 'next' : 'latest')
     assert.deepEqual(manifest.dependencies ?? {}, {})
-    assert.ok(manifest.files.includes(`src-${source.version}/**/*.js`))
+    assert.equal(manifest.devDependencies, undefined)
+    assert.equal(manifest.scripts, undefined)
+    const modules = manifest.files.find(path => path.startsWith('src-' + source.version + '-'))
+    assert.match(modules, /-[0-9a-f]{12}\/\*\*\/\*\.js$/)
+    assert.equal(manifest.exports['./client'], './client.js')
+    const client = await readFile(join(root, 'client.js'), 'utf8')
+    assert.match(client, /^window\.__ModuleLoader__\.load\(/)
+    assert.doesNotMatch(client, /__STUDIO_CSS__|<iframe/)
   })
 }
 
@@ -42,7 +49,7 @@ async function fixture(t) {
       on: key => registered.push(key),
       inject: ([name], fn) => {
         registered.push(name)
-        if (name === 'connection') fn({ effect: setup => setup(), connection: { fetch: { register: r => registered.push(r) } } })
+        if (name === 'connection') fn({ inject() {}, effect: setup => setup(), connection: { fetch: { register: r => registered.push(r) } } })
       },
       effect: setup => { stop = setup() },
       get: () => undefined,
@@ -70,18 +77,14 @@ test('normal plugin entry, panel, exclusive files, failed port bind, reload and 
   assert.equal(await first.ready, 'online')
   assert.deepEqual(first.registered.slice(0, 2), ['session/event', 'connection'])
   assert.equal(first.registered.includes('tools'), false)
-  const html = await first.registered[2].fetch(new Request('http://dsh.internal/api/subagent-bridge'))
-  const page = await html.text()
-  assert.match(page, /id="profile"/)
-  assert.match(page, /id="installHooks"/)
-  assert.doesNotMatch(page, /reverseSession|反向调度/)
-  const assets = await first.registered[2].fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=app.js'))
-  const app = await assets.text()
-  assert.doesNotMatch(app, /reverseSession|bindReverseSettings/)
-  const i18n = await first.registered[2].fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=i18n.js'))
-  assert.match(i18n.headers.get('content-type'), /javascript/)
-  for (const input of [app, await i18n.text()])
-    execFileSync(process.execPath, ['--check', '--input-type=module'], { input })
+  const route = first.registered[2]
+  assert.equal((await route.fetch(new Request('http://dsh.internal/api/subagent-bridge?embed=1'))).status, 404)
+  const probe = await route.fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=probe'))
+  assert.deepEqual(await probe.json(), { enabled: true })
+  const client = await readFile(join(root, manifest.exports['./client']), 'utf8')
+  assert.match(client, /window\.__ModuleLoader__\.load/)
+  assert.doesNotMatch(client, /iframe|reverseSession|bindReverseSettings|__STUDIO_CSS__/)
+  execFileSync(process.execPath, ['--check', '--input-type=module'], { input: client })
   const original = await readFile(options.endpointFile, 'utf8')
   const endpoint = JSON.parse(original)
   await check(endpoint)

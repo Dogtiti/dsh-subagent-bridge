@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { collaboration } from '../src/collaboration.js'
 import { dashboardRoute } from '../src/dashboard.js'
-import { labelClearance } from '../panel/orbit.js'
+import { labelClearance } from '../ui/orbit.js'
 
 test('file tags fade before overlapping the caller ring or the caption below it', () => {
   const caller = { x: 100, y: 100, r: 30, bottom: 210, textWidth: 150 }
@@ -105,14 +105,13 @@ test('selecting a space favors running flows, supports explicit selection, and n
   assert.equal((await (await request({ workflowId: 'recent' }, headers)).json()).space.status, 'cancelled')
   for (const asset of ['space.css', 'orbit.js', 'space.js', 'replay.js']) {
     const res = await route.fetch(new Request(url + '?asset=' + asset))
-    assert.equal(res.status, 200)
-    assert.match(res.headers.get('content-type'), /text\/(css|javascript)/)
+    assert.equal(res.status, 404)
   }
 })
 
 
 test('replay follows dependencies and review results without leaking later evidence', async () => {
-  const { hub, timeline, position, indexAt } = await import('../panel/replay.js')
+  const { hub, timeline, position, indexAt } = await import('../ui/replay.js')
   const space = {
     agents: [
       { name: 'code', status: 'completed', model: 'final', checks: [{ total: 8 }] },
@@ -151,7 +150,7 @@ test('replay follows dependencies and review results without leaking later evide
 })
 
 test('parallel starts overlap and missing receipts cannot invent a dependency transfer', async () => {
-  const { hub, timeline, position } = await import('../panel/replay.js')
+  const { hub, timeline, position } = await import('../ui/replay.js')
   const space = {
     agents: [{ name: 'one' }, { name: 'two' }, { name: 'three', dependsOn: ['one'] }],
     events: [
@@ -197,7 +196,7 @@ test('the live attempt shows bounded questions, usage and a conversation only wh
   assert.equal(current().attempt.tokens, 81)
   assert.equal(current().attempt.durationMs, 1)
   assert.equal(current().attempt.sessionId, 'ours')
-  const { position } = await import('../panel/replay.js')
+  const { position } = await import('../ui/replay.js')
   const space = collaboration(state, 'flow', ctx).space
   assert.equal(position(space, 1)[0].attempt.sessionId, undefined)
   assert.equal(position(space, 7)[0].attempt.tokens, undefined)
@@ -213,8 +212,8 @@ test('the live attempt shows bounded questions, usage and a conversation only wh
 })
 
 test('the built-in sample starts two agents within one second and replays a real revision sequence offline', async () => {
-  const { example } = await import('../panel/example.js')
-  const { timeline, indexAt, position } = await import('../panel/replay.js')
+  const { example } = await import('../ui/example.js')
+  const { timeline, indexAt, position } = await import('../ui/replay.js')
   const sample = example(), { cues } = timeline(sample)
   const agents = position(sample, indexAt(cues, 999))
   assert.equal(new Set(agents.filter(a => a.status === 'running').map(a => a.model)).size, 2)

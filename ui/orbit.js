@@ -275,7 +275,7 @@ export function orbit(canvas) {
 
   return {
     set(next) {
-      dark = document.documentElement.dataset.theme === 'dark'
+      dark = next?.dark ?? false
       const changed = next?.members !== scene?.members
       scene = next
       if (!scene) resize.disconnect()

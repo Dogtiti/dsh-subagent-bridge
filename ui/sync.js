@@ -1,10 +1,10 @@
 // Native EventSource is not portable to the desktop's custom protocol. Parse
 // our numeric SSE frames on the same authenticated fetch channel as the page.
-async function listen(controller, changed) {
+async function listen(controller, changed, path) {
   const timeout = setTimeout(() => controller.abort(), 3000)
   const { signal } = controller
   try {
-    const response = await fetch('?asset=events', { signal })
+    const response = await fetch(path + '?asset=events', { signal })
     if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream')) return
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
@@ -28,7 +28,7 @@ async function listen(controller, changed) {
   }
 }
 
-export function watch(refresh) {
+export function watch(refresh, path = '', status = (value) => {}) {
   let connection, probeTimer, retryTimer, fallback, active, seen, latest
   let streamed = false, retryDelay = 0
   function changed(rev, resync = false) {
@@ -41,7 +41,7 @@ export function watch(refresh) {
     const current = connection
     probeTimer = setTimeout(async () => {
       try {
-        const res = await fetch('?asset=rev', { signal: current.signal })
+        const res = await fetch(path + '?asset=rev', { signal: current.signal })
         if (!res.ok) return
         const data = await res.json()
         if (current !== connection) return
@@ -71,15 +71,17 @@ export function watch(refresh) {
         // A reloaded plugin can reuse or reset its revision. Catch up on
         // the first valid frame, even if the last snapshot was idle.
         const recovered = retryDelay > 0
+        if (!streamed || recovered) status('live')
         streamed = true
         retryDelay = 0
         changed(rev, recovered)
-      })
+      }, path)
     } catch {
       // Network failures and clean EOF use the same recovery path.
     }
     if (current !== connection) return
     if (streamed) {
+      status('retrying')
       latest = undefined
       retryDelay = Math.min(retryDelay ? retryDelay * 2 : 1000, 30000)
       retryTimer = setTimeout(connect, retryDelay)
@@ -87,6 +89,7 @@ export function watch(refresh) {
     }
     // Only hosts that never delivered a frame need active-only probing.
     connection = new AbortController()
+    status('probing')
     fallback = true
     schedule()
   }

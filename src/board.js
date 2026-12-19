@@ -23,6 +23,8 @@ export function currentReview(flow) {
   return { verdict: review.verdict, task: review.task, feedback: excerpt(review.feedback) }
 }
 
+const chain = tasks => tasks.map(({ name, status, pendingQuestion }) => ({ name, status: pendingQuestion ? 'waiting' : status }))
+
 function workflowCard(flow) {
   const tasks = flow.tasks
   const jobs = [flow.control, ...tasks].filter(Boolean)
@@ -39,6 +41,7 @@ function workflowCard(flow) {
       : Math.max(0, ...tasks.map((job) => job.history?.at(-1)?.endedAt ?? 0))
   return {
     workflowId: flow.id,
+    agents: chain(tasks),
     goal: (flow.goal === 'Batch' && tasks.length ? tasks.map((job) => job.name).join(' · ') : (flow.goal ?? '')).slice(
       0,
       120,
@@ -96,6 +99,7 @@ export function boardWorkflow(ctx, state, flow) {
   const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
   const settled = ['completed', 'cancelled'].includes(flow.status)
   return {
+    agents: chain(flow.tasks),
     goal: flow.goal,
     root: flow.cwd,
     status: flow.status,

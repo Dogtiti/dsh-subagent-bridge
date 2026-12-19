@@ -1,6 +1,8 @@
 // Keep release module identities distinct when the host reloads only the
 // package entry in a long-running process. Do not modify the checkout.
+import { build } from 'vite'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -11,14 +13,23 @@ if (process.env.RELEASE_TAG) {
   assert.equal(process.env.RELEASE_TAG, 'v' + version, 'Release tag must match package.json')
 }
 
+await build({ logLevel: 'silent' })
 const output = resolve('output')
 await mkdir(output, { recursive: true })
 const stage = await mkdtemp(join(output, 'pack-'))
 const pack = (cwd, ...args) => JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', ...args], { cwd }))[0]
 try {
   const { files } = pack(process.cwd(), '--dry-run')
-  const internal = 'src-' + version
-  const releasePath = path => path.replace(/^src\//, internal + '/')
+  assert.ok(files.some(f => f.path === 'dist/client.js'))
+  assert.ok(!files.some(f => /^(ui|panel|node_modules)\/|\.(map|tsx?|css)$/.test(f.path)))
+  // Reinstalling a local RC can change its server code without changing its
+  // version. A deterministic directory also invalidates transitive ESM imports.
+  const digest = createHash('sha256')
+  for (const file of files.map(f => f.path).filter(path => path.startsWith('src/')).sort()) {
+    digest.update(file).update('\0').update(await readFile(file)).update('\0')
+  }
+  const internal = 'src-' + version + '-' + digest.digest('hex').slice(0, 12)
+  const releasePath = path => path === 'dist/client.js' ? 'client.js' : path.replace(/^src\//, internal + '/')
   for (const { path } of files) {
     const target = join(stage, releasePath(path))
     await mkdir(dirname(target), { recursive: true })
@@ -30,6 +41,9 @@ try {
       await writeFile(target, guide.replaceAll('](src/', '](' + internal + '/'))
     } else if (path === 'package.json') {
       const manifest = JSON.parse(await readFile(path, 'utf8'))
+      manifest.exports['./client'] = './client.js'
+      delete manifest.devDependencies
+      delete manifest.scripts
       manifest.publishConfig.tag = version.includes('-rc.') ? 'next' : 'latest'
       manifest.files = manifest.files.map(releasePath)
       await writeFile(target, JSON.stringify(manifest, null, 2) + '\n')

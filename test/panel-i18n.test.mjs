@@ -1,86 +1,17 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
+import { readFile, readdir } from 'node:fs/promises'
+import { language, messages, t, diagnostic, setLanguage } from '../ui/i18n.js'
 import { dashboardRoute } from '../src/dashboard.js'
-import { diagnostic, language, messages, setLanguage, setText, t } from '../panel/i18n.js'
-
-const url = 'http://dsh.internal/api/subagent-bridge'
-
-test('the panel reads only the DSH language from redacted settings and refreshes it on a locale change', async () => {
-  let preference = 'zh-Hans'
-  let reads = 0
-  let notify
-  const ctx = {
-    on(name, fn) {
-      assert.equal(name, 'settings/document-updated')
-      notify = fn
-    },
-    get(name) {
-      assert.equal(name, 'settings')
-      return {
-        describe(options) {
-          assert.deepEqual(options, { redactSecrets: true })
-          reads++
-          return [
-            { ns: 'other', value: { preference: 'en', internal: 'private-setting' } },
-            { ns: 'locale', value: { preference, internal: 'private-setting' } },
-          ]
-        },
-      }
-    },
-  }
-  const route = dashboardRoute(ctx, { usage: () => ({}) }, undefined, { workers: new Map(), workflows: new Map() })
-  const hint = async () => (await route.fetch(new Request(url + '?asset=locale'))).json()
-  assert.deepEqual(await hint(), { locale: 'zh' })
-  const page = await (await route.fetch(new Request(url + '?lang=en'))).text()
-  assert.match(page, /data-locale="zh"/)
-  assert.doesNotMatch(page, /private-setting/)
-  notify('unrelated')
-  assert.deepEqual(await hint(), { locale: 'zh' })
-  assert.equal(reads, 1)
-  preference = 'en-US'
-  notify('locale')
-  const response = await route.fetch(
-    new Request(url, {
-      method: 'POST',
-      headers: { 'x-bridge-panel': '1' },
-      body: JSON.stringify({ action: 'snapshot' }),
-    }),
-  )
-  assert.deepEqual(await response.json(), { locale: 'en', workers: [], workflows: [], usage: {} })
-  assert.equal(reads, 2)
-  preference = 'fr'
-  notify('locale')
-  assert.deepEqual(await hint(), { locale: 'en' })
-  preference = undefined
-  notify('locale')
-  assert.deepEqual(await hint(), { locale: null })
-  for (const host of [
-    {},
-    {
-      get() {
-        throw new Error('unavailable')
-      },
-    },
-  ]) {
-    const fallback = dashboardRoute(host, {})
-    const html = await (await fallback.fetch(new Request(url + '?lang=%22%3E%3Cscript%3E'))).text()
-    assert.match(html, /data-locale=""/)
-    assert.doesNotMatch(html, /<script>/)
-  }
-})
 
 test('all panel labels have matching Chinese and English templates', async () => {
-  const html = await readFile(new URL('../panel/index.html', import.meta.url), 'utf8')
-  const app = (await Promise.all(['app.js', 'common.js', 'board.js', 'detail.js', 'settings.js', 'usage.js', 'space.js'].map(name =>
-    readFile(new URL('../panel/' + name, import.meta.url), 'utf8'),
-  ))).join('\n')
-  for (const [, key] of [
-    ...html.matchAll(/data-(?:i18n|label|placeholder)="([^"]+)"/g),
-    ...app.matchAll(/\b(?:t|msg|invalid)\('([^']+)'/g),
-  ]) {
-    assert.ok(Object.hasOwn(messages, key), key)
+  const root = new URL('../ui/', import.meta.url)
+  for (const f of await readdir(root)) {
+    if (!/\.tsx?$/.test(f)) continue
+    const code = await readFile(new URL(f, root), 'utf8')
+    for (const [, key] of code.matchAll(/\bt\('([^']+)'/g)) assert.ok(Object.hasOwn(messages, key), f + ' ' + key)
   }
   const placeholders = (s) => [...s.matchAll(/\{\d+\}/g)].map((m) => m[0]).sort()
   for (const [key, [zh, en]] of Object.entries(messages)) {
@@ -88,171 +19,147 @@ test('all panel labels have matching Chinese and English templates', async () =>
     assert.doesNotMatch(en, /\p{Script=Han}/u, key)
     assert.deepEqual(placeholders(zh), placeholders(en), key)
   }
-  assert.doesNotMatch(html, /\p{Script=Han}/u)
-  assert.equal(language('zh-TW'), 'zh-CN')
-  assert.equal(language('ZH'), 'zh-CN')
-  assert.equal(language('en-GB'), 'en')
+  assert.equal(language('ZH-tw'), 'zh-CN')
   assert.equal(language('de'), 'en')
-})
-
-test('live translation updates bindings, keeps unsaved input and never translates task text', (context) => {
-  const title = { dataset: { i18n: 'detailTitle' } }
-  const input = {
-    dataset: { placeholder: 'modelHint', label: 'dshModel' },
-    value: 'custom/unsaved',
-    setAttribute(k, v) {
-      this[k] = v
-    },
-  }
-  const status = { dataset: {} }
-  context.after(() => {
-    delete globalThis.document
-  })
-  globalThis.document = { documentElement: {}, querySelectorAll: () => [title, input, status] }
-  setText(status, () => t('seen', '12:30'))
-  setLanguage('zh-CN')
-  assert.equal(title.textContent, '任务详情')
-  assert.equal(input['aria-label'], 'DSH 模型')
-  assert.equal(status.textContent, '最近收到策略查询 · 12:30')
+  setLanguage('zh')
+  assert.equal(t('space'), '协作空间')
   assert.equal(diagnostic('Expected an absolute project directory'), '请输入项目的绝对路径。')
-  setText(title, '模型分工 <raw>')
   setLanguage('en')
-  assert.equal(title.textContent, '模型分工 <raw>')
-  assert.equal(document.documentElement.lang, 'en')
-  assert.equal(status.textContent, 'Last policy check · 12:30')
-  assert.equal(input.placeholder, 'Select or enter provider/model')
-  assert.equal(input['aria-label'], 'DSH model')
-  assert.equal(input.value, 'custom/unsaved')
-  assert.match(diagnostic('请从本机 DSH 打开面板配置 Codex Hook。'), /local DSH/)
+  assert.equal(t('space'), 'Collaboration')
   assert.equal(diagnostic('Provider error #38'), 'Provider error #38')
 })
 
-async function client(fetch, services = {}) {
-  const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
-  const root = { lang: 'zh-CN' }
-  let dispose,
-    retry,
-    failed = false
-  const slots = new Map()
-  const events = new EventTarget()
-  const react = {
-    createElement: (type, props, ...children) =>
-      typeof type === 'function' ? type(props ?? {}) : { type, ...props, children },
-    useState: () => [
-      failed,
-      (value) => {
-        failed = value
+async function client(probe, services = {}) {
+  const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8')
+  const events = new EventTarget(),
+    document = new EventTarget()
+  const styles = new Set(),
+    slots = new Map(),
+    imports = new Set()
+  Object.assign(document, {
+    body: { hasAttribute: () => false },
+    documentElement: { lang: 'zh-CN' },
+    head: { append: (style) => styles.add(style) },
+    createElement: () => ({
+      dataset: {},
+      remove() {
+        styles.delete(this)
       },
-    ],
-  }
-  const ctx = {
-    get: (name) => services[name],
-    effect(fn) {
-      dispose = fn()
-    },
-    slots: {
-      inject(name, fn) {
-        assert.ok(['main', 'sidebar.panellist'].includes(name))
-        return fn()
-      },
-      register(options, render) {
-        assert.ok(!slots.has(options.name))
-        slots.set(options.name, { options, render })
-        return () => slots.delete(options.name)
-      },
+    }),
+  })
+  const require = createRequire(import.meta.url)
+  let retry, dispose, definition
+  events.__ModuleLoader__ = {
+    load: (value) => {
+      definition = value
     },
   }
   runInNewContext(source, {
-    window: {
-      addEventListener: events.addEventListener.bind(events),
-      __ModuleLoader__: { load: (spec) => spec.factory(() => react).apply(ctx) },
-    },
-    document: { documentElement: root, addEventListener: events.addEventListener.bind(events) },
+    window: events,
+    document,
     AbortController,
-    fetch,
+    TextDecoder,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
     setTimeout(fn) {
       retry = fn
     },
-    clearTimeout() {
-      retry = undefined
+    clearTimeout() {},
+    fetch(url, options) {
+      if (url.endsWith('=probe')) return probe(url, options)
+      if (url.endsWith('=events')) return Promise.resolve(new Response(null, { status: 404 }))
+      return Promise.resolve(Response.json({ rev: 100, active: false }))
     },
   })
+  assert.equal(definition.id, 'dsh-subagent-bridge')
+  const plugin = definition.factory((id) => {
+    assert.ok(['react', 'react-dom', 'react/jsx-runtime'].includes(id))
+    imports.add(id)
+    return require(id)
+  })
+  assert.ok(imports.has('react') && imports.has('react/jsx-runtime'))
+  const ctx = {
+    get: (name) => services[name],
+    on: () => () => {},
+    slots: {
+      register(options, render) {
+        slots.set(options.name, { options, render })
+        return () => slots.delete(options.name)
+      },
+      inject: (_, mount) => mount(),
+    },
+    effect(fn) {
+      dispose = fn()
+    },
+  }
+  plugin.apply(ctx)
   await new Promise((resolve) => setImmediate(resolve))
   return {
-    root,
+    slots,
+    styles,
     dispose,
     focus: () => events.dispatchEvent(new Event('focus')),
-    slots,
     get retry() {
-      return retry
+      return (
+        retry &&
+        (async () => {
+          retry()
+          await new Promise((resolve) => setImmediate(resolve))
+        })
+      )
     },
   }
 }
 
-test('the owner gets one global sidebar entry that opens the board without a session', async () => {
-  const app = await client(async (path) => {
-    assert.equal(path, 'api/subagent-bridge?asset=probe')
-    return Response.json({ enabled: true })
-  })
-  assert.deepEqual([...app.slots.keys()], ['main', 'sidebar.panellist'])
-  const { options, render: icon } = app.slots.get('sidebar.panellist')
-  const { options: main, render } = app.slots.get('main')
-  assert.equal(options.id, 'dsh-subagent-bridge')
-  assert.equal(main.key, options.id)
-  assert.equal(options.order, 30)
-  assert.equal(options.label(), '任务看板')
-  const svg = icon({ size: 18 })
-  assert.equal(svg.type, 'svg')
-  assert.equal(svg.width, 18)
-  assert.equal(svg.height, 18)
-  assert.equal(svg['aria-hidden'], true)
-  const frame = render()
-  assert.equal(frame.type, 'iframe')
-  assert.equal(frame.src, 'api/subagent-bridge?embed=1')
-  assert.match(frame.title, /任务看板/)
-  assert.match(frame.style.marginTop, /--dsh-frame-top-clearance/)
-  app.root.lang = 'en-US'
-  assert.equal(options.label(), 'Task board')
-  assert.equal(render().src, frame.src)
-  app.dispose()
-  assert.equal(app.slots.size, 0)
-})
-
-test('the global board can retry a failed load in place', async () => {
-  const app = await client(() => Response.json({ enabled: true }))
-  const { render } = app.slots.get('main')
-  const frame = render()
-  frame.onLoad({ currentTarget: { contentDocument: null } })
-  const error = render()
-  assert.equal(error.role, 'alert')
-  error.children.find((child) => child.type === 'button').onClick()
-  assert.equal(render().type, 'iframe')
-  app.dispose()
-  assert.equal(app.slots.size, 0)
-})
-
-test('the panel links to available DSH conversations only and rechecks when clicked', async () => {
-  const opened = []
-  const archived = []
+test('native client shares host React and releases both slots, locale and scoped styles', async () => {
+  let lang = 'zh',
+    notify
   const app = await client(() => Response.json({ enabled: true }), {
-    sessions: { list: { getSnapshot: () => ({ ids: ['s1'] }) } },
-    workspaces: { list: { getSnapshot: () => ({ archivedSessionIds: archived }) } },
-    uiWorkspace: { openSession: (id) => opened.push(id) },
+    locale: {
+      getSnapshot: () => ({ active: lang }),
+      subscribe(fn) {
+        notify = fn
+        return () => {
+          notify = null
+        }
+      },
+    },
   })
-  const frame = {}
-  app.slots.get('main').render().ref(frame)
-  assert.equal(frame.bridgeSession('s1'), true)
-  assert.equal(frame.bridgeSession('missing', true), false)
-  assert.deepEqual(opened, [])
-  assert.equal(frame.bridgeSession('s1', true), true)
-  archived.push('s1')
-  assert.equal(frame.bridgeSession('s1', true), false)
-  archived.pop()
+  const { options } = app.slots.get('sidebar.panellist')
+  assert.equal(options.label(), '协作空间')
+  assert.equal(options.id, app.slots.get('main').options.key)
+  assert.equal(typeof app.slots.get('main').render().type, 'function')
+  assert.equal(app.styles.size, 1)
+  assert.match([...app.styles][0].textContent, /--dsw-alias-label-primary/)
+  lang = 'en'
+  notify()
+  assert.equal(options.label(), 'Collaboration')
   app.dispose()
-  assert.equal(frame.bridgeSession('s1', true), false)
-  assert.deepEqual(opened, ['s1'])
+  assert.equal(notify, null)
+  assert.equal(app.styles.size, 0)
+  assert.equal(app.slots.size, 0)
 })
 
+test('the JSON API never embeds a document or serves arbitrary files', async () => {
+  const route = dashboardRoute({}, {})
+  for (const query of [
+    '',
+    '?embed=1',
+    '?asset=index.html',
+    '?asset=../index.js',
+    '?asset=locale',
+    '?asset=probe',
+  ]) {
+    const r = await route.fetch(new Request('http://dsh.internal/api/subagent-bridge' + query))
+    assert.equal(r.status, query === '?asset=probe' ? 200 : 404)
+    assert.match(r.headers.get('content-type'), /application\/json/)
+    assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/)
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
+  }
+})
 test('the sidebar and main page are gated on the owner probe and never registers after client disposal', async () => {
   for (const response of [
     Response.json({ enabled: false }),
@@ -307,16 +214,4 @@ test('a late host recovers once on focus after bounded startup retries', async (
   app.dispose()
   app.focus()
   assert.equal(count, 8)
-})
-
-test('only the embedded HTML accepts same-origin framing', async () => {
-  const route = dashboardRoute({}, {})
-  for (const suffix of ['', '?embed=1', '?embed=1&asset=app.js', '?embed=1&asset=probe', '?embed=0']) {
-    const res = await route.fetch(new Request(url + suffix))
-    const policy = res.headers.get('content-security-policy')
-    assert.equal(res.status, 200)
-    assert.match(policy, suffix === '?embed=1' ? /frame-ancestors 'self'/ : /frame-ancestors 'none'/)
-    assert.match(policy, /default-src 'self'/)
-    assert.match(policy, /object-src 'none'/)
-  }
 })

@@ -312,9 +312,7 @@ test('owner panel handles scoped configuration and never exposes an arbitrary to
   const url = 'http://localhost/api/subagent-bridge'
   const call = (action, args, headers = { 'x-bridge-panel': '1' }) =>
     route.fetch(new Request(url, { method: 'POST', headers, body: JSON.stringify({ action, args }) }))
-  const html = await (await route.fetch(new Request(url))).text()
-  const rolesTab = html.match(/<button data-page="settings"[\s\S]*?<\/button>/)?.[0] ?? ''
-  assert.match(rolesTab, /data-i18n="roles"/)
+  assert.equal((await route.fetch(new Request(url))).status, 404)
   assert.equal((await call('configure', {}, {})).status, 403)
   assert.equal((await call('dispatchCodex')).status, 400)
   const profile = { planner: 'caller', executor: { pool: ['p/one', 'p/two'], strategy: 'random' } }

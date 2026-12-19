@@ -1,16 +1,53 @@
 // Only interface copy belongs here. Task data and model output stay verbatim.
 export const messages = {
+  live: ['实时同步', 'Live'],
+  probing: ['按需同步', 'On demand'],
+  retrying: ['重新连接中', 'Reconnecting'],
+  recent: ['历史任务', 'History'],
+  activeTasks: ['当前任务', 'Active tasks'],
+  allTasks: ['全部', 'All'],
+  actionNeeded: ['待处理', 'Needs attention'],
+  hours: ['{0} 小时 {1} 分', '{0}h {1}m'],
+  cacheHit: ['缓存命中率', 'Cache hit rate'],
+  cached: ['缓存命中', 'Cache reads'],
+  fresh: ['新输入', 'New input'],
+  generated: ['输出', 'Output'],
+  runs: ['累计执行次数', 'Executions'],
+  byModel: ['模型与项目', 'Models and projects'],
+  usageBar: ['Token 构成', 'Token breakdown'],
+  checkQuota: ['查询额度', 'Check quota'],
+  reset: ['放弃修改', 'Discard changes'],
+  nothing: ['暂无匹配的任务', 'No matching tasks'],
+  totalTimeLabel: ['累计耗时', 'Total time'],
+  extraRoutes: ['其他路由', 'Other routes'],
+  phaseResult: ['阶段结论', 'Stage outcome'],
+  noExecutions: ['完成任务后即可查看模型用量。', 'Usage will appear after a task finishes.'],
+  retryLoad: ['重试', 'Retry'],
+  liveTask: ['实时协作', 'Live collaboration'],
+  activeNow: ['正在执行', 'Executing'],
+  custom: ['自定义', 'Custom'],
+  noData: ['尚无记录', 'No data'],
+  match: ['命中 {0} Token', '{0} cached tokens'],
+  jumpLive: ['最新', 'Latest'],
+  hookName: ['Codex Hook', 'Codex Hook'],
+  noRateToday: ['暂无可计价用量', 'No priced usage today'],
+  historyCount: ['共 {0} 次', '{0} runs'],
+  query: ['搜索任务、项目或模型', 'Search tasks, projects or models'],
+  cacheHelp: ['缓存读取占输入总量的比例，含缓存写入', 'Cache reads divided by all input, including cache writes'],
   title: ['任务 · DSH Bridge', 'Tasks · DSH Bridge'],
-  tasks: ['任务看板', 'Board'],
+  tasks: ['任务流', 'Task flow'],
   space: ['协作空间', 'Collaboration'],
   playExample: ['播放示例协作', 'Play sample workflow'],
   sample: ['示例 · 搜索功能开发', 'Example · Build search'],
   exitSample: ['退出示例', 'Exit example'],
   noSession: ['当前没有可打开的 DSH 对话', 'No DSH conversation is available for this turn'],
-  viewSpace: ['查看协作', 'View collaboration'],
+  viewSpace: ['进入协作', 'Open collaboration'],
   pickFlow: ['选择编排或批量任务', 'Select a workflow or batch'],
   noFlows: ['还没有协作任务', 'No workflows yet'],
-  flowHint: ['发起编排或批量任务后，这里会显示协作关系。独立任务可在看板查看。', 'Workflows and batches appear here. Find individual tasks on the board.'],
+  flowHint: [
+    '发起编排或批量任务后，这里会显示协作关系。独立任务可在看板查看。',
+    'Workflows and batches appear here. Find individual tasks on the board.',
+  ],
   prevAgents: ['上一组成员', 'Previous agents'],
   nextAgents: ['下一组成员', 'Next agents'],
   seekSpace: ['按交接顺序回放', 'Seek by handoff'],
@@ -50,8 +87,8 @@ export const messages = {
   jumpBack: ['定位到下一次返工', 'Jump to next revision'],
   notStarted: ['尚未派发', 'Not dispatched'],
   receiptHint: ['按交接顺序加速回放，仅展示保留的记录', 'Accelerated playback of retained handoffs in sequence'],
-  usage: ['用量', 'Usage'],
-  roles: ['模型分工', 'Model roles'],
+  usage: ['效能洞察', 'Insights'],
+  roles: ['团队拓扑', 'Team topology'],
   connecting: ['正在连接…', 'Connecting…'],
   taskList: ['任务看板', 'Task board'],
   allProjects: ['全部项目', 'All projects'],
@@ -149,7 +186,7 @@ export const messages = {
   fullGoal: ['完整任务说明', 'Full task description'],
   conversations: ['相关对话', 'Conversations'],
   openChat: ['打开对话', 'Open conversation'],
-  unavailableChat: ['对话已不可用，请刷新任务看板。', 'This conversation is unavailable. Refresh the board.'],
+  unavailableChat: ['对话已不可用，请刷新任务流。', 'This conversation is unavailable. Refresh the board.'],
   question: ['待回答的问题', 'Pending questions'],
   issue: ['需要处理', 'Needs attention'],
   navigation: ['导航', 'Navigation'],
@@ -269,7 +306,10 @@ export const messages = {
     '停用当前范围的编排。不会移除其他项目共用的 Hook。',
     'Disable orchestration in this scope. Shared hooks stay installed for other projects.',
   ],
-  manualHelp: ['只在你明确要求“用编排模式”时派发任务。', 'Delegate only when you explicitly request orchestration.'],
+  manualHelp: [
+    '只在你明确要求“用编排模式”时派发任务。',
+    'Delegate only when you explicitly request orchestration.',
+  ],
   autoHelp: [
     '信任 Hook 后，开发、审查和文档任务自动交给 DSH。普通问答由 Codex 直接回答。',
     'Once you trust the hooks, DSH handles development, review and documentation tasks. Codex answers general questions.',
@@ -373,29 +413,6 @@ export function diagnostic(value) {
   return pair ? pair[locale === 'en' ? 1 : 0] : value
 }
 
-// Bind only the text that changes with the language. Existing controls, focus,
-// pending edits and open dialogs stay in place. Detached rows can be collected.
-const bindings = new WeakMap()
-export function setText(node, text) {
-  if (typeof text === 'function') {
-    bindings.set(node, text)
-    node.dataset.i18n = ''
-    node.textContent = text()
-  } else {
-    bindings.delete(node)
-    delete node.dataset.i18n
-    node.textContent = text
-  }
-}
-
-export function translate(node) {
-  if (node.dataset.i18n != null) node.textContent = bindings.get(node)?.() ?? t(node.dataset.i18n)
-  if (node.dataset.label) node.setAttribute('aria-label', t(node.dataset.label))
-  if (node.dataset.placeholder) node.placeholder = t(node.dataset.placeholder)
-}
-
 export function setLanguage(tag) {
   locale = language(tag)
-  document.documentElement.lang = locale
-  for (const node of document.querySelectorAll('[data-i18n], [data-label], [data-placeholder]')) translate(node)
 }

@@ -1,6 +1,6 @@
 /** Loopback MCP and the optional local panel for Bridge-managed DSH workers. */
 import { claimFiles } from './src/instance.js'
-import { dashboardRoute } from './src/dashboard.js'
+import { registerDashboard } from './src/dashboard.js'
 import { onSessionEvent } from './src/tracking.js'
 import { createApi } from './src/api.js'
 import { createBridgeServer, loadOrCreateToken, writeEndpointFile } from './src/http.js'
@@ -39,16 +39,7 @@ export function apply(ctx, config = {}) {
       })
       if (state.disposed) return
       ctx.on('session/event', (session, event) => onSessionEvent(ctx, state, settings, session, event))
-      if (settings.dashboard) ctx.inject(['connection'], host => {
-        host.effect(() => {
-          const unregister = host.connection.fetch.register(dashboardRoute(host, api, ready, state, settings))
-          return () => {
-            state.panelEvents?.close()
-            state.panelEvents = undefined
-            unregister?.()
-          }
-        })
-      })
+      if (settings.dashboard) registerDashboard(ctx, api, ready, state, settings)
       online = true
       ctx.logger?.info?.(`subagent-bridge: MCP endpoint on http://127.0.0.1:${bridge.port}/mcp`)
     })().catch(async error => {

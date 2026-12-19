@@ -226,3 +226,41 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.notEqual(replies[0], replies[1])
   assert.equal(defaultWrites, 0)
 })
+
+test('Cordis requires explicit desktop authentication without blocking legacy routes', async t => {
+  const { Context, Service } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
+  const { registerDashboard } = await plugin('src/dashboard.js')
+  const ctx = new Context()
+  let route
+  class Connection extends Service {
+    constructor(ctx) { super(ctx, 'connection') }
+    get fetch() { return { register(value) { route = value; return () => { route = undefined } } } }
+    admit(request) { return this.authentication.authenticate(request) }
+  }
+  new Connection(ctx)
+  const calls = []
+  const app = ctx.plugin({ apply(scope) {
+    registerDashboard(scope, { codexHooks: action => { calls.push(action); return {} } }, undefined, {})
+  } })
+  t.after(() => app.dispose())
+  await new Promise(resolve => setImmediate(resolve))
+  const post = action => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { host: '127.0.0.1:12345', cookie: 'dsh-desktop-session=test', 'x-bridge-panel': '1' },
+    body: JSON.stringify({ action: 'codexHooks', args: { action, confirm: action !== 'status' } }),
+  }))
+  assert.equal((await route.fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=probe'))).status, 200)
+  assert.equal((await post('install')).status, 403)
+  const provider = ctx.plugin({ apply(scope) {
+    scope.provide('connection.authentication', { authenticate: ({ headers }) =>
+      headers.cookie === 'dsh-desktop-session=test' ? { peer: { principal: { kind: 'owner' } } } : {} })
+  } })
+  t.after(() => provider.dispose())
+  let failure
+  ctx.inject(['connection'], bare => {
+    try { bare.connection.admit({ headers: {} }) } catch (error) { failure = error.message }
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(failure, /connection.authentication.*without inject/)
+  for (const action of ['status', 'install', 'remove']) assert.equal((await post(action)).status, 200)
+  assert.deepEqual(calls, ['status', 'install', 'remove'])
+})

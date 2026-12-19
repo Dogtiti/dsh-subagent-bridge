@@ -4,7 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { dashboardRoute } from '../src/dashboard.js'
 import { panelEvents } from '../src/panel-events.js'
 import { onSessionEvent } from '../src/tracking.js'
-import { watch } from '../panel/sync.js'
+import { watch } from '../ui/sync.js'
 
 const url = 'http://dsh.internal/api/subagent-bridge'
 function panel() {
@@ -28,7 +28,7 @@ test('SSE is version only, ignores unrelated sessions, coalesces and ends on abo
   assert.equal(await frame(), 'data: ' + first + '\n\n')
   const notify = id => onSessionEvent({}, state, {}, { id }, { type: 'tool/call', data: 'secret' })
   notify('unrelated')
-  assert.deepEqual(await (await get('rev')).json(), { rev: first, active: false })
+  assert.deepEqual(await (await get('rev')).json(), { rev: first, active: false, flowActive: false })
   notify('owned')
   notify('owned')
   assert.equal(await frame(), 'data: ' + (first + 2) + '\n\n')
@@ -41,16 +41,17 @@ test('SSE is version only, ignores unrelated sessions, coalesces and ends on abo
   assert.ok((await other.read()).done)
 })
 
-test('the panel loads individual pages, suggests only known project roots and reports missing prices', async () => {
+test('the panel serves only data, suggests only known project roots and reports missing prices', async () => {
   const { state, get, post } = panel()
   for (const name of ['common', 'sync', 'board', 'usage', 'settings', 'detail'])
-    assert.match((await get(name + '.js')).headers.get('content-type'), /javascript/)
+    assert.equal((await get(name + '.js')).status, 404)
   state.preferences = { '*': {}, '/dir': {}, '/work': {} }
   state.workers.set('worker', { root: '/third' })
   state.workflows.set('a', { status: 'running', cwd: '/fourth' })
   assert.deepEqual((await (await post('projects')).json()).projects, ['/dir', '/fourth', '/third', '/work'])
   assert.equal((await (await post('usage')).json()).priced, false)
   assert.equal((await (await get('rev')).json()).active, true)
+  assert.equal((await post('projects')).headers.get('x-bridge-flow'), 'true')
   state.workflows.clear()
   state.operations.set('b', { status: 'accepted' })
   assert.equal((await post('usage')).headers.get('x-bridge-active'), 'true')
