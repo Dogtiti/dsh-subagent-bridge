@@ -1,5 +1,13 @@
 // Only interface copy belongs here. Task data and model output stay verbatim.
 export const messages = {
+  searchOptions: ['搜索选项', 'Search options'],
+  findProject: ['搜索项目名或路径', 'Search by name or path'],
+  noMatches: ['没有匹配项', 'No matches'],
+  taskFilter: ['任务状态', 'Task status'],
+  modelPool: ['模型池', 'Model pool'],
+  nextPage: ['下一组', 'Next group'],
+  previousPage: ['上一组', 'Previous group'],
+  confirmAction: ['确认', 'Confirm'],
   live: ['实时同步', 'Live'],
   probing: ['按需同步', 'On demand'],
   retrying: ['重新连接中', 'Reconnecting'],

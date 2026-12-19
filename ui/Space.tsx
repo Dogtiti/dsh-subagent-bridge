@@ -1,3 +1,5 @@
+import { Button } from './components/controls'
+import { Picker } from './components/combobox'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { example } from './example.js'
 import { orbit } from './orbit.js'
@@ -62,10 +64,10 @@ export function Space({ data, pick }: { data: SpaceData; pick: (id?: string) => 
         </span>
         <h2>{t('noFlows')}</h2>
         <p>{t('flowHint')}</p>
-        <button className={s.primary} onClick={() => demo(true)}>
+        <Button variant="default" onClick={() => demo(true)}>
           <Icon name="play" />
           {t('playExample')}
-        </button>
+        </Button>
       </div>
     )
   return (
@@ -230,7 +232,10 @@ function Stage({
       }
       bar.current!.value = String(replay ? elapsed.current : track.duration)
       paint.draw(replay ? elapsed.current : time, reduce.matches)
-      if (playing || (!replay && !reduce.matches && (animated || time < (cues.at(-1)?.time ?? -Infinity) + 1580)))
+      if (
+        playing ||
+        (!replay && !reduce.matches && (animated || time < (cues.at(-1)?.time ?? -Infinity) + 1580))
+      )
         frame = requestAnimationFrame(tick)
     }
     function restart() {
@@ -267,46 +272,53 @@ function Stage({
         {space.sample ? (
           <>
             <strong>{t('sample')}</strong>
-            <button onClick={exit}>{t('exitSample')}</button>
+            <Button onClick={exit}>{t('exitSample')}</Button>
           </>
         ) : (
           <>
-            <label className={s.picker} title={title}>
-              <Icon name="space" />
-              <span>{short(title || '')}</span>
-              <Icon name="down" />
-              <select aria-label={t('pickFlow')} value={space.workflowId} onChange={(e) => pick(e.target.value)}>
-                {items.map((item) => (
-                  <option key={item.workflowId} value={item.workflowId}>
-                    {short(item.goal)} · {new Date(item.createdAt).toLocaleString(lang)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button onClick={() => detail({ workflowId: space.workflowId })}>{t('detailTitle')} ↗</button>
+            <Picker
+              label={t('pickFlow')}
+              icon="space"
+              value={space.workflowId || ''}
+              onPick={pick}
+              items={items.map((item) => ({
+                value: item.workflowId,
+                label: short(item.goal),
+                detail: new Date(item.createdAt).toLocaleString(lang),
+              }))}
+            >
+              {short(title || '')}
+            </Picker>
+            <Button onClick={() => detail({ workflowId: space.workflowId })}>
+              {t('detailTitle')} <Icon name="arrow" />
+            </Button>
           </>
         )}
         <span className={s.spacer} />
         <Status value={replay ? 'replayState' : space.status} />
         {total > 1 && (
           <>
-            <button
+            <Button
+              size="icon"
+              aria-label={t('previousPage')}
               onClick={() => {
                 play(false)
                 setPage((group + total - 1) % total)
               }}
             >
-              ‹
-            </button>
+              <Icon name="previous" />
+            </Button>
             {group + 1}/{total}
-            <button
+            <Button
+              size="icon"
+              aria-label={t('nextPage')}
               onClick={() => {
                 play(false)
                 setPage((group + 1) % total)
               }}
             >
-              ›
-            </button>
+              <Icon name="next" />
+            </Button>
           </>
         )}
       </div>
@@ -319,8 +331,10 @@ function Stage({
                 const { a, ink: color, state, alert, busy } = info(i)
                 const icon = !a ? 'planning' : a.role ? 'review' : a.type || 'coding'
                 return (
-                  <button
+                  <Button
                     key={i}
+                    variant="plain"
+                    size="bare"
                     className={s.member}
                     data-member={i}
                     data-state={state}
@@ -351,7 +365,7 @@ function Stage({
                       {t(state)}
                       {a && (a.activity || file(a)) ? ' · ' + (a.activity ? t(a.activity) : file(a)) : ''}
                     </small>
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -360,8 +374,8 @@ function Stage({
       </div>
       <div className={s.transport}>
         <div className={s.line}>
-          <button
-            className={s.primary}
+          <Button
+            variant="default"
             title={t('receiptHint')}
             onClick={() =>
               playing
@@ -371,13 +385,13 @@ function Stage({
           >
             <Icon name={playing ? 'pause' : 'play'} />
             {t(playing ? 'pauseSpace' : replay ? 'resumeSpace' : 'playSpace')}
-          </button>
+          </Button>
           <div className={s.caption}>
             {event?.index != null && agents[event.index] ? label(agents[event.index]) : lead}{' '}
             <span>{replay ? headline : summary}</span>
           </div>
           {revisions.length > 0 && (
-            <button
+            <Button
               className={s.revise}
               title={t('jumpBack')}
               onClick={() =>
@@ -386,11 +400,11 @@ function Stage({
             >
               <Icon name="back" />
               {t('handoffBack')} {revisions.length}
-            </button>
+            </Button>
           )}
-          <button disabled={!replay} onClick={() => move()}>
+          <Button disabled={!replay} onClick={() => move()}>
             {t('jumpLive')}
-          </button>
+          </Button>
         </div>
         <div className={s.tracks}>
           {track.cues.map(({ time, event, color }, i) => {

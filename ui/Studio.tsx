@@ -1,3 +1,5 @@
+import { Tooltip } from './components/tooltip'
+import { Button, Segments } from './components/controls'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { type Runtime, request, message } from './runtime'
 import { Context, Icon, type Target } from './shared'
@@ -70,33 +72,38 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
   }
   return (
     <Context.Provider value={{ host, dark, lang, revision, go, detail }}>
-      <div className={s.studio} data-theme={dark ? 'dark' : 'light'} lang={lang}>
+      <div className={s.studio} data-studio="" data-theme={dark ? 'dark' : 'light'} lang={lang}>
+        <Tooltip />
         <header className={s.header}>
-          <nav className={s.segment} aria-label={t('navigation')}>
-            {(Object.keys(pages) as Page[]).map((id) => (
-              <button
-                key={id}
-                data-page={id}
-                aria-current={page === id ? 'page' : undefined}
-                onClick={() => {
-                  setPage(id)
-                  if (id === 'space') pick(undefined)
-                }}
-              >
-                <Icon name={id} />
-                {t(id)}
-              </button>
-            ))}
+          <nav aria-label={t('navigation')} className="dsb:min-w-0">
+            <Segments
+              navigation
+              label={t('navigation')}
+              value={page}
+              items={(Object.keys(pages) as Page[]).map((id) => ({
+                id,
+                label: (
+                  <>
+                    <Icon name={id} />
+                    {t(id)}
+                  </>
+                ),
+              }))}
+              onChange={(id) => {
+                setPage(id)
+                if (id === 'space') pick(undefined)
+              }}
+            />
           </nav>
-          <button className={s.sync} title={t('refresh')} onClick={host.refresh}>
+          <Button className={s.sync} aria-label={t('refresh')} title={t('refresh')} onClick={host.refresh}>
             <i data-state={error ? 'offline' : status} />
             <span>{error ? t('offline') : t(status)}</span>
             <Icon name="refresh" size={13} />
-          </button>
+          </Button>
         </header>
         {error && (
           <div role="alert" className={s.error}>
-            {error} <button onClick={host.refresh}>{t('retryLoad')}</button>
+            {error} <Button onClick={host.refresh}>{t('retryLoad')}</Button>
           </div>
         )}
         {!data[page] && !error && <div className={s.empty}>{t('reading')}</div>}

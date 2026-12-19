@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react'
+import { Button, Segments } from './components/controls'
+import { Picker, CommandList, type Option } from './components/combobox'
+import { useState } from 'react'
 import { Icon, Modal, modelName } from './shared'
 import { t } from './i18n.js'
 import s from './studio.module.css'
@@ -47,100 +49,70 @@ export function profile(p: Policy): Profile {
   }
 }
 const efforts = ['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-type Props = { role: string; initial: Route; catalog: string[]; close: () => void; apply: (value: Route) => void }
+type Props = {
+  role: string
+  initial: Route
+  catalog: string[]
+  close: () => void
+  apply: (value: Route) => void
+}
 export function Models({ role, initial, catalog, close, apply }: Props) {
   const [draft, set] = useState(initial),
     [query, search] = useState('')
   const [tab, switchTab] = useState<'pool' | 'fallback'>('pool')
   const planning = role === 'planning'
-  const list = draft[tab],
-    input = useRef<HTMLInputElement>(null)
+  const list = draft[tab]
   function update(items: Candidate[]) {
     set({ ...draft, [tab]: items })
   }
   const q = query.trim()
   const choices = catalog.filter((m) => m.toLowerCase().includes(q.toLowerCase()))
   if (/^[^/\s]+\/\S+$/.test(q) && !catalog.includes(q)) choices.unshift(q)
+  const options: Option[] = choices.map((model) => ({
+    value: model,
+    group: model.split('/')[0],
+    label: catalog.includes(model) ? modelName(model) : t('useModel', model),
+    selected: list.some((c) => c.model === model),
+    disabled: list.some((c) => c.model === model) || list.length >= 32,
+  }))
+  if (planning && ('codex ' + t('caller')).toLowerCase().includes(q.toLowerCase()))
+    options.unshift({ value: 'caller', label: t('caller'), selected: !list.length })
+
   function choose(model: string) {
-    update(planning ? [{ model }] : [...list, { model }])
+    update(model === 'caller' ? [] : planning ? [{ model }] : [...list, { model }])
     search('')
-    input.current?.focus()
   }
   return (
     <Modal title={t(role)} close={close}>
-      <div
-        className={s.spotlight}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' && !['ArrowUp', 'ArrowDown'].includes(e.key)) return
-          const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
-          if (e.key === 'Enter') {
-            if (e.target === input.current && q) {
-              e.preventDefault()
-              buttons[0]?.click()
-            }
-            return
-          }
-          e.preventDefault()
-          const idx = buttons.indexOf(e.target as HTMLButtonElement)
-          const next = idx + (e.key === 'ArrowDown' ? 1 : -1)
-          ;(buttons[next] || input.current)?.focus()
-        }}
-      >
-        <label className={s.search}>
-          <Icon name="research" />
-          <input
-            autoFocus
-            ref={input}
-            type="search"
-            aria-label={t('findModel')}
-            placeholder={t('findModel')}
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
-        <div className={s.choices}>
-          {planning && (!q || ('codex ' + t('caller')).toLowerCase().includes(q.toLowerCase())) && (
-            <button onClick={() => update([])}>
-              {t('caller')}
-              {!list.length && <Icon name="check" />}
-            </button>
-          )}
-          {choices.map((m, i) => {
-            const provider = m.split('/')[0],
-              picked = list.some((x) => x.model === m)
-            return (
-              <div key={m}>
-                {provider !== choices[i - 1]?.split('/')[0] && <small>{provider}</small>}
-                <button title={m} aria-label={m} disabled={picked || list.length >= 32} onClick={() => choose(m)}>
-                  {catalog.includes(m) ? modelName(m) : t('useModel', m)}
-                  {picked ? <Icon name="check" /> : <span>+</span>}
-                </button>
-              </div>
-            )
-          })}
-        </div>
+      <div className={s.spotlight}>
+        <CommandList
+          label={t('findModel')}
+          items={options}
+          query={query}
+          search={search}
+          filter={false}
+          onPick={choose}
+        />
       </div>
       {!planning && (
         <div className={s.line}>
-          <div className={s.segment}>
-            {(['pool', 'fallback'] as const).map((key) => (
-              <button key={key} aria-pressed={tab === key} onClick={() => switchTab(key)}>
-                {t(key === 'pool' ? 'candidates' : 'reserves')} {draft[key].length}
-              </button>
-            ))}
-          </div>
+          <Segments
+            label={t('modelPool')}
+            value={tab}
+            onChange={switchTab}
+            items={(['pool', 'fallback'] as const).map((id) => ({
+              id,
+              label: t(id === 'pool' ? 'candidates' : 'reserves') + ' ' + draft[id].length,
+            }))}
+          />
           {draft.pool.length > 1 && (
-            <select
+            <Picker
+              compact
+              label={t('strategy')}
               value={draft.strategy}
-              aria-label={t('strategy')}
-              onChange={(e) => set({ ...draft, strategy: e.target.value as Route['strategy'] })}
-            >
-              {['round_robin', 'random'].map((k) => (
-                <option key={k} value={k}>
-                  {t(k)}
-                </option>
-              ))}
-            </select>
+              onPick={(strategy) => set({ ...draft, strategy: strategy as Route['strategy'] })}
+              items={['round_robin', 'random'].map((value) => ({ value, label: t(value) }))}
+            />
           )}
         </div>
       )}
@@ -148,26 +120,29 @@ export function Models({ role, initial, catalog, close, apply }: Props) {
         {list.map((m, i) => (
           <div className={s.line} key={m.model + i}>
             <span title={m.model}>{m.model}</span>
-            <select
-              aria-label={t('effort')}
+            <Picker
+              compact
+              label={t('effort')}
               value={m.reasoningEffort ?? ''}
-              onChange={(e) =>
+              items={[...new Set([...efforts, m.reasoningEffort ?? ''])].map((value) => ({
+                value,
+                label: t(value || 'defaultEffort'),
+              }))}
+              onPick={(v) =>
                 update(
-                  list.map((v, j) =>
-                    j !== i ? v : { model: m.model, reasoningEffort: e.target.value || undefined },
+                  list.map((item, j) =>
+                    j !== i ? item : { model: m.model, reasoningEffort: v || undefined },
                   ),
                 )
               }
+            />
+            <Button
+              size="icon"
+              aria-label={t('remove')}
+              onClick={() => update(list.filter((_, j) => j !== i))}
             >
-              {[...new Set([...efforts, m.reasoningEffort ?? ''])].map((v) => (
-                <option value={v} key={v}>
-                  {t(v || 'defaultEffort')}
-                </option>
-              ))}
-            </select>
-            <button aria-label={t('remove')} onClick={() => update(list.filter((_, j) => j !== i))}>
               <Icon name="close" />
-            </button>
+            </Button>
           </div>
         ))}
         {!list.length && (
@@ -185,16 +160,16 @@ export function Models({ role, initial, catalog, close, apply }: Props) {
         )}
       </div>
       <footer>
-        {role !== 'execution' && <button onClick={() => apply(normalize())}>{t('inherit')}</button>}
+        {role !== 'execution' && <Button onClick={() => apply(normalize())}>{t('inherit')}</Button>}
         <span className={s.spacer} />
-        <button onClick={close}>{t('discard')}</button>
-        <button
-          className={s.primary}
+        <Button onClick={close}>{t('discard')}</Button>
+        <Button
+          variant="default"
           disabled={!draft.pool.length && !!draft.fallback.length}
           onClick={() => apply(draft)}
         >
           {t('applyEdit')}
-        </button>
+        </Button>
       </footer>
     </Modal>
   )

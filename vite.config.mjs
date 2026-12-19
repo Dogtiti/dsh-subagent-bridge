@@ -1,20 +1,30 @@
 import { defineConfig } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
+import { fileURLToPath } from 'node:url'
 
 // DSH evaluates a single synchronous factory. React belongs to its module
 // loader. Keep the scoped stylesheet in the factory, not a global CSS asset.
 export default defineConfig({
   publicDir: false,
+  resolve: { alias: { '@': fileURLToPath(new URL('./ui', import.meta.url)) } },
+  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   esbuild: { jsx: 'automatic' },
   build: {
     outDir: 'dist',
     cssCodeSplit: false,
     lib: { entry: 'ui/client.tsx', formats: ['cjs'], fileName: () => 'client.js' },
     rollupOptions: {
+      onwarn(warning, report) {
+        // DSH only loads this code in the browser, never on a React server.
+        if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return
+        report(warning)
+      },
       external: ['react', 'react-dom', 'react/jsx-runtime'],
       output: { exports: 'named', inlineDynamicImports: true },
     },
   },
   plugins: [
+    tailwindcss(),
     {
       name: 'dsh-native-client',
       enforce: 'post',

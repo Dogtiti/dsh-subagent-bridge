@@ -8,7 +8,7 @@ import { dashboardRoute } from '../src/dashboard.js'
 
 test('all panel labels have matching Chinese and English templates', async () => {
   const root = new URL('../ui/', import.meta.url)
-  for (const f of await readdir(root)) {
+  for (const f of await readdir(root, { recursive: true })) {
     if (!/\.tsx?$/.test(f)) continue
     const code = await readFile(new URL(f, root), 'utf8')
     for (const [, key] of code.matchAll(/\bt\('([^']+)'/g)) assert.ok(Object.hasOwn(messages, key), f + ' ' + key)
@@ -132,7 +132,10 @@ test('native client shares host React and releases both slots, locale and scoped
   assert.equal(options.id, app.slots.get('main').options.key)
   assert.equal(typeof app.slots.get('main').render().type, 'function')
   assert.equal(app.styles.size, 1)
-  assert.match([...app.styles][0].textContent, /--dsw-alias-label-primary/)
+  const css = [...app.styles][0].textContent
+  assert.match(css, /--dsw-alias-label-primary/)
+  assert.match(css, /\.dsb\\:inline-flex/)
+  assert.doesNotMatch(css, /:root\b|:host\b|@property\b|(?:^|[{}])\s*(?:html|body|\*)(?=[,{:])/)
   lang = 'en'
   notify()
   assert.equal(options.label(), 'Collaboration')

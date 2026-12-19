@@ -1,3 +1,5 @@
+import { Button } from './components/controls'
+import { Picker } from './components/combobox'
 import { useState } from 'react'
 import { colors, duration, folder, ink, modelName, useStudio } from './shared'
 import { t } from './i18n.js'
@@ -91,22 +93,20 @@ function Quota({ providers }: { providers: string[] }) {
   }
   return (
     <div className={s.tools}>
-      <select
-        disabled={busy}
+      <Picker
+        compact
+        label={t('provider')}
         value={provider}
-        aria-label={t('provider')}
-        onChange={(e) => {
-          pick(e.target.value)
+        disabled={busy}
+        items={providers.map((value) => ({ value, label: value }))}
+        onPick={(value) => {
+          pick(value)
           set(undefined)
         }}
-      >
-        {providers.map((p) => (
-          <option key={p}>{p}</option>
-        ))}
-      </select>
-      <button className={s.primary} disabled={busy} title={t('quota')} onClick={load}>
+      />
+      <Button variant="default" disabled={busy} title={t('quota')} onClick={load}>
         {t(busy ? 'checking' : 'checkQuota')}
-      </button>
+      </Button>
       {windows && (
         <small>
           {windows.length
@@ -132,7 +132,9 @@ export function Insights({ report: { priced, usage } }: { report: Report }) {
   const money = (v: number) => usage.currency + ' ' + v.toLocaleString(lang, { maximumFractionDigits: 6 })
   const unpriced = !usage.today && (!priced || (usage.todayUnpriced > 0 && usage.todayPricedSubtotal == null))
   const providers = [
-    ...new Set(models.map(([m]) => m.split('/')[0]).filter((p) => /opencode|zai|glm|zhipu|bigmodel/i.test(p))),
+    ...new Set(
+      models.map(([m]) => m.split('/')[0]).filter((p) => /opencode|zai|glm|zhipu|bigmodel/i.test(p)),
+    ),
   ]
   const name = (m: string) => (m === '(unknown)' ? t('unknownModel') : modelName(m))
   const rate = g.read + g.input ? ((g.read / (g.read + g.input)) * 100).toFixed(1) + '%' : '—'
@@ -162,7 +164,11 @@ export function Insights({ report: { priced, usage } }: { report: Report }) {
               {t('dailyCost')}
               <strong>{unpriced ? '—' : money(usage.today ?? usage.todayPricedSubtotal ?? 0)}</strong>
               <small>
-                {unpriced ? t('noRateToday') : usage.todayUnpriced ? t('missingPrice', usage.todayUnpriced) : ''}{' '}
+                {unpriced
+                  ? t('noRateToday')
+                  : usage.todayUnpriced
+                    ? t('missingPrice', usage.todayUnpriced)
+                    : ''}{' '}
                 {usage.dailyBudget != null && t('budget', money(usage.dailyBudget))}
               </small>
             </div>

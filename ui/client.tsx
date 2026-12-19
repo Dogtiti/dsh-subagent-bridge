@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { createRuntime, path, type Host } from './runtime'
 import { Icon } from './shared'
 import { Studio } from './Studio'
+import './tailwind.css'
 import s from './studio.module.css'
 
 declare const __STUDIO_CSS__: string

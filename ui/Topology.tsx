@@ -1,6 +1,9 @@
+import { Button, Segments, Switch } from './components/controls'
+import { CommandList } from './components/combobox'
+import { Confirm } from './components/dialog'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { call, message } from './runtime'
-import { colors, folder, Icon, ink, Modal, modelName, useStudio } from './shared'
+import { colors, folder, projectOption, Icon, ink, Modal, modelName, useStudio } from './shared'
 import { Models, normalize, profile, type Profile, type Policy, type Route } from './Models'
 import { diagnostic, t } from './i18n.js'
 import { orbit } from './orbit.js'
@@ -12,11 +15,12 @@ type Health = { installed: boolean; needsUpdate: boolean; issue?: string; lastSe
 function Hooks() {
   const [show, open] = useState(false),
     [info, set] = useState<Health>()
+  const [removing, remove] = useState(false)
   const [busy, wait] = useState(false),
     [error, fail] = useState('')
   const { host, lang } = useStudio()
   async function check(action: string, signal = host.signal) {
-    if (action === 'remove' && !confirm(t('removePrompt'))) return
+    remove(false)
     wait(true)
     fail('')
     try {
@@ -49,7 +53,7 @@ function Hooks() {
             : 'unconfigured'
   return (
     <>
-      <button
+      <Button
         className={s.health}
         title={t(health)}
         onClick={() => open(true)}
@@ -58,7 +62,7 @@ function Hooks() {
         <i />
         Codex Hook
         <Icon name="down" size={13} />
-      </button>
+      </Button>
       {show && (
         <Modal title="Codex Hook" close={() => open(false)}>
           <strong>{t(health)}</strong>
@@ -73,24 +77,32 @@ function Hooks() {
           )}
           <p>{t('hookScope')}</p>
           <footer>
-            <button disabled={busy} onClick={() => check('status')}>
+            <Button disabled={busy} onClick={() => check('status')}>
               {t('checkHooks')}
-            </button>
+            </Button>
             {installed && (
-              <button disabled={busy} onClick={() => check('remove')}>
+              <Button disabled={busy} onClick={() => remove(true)}>
                 {t('remove')}
-              </button>
+              </Button>
             )}
             {(!installed || stale) && (
-              <button
-                className={s.primary}
+              <Button
+                variant="default"
                 disabled={busy || !!error || !!info?.issue}
                 onClick={() => check('install')}
               >
                 {t(stale ? 'update' : 'installHooks')}
-              </button>
+              </Button>
             )}
           </footer>
+          {removing && (
+            <Confirm
+              text={t('removePrompt')}
+              label={t('remove')}
+              close={() => remove(false)}
+              onConfirm={() => check('remove')}
+            />
+          )}
         </Modal>
       )}
     </>
@@ -160,7 +172,15 @@ function Network({ value, edit }: { value: Profile; edit: (role: string) => void
       connect(a.x, a.y, b.x, b.y, -36, a.color)
       connect(b.x, b.y, a.x, a.y, 36, b.color)
       satellites.forEach((p) =>
-        connect(b.x, b.bottom + 6, p.x, p.y, -Math.abs(p.x - b.x) * 0.13, p.muted ? '#9299ad' : p.color, p.muted),
+        connect(
+          b.x,
+          b.bottom + 6,
+          p.x,
+          p.y,
+          -Math.abs(p.x - b.x) * 0.13,
+          p.muted ? '#9299ad' : p.color,
+          p.muted,
+        ),
       )
       restart()
     }
@@ -176,6 +196,7 @@ function Network({ value, edit }: { value: Profile; edit: (role: string) => void
     }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
+    root.querySelectorAll('[data-role]').forEach((node) => observer.observe(node))
     document.addEventListener('visibilitychange', restart)
     media.addEventListener('change', restart)
     return () => {
@@ -200,8 +221,10 @@ function Network({ value, edit }: { value: Profile; edit: (role: string) => void
             ? modelName(models[0].model) + (models.length > 1 ? ' +' + (models.length - 1) : '')
             : t('pickExecutor')
     return (
-      <button
+      <Button
         key={key}
+        variant="plain"
+        size="bare"
         className={s.member}
         data-role={key}
         data-default={inherited}
@@ -214,7 +237,7 @@ function Network({ value, edit }: { value: Profile; edit: (role: string) => void
         </span>
         <strong>{t(key)}</strong>
         <span>{text}</span>
-      </button>
+      </Button>
     )
   }
   return (
@@ -243,28 +266,40 @@ function Rules({
       {(['concurrency', 'maxRevisions'] as const).map((key, i) => (
         <div className={s.line} key={key}>
           {t(i ? 'revisions' : 'concurrency')}
-          <span className={s.segment}>
-            <button disabled={value[key] <= (i ? 0 : 1)} onClick={() => patch({ [key]: value[key] - 1 })}>
-              −
-            </button>
+          <span className="dsb:inline-flex dsb:items-center dsb:rounded-full dsb:gap-2 dsb:bg-muted">
+            <Button
+              size="icon"
+              disabled={value[key] <= (i ? 0 : 1)}
+              onClick={() => patch({ [key]: value[key] - 1 })}
+            >
+              <Icon name="subtract" />
+            </Button>
             <strong>{value[key]}</strong>
-            <button disabled={value[key] >= (i ? 5 : 32)} onClick={() => patch({ [key]: value[key] + 1 })}>
-              +
-            </button>
+            <Button
+              size="icon"
+              disabled={value[key] >= (i ? 5 : 32)}
+              onClick={() => patch({ [key]: value[key] + 1 })}
+            >
+              <Icon name="add" />
+            </Button>
           </span>
         </div>
       ))}
       {(['independentReview', 'escalate'] as const).map((key, i) => (
         <label className={s.line} key={key}>
           {t(i ? 'escalate' : 'independent')}
-          <input type="checkbox" checked={!!value[key]} onChange={(e) => patch({ [key]: e.target.checked })} />
+          <Switch
+            aria-label={t(i ? 'escalate' : 'independent')}
+            checked={!!value[key]}
+            onCheckedChange={(checked) => patch({ [key]: checked })}
+          />
         </label>
       ))}
       <p>{t(value.mode + 'Help')}</p>
       <footer>
-        <button className={s.primary} onClick={close}>
+        <Button variant="default" onClick={close}>
           {t('applyEdit')}
-        </button>
+        </Button>
       </footer>
     </Modal>
   )
@@ -279,14 +314,23 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     [catalog, models] = useState<string[]>([])
   const [busy, wait] = useState(false),
     [error, fail] = useState('')
+  const [path, setPath] = useState('')
+  const [pendingScope, askScope] = useState<string>()
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const patch = (next: Partial<Profile>) => {
     fail('')
     change({ ...draft!, ...next })
   }
-  const close = () => open('')
+  const close = () => {
+    open('')
+    askScope(undefined)
+  }
+  function switchScope(cwd: string) {
+    if (cwd === scope) return close()
+    if (dirty) askScope(cwd)
+    else void load(cwd)
+  }
   async function load(cwd: string, signal = host.signal) {
-    if (dirty && !confirm(t('discardPrompt'))) return
     wait(true)
     fail('')
     close()
@@ -313,6 +357,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
   useEffect(() => {
     if (!visible || busy || !draft) return
     const shortcut = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !dialog) {
         event.preventDefault()
         open('execution')
@@ -328,7 +373,9 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     wait(true)
     fail('')
     try {
-      const p = profile(await call<Policy>('configure', { cwd: scope || undefined, profile: draft }, host.signal))
+      const p = profile(
+        await call<Policy>('configure', { cwd: scope || undefined, profile: draft }, host.signal),
+      )
       save(p)
       change(p)
       host.refresh()
@@ -354,44 +401,44 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
     <div className={s.workspace}>
       {error && (
         <div className={s.error} role="alert">
-          {error} {!draft && <button onClick={() => load(scope)}>{t('retryLoad')}</button>}
+          {error} {!draft && <Button onClick={() => load(scope)}>{t('retryLoad')}</Button>}
         </div>
       )}
       {draft && (
         <>
           <div className={s.controls} inert={busy}>
-            <button onClick={() => open('scope')} title={scope || t('scope')}>
+            <Button
+              onClick={() => {
+                setPath('')
+                open('scope')
+              }}
+              title={scope || t('scope')}
+            >
               <Icon name="folder" />
               {scope ? folder(scope) : t('allProjects')}
               <Icon name="down" size={13} />
-            </button>
-            <div className={s.segment} aria-label={t('mode')}>
-              {modes.map((m) => (
-                <button
-                  key={m}
-                  title={t(m + 'Help')}
-                  aria-pressed={draft.mode === m}
-                  onClick={() => patch({ mode: m })}
-                >
-                  {t(m)}
-                </button>
-              ))}
-            </div>
+            </Button>
+            <Segments
+              label={t('mode')}
+              value={draft.mode}
+              onChange={(mode) => patch({ mode })}
+              items={modes.map((id) => ({ id, label: t(id), title: t(id + 'Help') }))}
+            />
             <span className={s.spacer} />
             <Hooks />
-            <button onClick={() => open('rules')}>
+            <Button onClick={() => open('rules')}>
               <Icon name="rules" />
               {t('limits')}
-            </button>
+            </Button>
           </div>
           <div className={s.topology} inert={busy}>
             <Network value={draft} edit={open} />
             {extra.length > 0 && (
               <div className={s.tools}>
                 {extra.map((k) => (
-                  <button key={k} onClick={() => open(k)}>
+                  <Button key={k} onClick={() => open(k)}>
                     {k}
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}
@@ -399,7 +446,7 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
           {dirty && (
             <div className={s.save}>
               <span>{t('unsaved')}</span>
-              <button
+              <Button
                 disabled={busy}
                 onClick={() => {
                   change(saved)
@@ -407,40 +454,39 @@ export function Topology({ projects, visible }: { projects: string[]; visible: b
                 }}
               >
                 {t('reset')}
-              </button>
-              <button disabled={busy} className={s.primary} onClick={commit}>
+              </Button>
+              <Button disabled={busy} variant="default" onClick={commit}>
                 {t('save')}
-              </button>
+              </Button>
             </div>
           )}
           {dialog === 'scope' ? (
             <Modal title={t('scope')} close={close}>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void load(String(new FormData(e.currentTarget).get('root')).trim())
-                }}
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  name="root"
-                  defaultValue={scope}
-                  placeholder={t('projectPath')}
-                  list="bridge-studio-projects"
+              <div className={s.spotlight}>
+                <CommandList
+                  label={t('scope')}
+                  placeholder={scope || t('projectPath')}
+                  query={path}
+                  search={setPath}
+                  selected={scope}
+                  onPick={setPath}
+                  items={projects.map(projectOption)}
                 />
-                <datalist id="bridge-studio-projects">
-                  {projects.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
-                <footer>
-                  <button type="button" onClick={() => load('')}>
-                    {t('allProjects')}
-                  </button>
-                  <button className={s.primary}>{t('load')}</button>
-                </footer>
-              </form>
+              </div>
+              <footer>
+                <Button onClick={() => switchScope('')}>{t('allProjects')}</Button>
+                <Button variant="default" disabled={!path.trim()} onClick={() => switchScope(path.trim())}>
+                  {t('load')}
+                </Button>
+              </footer>
+              {pendingScope !== undefined && (
+                <Confirm
+                  text={t('discardPrompt')}
+                  label={t('scope')}
+                  close={() => askScope(undefined)}
+                  onConfirm={() => load(pendingScope)}
+                />
+              )}
             </Modal>
           ) : dialog === 'rules' ? (
             <Rules value={draft} patch={patch} close={close} />

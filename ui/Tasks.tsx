@@ -1,6 +1,22 @@
+import { Button, Segments, Input, SearchField } from './components/controls'
+import { Picker } from './components/combobox'
+import { Confirm } from './components/dialog'
 import { useEffect, useState } from 'react'
 import { call, message } from './runtime'
-import { Chat, colors, folder, Icon, ink, Modal, stageName, Status, type Target, tone, useStudio } from './shared'
+import {
+  Chat,
+  colors,
+  folder,
+  projectOption,
+  Icon,
+  ink,
+  Modal,
+  stageName,
+  Status,
+  type Target,
+  tone,
+  useStudio,
+} from './shared'
 import { diagnostic, t } from './i18n.js'
 import s from './studio.module.css'
 
@@ -77,7 +93,8 @@ export function Tasks({ board }: { board: Board }) {
   ]
   const focus = groups[filter].filter((x) => !history(x))
   const past = groups[filter].filter(history)
-  const open = (x: Task) => detail(x.workflowId ? { workflowId: x.workflowId } : { operationId: x.operationId })
+  const open = (x: Task) =>
+    detail(x.workflowId ? { workflowId: x.workflowId } : { operationId: x.operationId })
   const date = (x: Task) =>
     new Date(x.completedAt || x.createdAt).toLocaleString(lang, {
       month: 'short',
@@ -89,37 +106,37 @@ export function Tasks({ board }: { board: Board }) {
     <div className={s.scroll}>
       <div className={s.sheet}>
         <div className={s.tools}>
-          <div className={s.segment}>
-            {filters.map((key, i) => (
-              <button key={key} aria-pressed={filter === i} onClick={() => set(i)}>
-                {t(key)} <small>{groups[i].length}</small>
-              </button>
-            ))}
-          </div>
+          <Segments
+            label={t('taskFilter')}
+            value={filters[filter]}
+            onChange={(v) => set(filters.indexOf(v))}
+            items={filters.map((id, i) => ({
+              id,
+              label: (
+                <>
+                  {t(id)} <small>{groups[i].length}</small>
+                </>
+              ),
+            }))}
+          />
           <span className={s.spacer} />
-          <label className={s.search}>
-            <Icon name="research" />
-            <input
+          <SearchField>
+            <Input
               type="search"
               aria-label={t('query')}
               placeholder={t('query')}
               value={query}
               onChange={(e) => search(e.target.value)}
             />
-          </label>
-          <label className={s.picker}>
-            <Icon name="folder" />
-            <span>{root ? folder(root) : t('allProjects')}</span>
-            <Icon name="down" />
-            <select aria-label={t('projectFilter')} value={root} onChange={(e) => scope(e.target.value)}>
-              <option value="">{t('allProjects')}</option>
-              {projects.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </label>
+          </SearchField>
+          <Picker
+            label={t('projectFilter')}
+            placeholder={t('findProject')}
+            icon="folder"
+            value={root}
+            onPick={scope}
+            items={[{ value: '', label: t('allProjects') }, ...projects.map(projectOption)]}
+          />
         </div>
         {!groups[filter].length && <div className={s.empty}>{t('nothing')}</div>}
         <div className={s.focus}>
@@ -131,9 +148,9 @@ export function Tasks({ board }: { board: Board }) {
                   {folder(task.root)}　{date(task)}
                 </small>
               </div>
-              <button className={s.heading} onClick={() => open(task)}>
+              <Button className={s.heading} variant="plain" size="bare" onClick={() => open(task)}>
                 {title(task)}
-              </button>
+              </Button>
               <Chain task={task} />
               {(task.issue || task.review) && (
                 <p>
@@ -145,9 +162,9 @@ export function Tasks({ board }: { board: Board }) {
               <footer className={s.line}>
                 <small>{task.total ? t('subtasks', task.done, task.total) : task.models[0]}</small>
                 {task.workflowId && (
-                  <button className={s.primary} onClick={() => go(task.workflowId!)}>
-                    {t('viewSpace')} ↗
-                  </button>
+                  <Button variant="default" onClick={() => go(task.workflowId!)}>
+                    {t('viewSpace')} <Icon name="arrow" />
+                  </Button>
                 )}
               </footer>
             </article>
@@ -160,7 +177,7 @@ export function Tasks({ board }: { board: Board }) {
             </h3>
             {past.map((task) => (
               <div key={id(task)} className={s.history}>
-                <button onClick={() => open(task)}>
+                <Button variant="plain" onClick={() => open(task)}>
                   <Status value={task.status} />
                   <span>
                     <strong>{title(task)}</strong>
@@ -169,12 +186,16 @@ export function Tasks({ board }: { board: Board }) {
                     </small>
                   </span>
                   <time>{date(task)}</time>
-                </button>
+                </Button>
                 {task.workflowId && (
-                  <button title={t('viewSpace')} aria-label={t('viewSpace')} onClick={() => go(task.workflowId!)}>
+                  <Button
+                    title={t('viewSpace')}
+                    aria-label={t('viewSpace')}
+                    onClick={() => go(task.workflowId!)}
+                  >
                     <Icon name="space" />
                     <Icon name="arrow" size={12} />
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}
@@ -190,6 +211,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
   const [info, show] = useState<Detail>(),
     [error, fail] = useState(''),
     [busy, working] = useState(false)
+  const [pending, ask] = useState<'cancel' | 'resume'>()
   const flow = target.workflowId
   useEffect(() => {
     const ctrl = new AbortController()
@@ -204,7 +226,8 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     return () => ctrl.abort()
   }, [target, revision, busy, flow])
   async function change(action: string) {
-    if (busy || !confirm(t(action === 'resume' ? 'resumePrompt' : 'stop'))) return
+    if (busy) return
+    ask(undefined)
     working(true)
     fail('')
     try {
@@ -245,7 +268,9 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           {info.status === 'awaiting_review' && (
             <p>{t(info.review?.verdict === 'revise' ? 'reviseHint' : 'reviewHint')}</p>
           )}
-          <p>{info.result || (!info.issue && !info.questions.length && !info.review && stageName(info.status))}</p>
+          <p>
+            {info.result || (!info.issue && !info.questions.length && !info.review && stageName(info.status))}
+          </p>
           {!!info.conversations.length && (
             <>
               <h3>{t('conversations')}</h3>
@@ -258,25 +283,33 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           )}
           <footer>
             {flow && !inSpace && (
-              <button className={s.primary} onClick={() => go(flow)}>
-                {t('viewSpace')} ↗
-              </button>
+              <Button variant="default" onClick={() => go(flow)}>
+                {t('viewSpace')} <Icon name="arrow" />
+              </Button>
             )}
             {info.canResume && (
-              <button disabled={busy} onClick={() => change('resume')}>
+              <Button disabled={busy} onClick={() => ask('resume')}>
                 {t('resume')}
-              </button>
+              </Button>
             )}
             {(info.canCancel ||
               (flow && ['running', 'paused', 'blocked', 'awaiting_review'].includes(info.status))) && (
-              <button disabled={busy} onClick={() => change('cancel')}>
+              <Button disabled={busy} onClick={() => ask('cancel')}>
                 {t(flow ? 'cancelFlow' : 'cancel')}
-              </button>
+              </Button>
             )}
           </footer>
         </>
       ) : (
         !error && t('reading')
+      )}
+      {pending && (
+        <Confirm
+          label={t(pending === 'resume' ? 'resume' : flow ? 'cancelFlow' : 'cancel')}
+          text={t(pending === 'resume' ? 'resumePrompt' : 'stop')}
+          close={() => ask(undefined)}
+          onConfirm={() => change(pending)}
+        />
       )}
     </Modal>
   )

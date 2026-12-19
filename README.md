@@ -315,9 +315,14 @@ Run `npm run pack:release` to create the installable archive in `output/`. Relea
 npm ci --ignore-scripts
 npm run build
 npm test
+npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) components use Base UI, Lucide and prefixed Tailwind CSS utilities without Preflight. Canvas effects and responsive layout stay in CSS Modules. The client loads from one script with an 80 KiB gzip budget. The plugin requires no extra packages at installation.
+
+`npm run test:studio` uses installed Chrome in headless mode with offline fixtures. It checks all four pages, project search, model roles, keyboard controls, theme and language changes, and stable node positions at three widths.
 
 `npm test` exercises the bridge and the MCP tool contract. A regression test limits the default `dsh_list_workers` response to 42 KiB for 50 simulated workers with short replies and usage counters. It measures UTF-8 bytes as a proxy for token cost.
 
@@ -342,7 +347,7 @@ src/tracking.js       operation boundaries and usage
 src/worktrees.js      isolated Git changes
 src/checks.js         observed test and build outcomes
 src/codex-hooks.js    Codex hook configuration
-ui/                   native React and TypeScript client with scoped CSS
+ui/                   React, TypeScript, shadcn/ui and scoped Tailwind CSS
 src/http.js           loopback server, JSON-RPC, tool dispatch
 src/api.js            the bridge API the tools call
 ```

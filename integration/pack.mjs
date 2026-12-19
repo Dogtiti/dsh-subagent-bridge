@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { gzipSync } from 'node:zlib'
 
 const { name, version } = JSON.parse(await readFile('package.json', 'utf8'))
 assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/, 'Use X.Y.Z or X.Y.Z-rc.N')
@@ -14,6 +15,20 @@ if (process.env.RELEASE_TAG) {
 }
 
 await build({ logLevel: 'silent' })
+const client = await readFile('dist/client.js')
+assert.ok(gzipSync(client).length <= 80 * 1024, 'Studio client exceeds the 80 KiB gzip budget')
+
+// Ship notices with the existing archive license, outside the loadable JS.
+async function clientNotices() {
+  const notices = [await readFile('ui/components/LICENSE', 'utf8')]
+  for (const dependency of ['@base-ui/react', '@base-ui/utils', '@floating-ui/dom', '@floating-ui/core',
+    '@floating-ui/utils', '@floating-ui/react-dom', 'class-variance-authority', 'clsx', 'lucide-react',
+    'tailwindcss', 'use-sync-external-store']) {
+    const license = dependency === 'clsx' ? 'license' : 'LICENSE'
+    notices.push(dependency + '\n' + await readFile(join('node_modules', dependency, license), 'utf8'))
+  }
+  return '\nThird-party notices\n\n' + notices.join('\n')
+}
 const output = resolve('output')
 await mkdir(output, { recursive: true })
 const stage = await mkdtemp(join(output, 'pack-'))
@@ -36,6 +51,8 @@ try {
     if (path === 'index.js') {
       const source = await readFile(path, 'utf8')
       await writeFile(target, source.replaceAll("'./src/", "'./" + internal + "/"))
+    } else if (path === 'LICENSE') {
+      await writeFile(target, await readFile(path, 'utf8') + await clientNotices())
     } else if (path === 'ORCHESTRATION.md') {
       const guide = await readFile(path, 'utf8')
       await writeFile(target, guide.replaceAll('](src/', '](' + internal + '/'))

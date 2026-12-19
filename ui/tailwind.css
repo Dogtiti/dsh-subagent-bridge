@@ -1,0 +1,17 @@
+/* No Preflight or global theme. Studio supplies the values at its slot root. */
+@import 'tailwindcss/utilities.css' prefix(dsb) source(none);
+@source "./**/*.tsx";
+
+@theme inline prefix(dsb) {
+  --spacing: 4px;
+  --color-background: var(--paper);
+  --color-foreground: var(--text);
+  --color-muted: var(--soft);
+  --color-muted-foreground: var(--dim);
+  --color-accent: var(--hover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--on);
+  --color-destructive: var(--red);
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}

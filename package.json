@@ -46,6 +46,7 @@
     "build": "tsc --noEmit && vite build",
     "pack:release": "node integration/pack.mjs",
     "test": "node --test \"test/*.test.mjs\"",
+    "test:studio": "node integration/studio.mjs",
     "test:compat": "node integration/runtime-matrix.mjs",
     "test:codex": "node --test integration/codex-runtime.mjs"
   },
@@ -67,10 +68,18 @@
     "url": "https://github.com/Dogtiti/dsh-subagent-bridge/issues"
   },
   "devDependencies": {
+    "@base-ui/react": "1.10.0",
+    "@floating-ui/dom": "1.8.1",
+    "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.94.0",
+    "playwright-core": "1.66.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "7.3.1"
   }

@@ -313,9 +313,14 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 npm ci --ignore-scripts
 npm run build
 npm test
+npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后上限为 80 KiB。安装插件无需额外下载依赖。
+
+`npm run test:studio` 使用本机 Chrome 无头模式和离线样例，检查四个页面、项目搜索、模型分工、键盘操作、主题和语言切换，并在三种窗口宽度下检查节点位置。
 
 `npm test` 检查桥的行为和 MCP 工具契约。回归测试模拟 50 个带简短结果和用量统计的任务，要求 `dsh_list_workers` 默认返回的文本不超过 42 KiB。测试用 UTF-8 字节数衡量响应体积，实际 Token 数取决于模型。
 
@@ -340,7 +345,7 @@ src/tracking.js       单次操作的起止判定和用量统计
 src/worktrees.js      使用 Git 工作树隔离改动
 src/checks.js         记录测试和构建结果
 src/codex-hooks.js    Codex Hook 配置
-ui/                   原生 React 与 TypeScript 界面，使用 CSS Modules
+ui/                   React、TypeScript、shadcn/ui 和局部 Tailwind CSS 样式
 src/http.js           本机回环服务、JSON-RPC 和工具派发
 src/api.js            供工具调用的桥接接口
 ```
