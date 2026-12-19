@@ -57,7 +57,8 @@ test('the public bridge tool inputs and supported MCP revisions remain compatibl
   }
   const props = (name) => tools.find((t) => t.name === name).inputSchema.properties
   assert.deepEqual(props('dsh_batch').waitFor.enum, ['all', 'any', 'first_success'])
-  assert.deepEqual(props('dsh_workflow').action.enum, ['status', 'accept', 'revise', 'resume', 'cancel'])
+  assert.deepEqual(props('dsh_workflow').action.enum, ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun'])
+  assert.equal(props('dsh_workflow').confirm.type, 'boolean')
   assert.deepEqual(props('dsh_batch').tasks.items.required, ['name', 'message'])
   assert.equal((await rpc('prompts/list')).result.prompts[0].name, 'orchestrate')
 })

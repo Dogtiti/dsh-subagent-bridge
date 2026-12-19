@@ -645,6 +645,7 @@ export function workflows(api, state, settings) {
       const blocker = flow.tasks.find((t) => t.status === 'blocked' && /^BLOCKED:/i.test(t.text?.trim() ?? ''))
       if (
         blocker &&
+        !flow.tasks.some(t => t.status === 'cancelled' || state.operations.get(t.operationId)?.checkLimit) &&
         flow.orchestrated &&
         flow.planner !== 'caller' &&
         (flow.revisions < flow.maxRevisions || mayEscalate(flow))
@@ -744,6 +745,7 @@ export function workflows(api, state, settings) {
     if (source) {
       // Recheck after canonicalRoot yields. Two confirmations may race.
       if (source.rerunId) return wait(state.workflows.get(source.rerunId), args)
+      if (preferences(state, settings, cwd).mode === 'off') throw new Error('Orchestration is disabled for this project')
       if (state.workflows.get(source.id) !== source || !canRerun(source, state))
         throw new Error('Wait for all cancelled workers to stop before rerunning')
       flow.rerunOf = source.id
