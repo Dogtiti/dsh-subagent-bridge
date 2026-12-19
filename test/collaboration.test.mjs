@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { collaboration } from '../lib/server/collaboration.js'
 import { dashboardRoute } from '../lib/server/dashboard.js'
-import { labelClearance } from '../ui/orbit.ts'
+import { labelClearance } from '../ui/graphics/orbit.ts'
 
 test('file tags fade before overlapping the caller ring or the caption below it', () => {
   const caller = { x: 100, y: 100, r: 30, bottom: 210, textWidth: 150 }
@@ -112,7 +112,7 @@ test('selecting a space favors running flows, supports explicit selection, and n
 
 
 test('replay follows dependencies and review results without leaking later evidence', async () => {
-  const { hub, timeline, position, indexAt } = await import('../ui/replay.ts')
+  const { hub, timeline, position, indexAt } = await import('../ui/features/collaboration/replay.ts')
   const space = {
     agents: [
       { name: 'code', status: 'completed', model: 'final', checks: [{ total: 8 }] },
@@ -151,7 +151,7 @@ test('replay follows dependencies and review results without leaking later evide
 })
 
 test('a positive independent review can precede caller rework without completing the hub', async () => {
-  const { hub, timeline } = await import('../ui/replay.ts')
+  const { hub, timeline } = await import('../ui/features/collaboration/replay.ts')
   const state = fixture()
   state.flow.reviews[0].verdict = 'accept'
   state.flow.reviews.splice(2, 0, { at: 11, role: 'independent', revision: 1, verdict: 'accept' })
@@ -172,7 +172,7 @@ test('a positive independent review can precede caller rework without completing
 })
 
 test('only the configured planner can accept a completed planner-led replay', async () => {
-  const { timeline } = await import('../ui/replay.ts')
+  const { timeline } = await import('../ui/features/collaboration/replay.ts')
   const space = {
     caller: false, status: 'completed', agents: [{ role: 'independent' }, { role: 'review' }],
     events: [
@@ -190,7 +190,7 @@ test('only the configured planner can accept a completed planner-led replay', as
 })
 
 test('parallel starts overlap and missing receipts cannot invent a dependency transfer', async () => {
-  const { hub, timeline, position } = await import('../ui/replay.ts')
+  const { hub, timeline, position } = await import('../ui/features/collaboration/replay.ts')
   const space = {
     agents: [{ name: 'one' }, { name: 'two' }, { name: 'three', dependsOn: ['one'] }],
     events: [
@@ -236,7 +236,7 @@ test('the live attempt shows bounded questions, usage and a conversation only wh
   assert.equal(current().attempt.tokens, 81)
   assert.equal(current().attempt.durationMs, 1)
   assert.equal(current().attempt.sessionId, 'ours')
-  const { position } = await import('../ui/replay.ts')
+  const { position } = await import('../ui/features/collaboration/replay.ts')
   const space = collaboration(state, 'flow', ctx).space
   assert.equal(position(space, 1)[0].attempt.sessionId, undefined)
   assert.equal(position(space, 7)[0].attempt.tokens, undefined)
@@ -252,8 +252,8 @@ test('the live attempt shows bounded questions, usage and a conversation only wh
 })
 
 test('the built-in sample starts two agents within one second and replays a real revision sequence offline', async () => {
-  const { example } = await import('../ui/example.ts')
-  const { timeline, indexAt, position } = await import('../ui/replay.ts')
+  const { example } = await import('../ui/features/collaboration/example.ts')
+  const { timeline, indexAt, position } = await import('../ui/features/collaboration/replay.ts')
   const sample = example(), { cues } = timeline(sample)
   const agents = position(sample, indexAt(cues, 999))
   assert.equal(new Set(agents.filter(a => a.status === 'running').map(a => a.model)).size, 2)

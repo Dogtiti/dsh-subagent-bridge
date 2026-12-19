@@ -323,11 +323,14 @@ Use Node.js 22.18+ or 24 for development. Some tests import TypeScript modules d
 
 ```bash
 npm ci --ignore-scripts
+npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
+
+Start with the [Studio directory guide](docs/frontend.md) when changing the UI. Run `npm run check:ui` to check file names, page boundaries and CSS Module references.
 
 Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) components use Base UI, Lucide and prefixed Tailwind CSS utilities without Preflight. Canvas effects and responsive layout stay in CSS Modules. The client loads from one script with an 88 KiB gzip target and a 96 KiB CI limit. The plugin requires no extra packages at installation.
 

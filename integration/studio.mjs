@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
 import { liveSuite } from './studio-space.mjs'
-import { example } from '../ui/example.ts'
+import { example } from '../ui/features/collaboration/example.ts'
 
 const { STUDIO_SHOTS, DSH_REACT_DIR, BRIDGE_PACKAGE } = process.env
 const client = BRIDGE_PACKAGE ? join(BRIDGE_PACKAGE, 'client.js') : 'dist/client.js'
@@ -451,6 +451,9 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.scope), '/work/manual')
   await nav('usage')
   assert.equal(await page.getByText(/USD|未计价/).count(), 0)
+  const quota = page.locator('[data-quota]')
+  await quota.waitFor()
+  assert.equal(await quota.evaluate(el => getComputedStyle(el).marginTop), '22px', 'separate quota from usage rows')
   await button('查询额度').click()
   await page.getByText(/75.0%/).waitFor()
   await page.evaluate(() => (window.fixture.groups[0].totalTokens = 21000))

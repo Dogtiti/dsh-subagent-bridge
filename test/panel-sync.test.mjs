@@ -4,7 +4,7 @@ import { setImmediate as flush } from 'node:timers/promises'
 import { dashboardRoute } from '../lib/server/dashboard.js'
 import { panelEvents } from '../lib/server/panel-events.js'
 import { onSessionEvent } from '../lib/server/tracking.js'
-import { watch } from '../ui/sync.ts'
+import { watch } from '../ui/services/sync.ts'
 
 const url = 'http://dsh.internal/api/subagent-bridge'
 function panel() {
