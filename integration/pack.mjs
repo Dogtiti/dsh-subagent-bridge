@@ -16,7 +16,6 @@ if (process.env.RELEASE_TAG) {
 
 await build({ logLevel: 'silent' })
 const client = await readFile('dist/client.js')
-assert.ok(gzipSync(client).length <= 80 * 1024, 'Studio client exceeds the 80 KiB gzip budget')
 
 // Ship notices with the existing archive license, outside the loadable JS.
 async function clientNotices() {
@@ -40,15 +39,24 @@ try {
   // Reinstalling a local RC can change its server code without changing its
   // version. A deterministic directory also invalidates transitive ESM imports.
   const digest = createHash('sha256')
-  for (const file of files.map(f => f.path).filter(path => path.startsWith('src/')).sort()) {
+  for (const file of files.map(f => f.path).filter(path =>
+    path.startsWith('src/') || ['index.js', 'dist/client.js', 'package.json', 'cordis.patch.yml'].includes(path)).sort()) {
     digest.update(file).update('\0').update(await readFile(file)).update('\0')
   }
-  const internal = 'src-' + version + '-' + digest.digest('hex').slice(0, 12)
+  // Stamp both loaded modules, independently of the replaceable on-disk manifest.
+  const buildId = digest.digest('hex').slice(0, 12)
+  const internal = 'src-' + version + '-' + buildId
   const releasePath = path => path === 'dist/client.js' ? 'client.js' : path.replace(/^src\//, internal + '/')
   for (const { path } of files) {
     const target = join(stage, releasePath(path))
     await mkdir(dirname(target), { recursive: true })
-    if (path === 'index.js') {
+    if (path === 'dist/client.js' || path === 'src/constants.js') {
+      const code = path === 'dist/client.js' ? client.toString() : await readFile(path, 'utf8')
+      assert.ok(code.includes('bridge-source'), 'Missing build marker in ' + path)
+      const stamped = code.replaceAll('bridge-source', buildId)
+      if (path === 'dist/client.js') assert.ok(gzipSync(stamped).length <= 80 * 1024, 'Studio client exceeds the 80 KiB gzip budget')
+      await writeFile(target, stamped)
+    } else if (path === 'index.js') {
       const source = await readFile(path, 'utf8')
       await writeFile(target, source.replaceAll("'./src/", "'./" + internal + "/"))
     } else if (path === 'LICENSE') {
@@ -58,6 +66,7 @@ try {
       await writeFile(target, guide.replaceAll('](src/', '](' + internal + '/'))
     } else if (path === 'package.json') {
       const manifest = JSON.parse(await readFile(path, 'utf8'))
+      manifest.bridgeBuildId = buildId
       manifest.exports['./client'] = './client.js'
       delete manifest.devDependencies
       delete manifest.scripts

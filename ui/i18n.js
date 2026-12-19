@@ -29,6 +29,7 @@ export const messages = {
   totalTimeLabel: ['累计耗时', 'Total time'],
   extraRoutes: ['其他路由', 'Other routes'],
   phaseResult: ['阶段结论', 'Stage outcome'],
+  restart: ['插件版本不一致，请退出并重新打开 DSH。', 'Plugin build mismatch. Quit and reopen DSH.'],
   copyCode: ['复制代码', 'Copy code'],
   copiedCode: ['已复制', 'Copied'],
   codeBlock: ['代码', 'Code'],

@@ -32,6 +32,8 @@ export async function request<T>(action: string, args?: object, signal?: AbortSi
   if (!res.ok) throw new Error(data.error || t('requestFailed'))
   return {
     data: data as T,
+    build: res.headers.get('x-bridge-build'),
+    installed: res.headers.get('x-bridge-installed'),
     rev: Number(res.headers.get('x-bridge-rev')),
     active: res.headers.get('x-bridge-active') === 'true',
     flowActive: res.headers.get('x-bridge-flow') === 'true',

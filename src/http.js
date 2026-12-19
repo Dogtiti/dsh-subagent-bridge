@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname } from 'node:path'
-import { MAX_BODY_BYTES, PACKAGE_VERSION, PROTOCOL_VERSIONS } from './constants.js'
+import { BUILD_ID, MAX_BODY_BYTES, PACKAGE_VERSION, PROTOCOL_VERSIONS } from './constants.js'
 import { requireTaskName } from './registry.js'
 import { BRIDGE_INSTRUCTIONS, ORCHESTRATOR } from './prompts.js'
 import { TOOLS } from './tools.js'
@@ -165,7 +165,7 @@ export async function handleJsonRpc(message, api, options = {}) {
         protocolVersion: version,
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         instructions: BRIDGE_INSTRUCTIONS,
-        serverInfo: { name: 'dsh-subagent-bridge', version: PACKAGE_VERSION },
+        serverInfo: { name: 'dsh-subagent-bridge', version: PACKAGE_VERSION, buildId: BUILD_ID },
       })
     }
     case 'ping':

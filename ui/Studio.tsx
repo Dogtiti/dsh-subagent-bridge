@@ -1,6 +1,6 @@
 import { Tooltip } from './components/tooltip'
 import { Button, Segments } from './components/controls'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Runtime, request, message } from './runtime'
 import { Context, Icon, type Target } from './shared'
 import { t } from './i18n.js'
@@ -12,6 +12,7 @@ import s from './studio.module.css'
 
 const pages = { space: 'collaboration', tasks: 'board', roles: 'projects', usage: 'usage' }
 type Page = keyof typeof pages
+const buildId = 'bridge-source'
 type Views = { space: SpaceData; tasks: Board; roles: { projects: string[] }; usage: Report }
 
 export function Studio({ runtime: host }: { runtime: Runtime }) {
@@ -22,10 +23,13 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
   const [target, detail] = useState<Target>()
   const [revision, bump] = useState(0)
   const [error, fail] = useState('')
+  const [stale, setStale] = useState(false)
+  const verify = useRef(true)
   const workflowId = page === 'space' ? flow : undefined
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    verify.current = true
     let busy = false,
       pending = false
     async function read() {
@@ -35,8 +39,11 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
       }
       busy = true
       try {
-        const result = await request<Views[Page]>(pages[page], { workflowId }, signal)
+        const checkBuild = verify.current
+        verify.current = false
+        const result = await request<Views[Page]>(pages[page], { workflowId, checkBuild }, signal)
         if (signal.aborted || host.signal.aborted) return
+        if (checkBuild) setStale(result.build !== buildId || result.installed !== buildId)
         if (workflowId && !(result.data as SpaceData).space) {
           pick(undefined)
           return
@@ -72,7 +79,7 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
   }
   return (
     <Context.Provider value={{ host, dark, lang, revision, go, detail }}>
-      <div className={s.studio} data-studio="" data-theme={dark ? 'dark' : 'light'} lang={lang}>
+      <div className={s.studio} data-studio="" data-build-id={buildId} data-theme={dark ? 'dark' : 'light'} lang={lang}>
         <Tooltip />
         <header className={s.header}>
           <nav aria-label={t('navigation')} className="dsb:min-w-0">
@@ -95,12 +102,16 @@ export function Studio({ runtime: host }: { runtime: Runtime }) {
               }}
             />
           </nav>
-          <Button className={s.sync} aria-label={t('refresh')} title={t('refresh')} onClick={host.refresh}>
+          <Button className={s.sync} aria-label={t('refresh')} title={t('refresh') + ' · ' + buildId} onClick={() => {
+            verify.current = true
+            host.refresh()
+          }}>
             <i data-state={error ? 'offline' : status} />
             <span>{error ? t('offline') : t(status)}</span>
             <Icon name="refresh" size={13} />
           </Button>
         </header>
+        {stale && <div role="alert" className={s.error}>{t('restart')}</div>}
         {error && (
           <div role="alert" className={s.error}>
             {error} <Button onClick={host.refresh}>{t('retryLoad')}</Button>

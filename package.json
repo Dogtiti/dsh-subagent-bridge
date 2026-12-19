@@ -45,6 +45,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "pack:release": "node integration/pack.mjs",
+    "verify:install": "node integration/verify-install.mjs",
     "test": "node --test \"test/*.test.mjs\"",
     "test:studio": "node integration/studio.mjs",
     "test:compat": "node integration/runtime-matrix.mjs",

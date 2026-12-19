@@ -10,6 +10,7 @@ const root = resolve(process.env.BRIDGE_PACKAGE ?? '.')
 const plugin = await import(pathToFileURL(join(root, 'index.js')))
 const { apply } = plugin
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+const buildId = manifest.bridgeBuildId ?? 'bridge-source'
 
 if (process.env.BRIDGE_PACKAGE) {
   test('the extracted release matches the source package and versioned modules', async () => {
@@ -24,6 +25,10 @@ if (process.env.BRIDGE_PACKAGE) {
     assert.match(modules, /-[0-9a-f]{12}\/\*\*\/\*\.js$/)
     assert.equal(manifest.exports['./client'], './client.js')
     const client = await readFile(join(root, 'client.js'), 'utf8')
+    assert.match(buildId, /^[0-9a-f]{12}$/)
+    assert.ok(modules.includes('-' + buildId + '/'))
+    assert.ok(client.includes(buildId))
+    assert.doesNotMatch(client, /bridge-source/)
     assert.match(client, /^window\.__ModuleLoader__\.load\(/)
     assert.doesNotMatch(client, /__STUDIO_CSS__|<iframe/)
   })
@@ -66,8 +71,26 @@ async function fixture(t) {
 async function check(endpoint) {
   const res = await fetch(endpoint.url, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'initialize', params: { protocolVersion: '2025-03-26' } }) })
-  assert.equal((await res.json()).result.serverInfo.version, manifest.version)
+  const { serverInfo } = (await res.json()).result
+  assert.equal(serverInfo.version, manifest.version)
+  assert.equal(serverInfo.buildId, buildId)
 }
+
+test('the running build stays pinned when another build replaces the same RC on disk', async t => {
+  const { dir } = await fixture(t)
+  const src = await mkdtemp(join(dir, 'src-'))
+  const path = join(src, 'constants.mjs')
+  const constants = await readFile(new URL('../src/constants.js', import.meta.url), 'utf8')
+  await writeFile(path, constants.replaceAll('bridge-source', 'aaaaaaaaaaaa'))
+  const replace = bridgeBuildId => writeFile(join(dir, 'package.json'), JSON.stringify({ version: manifest.version, bridgeBuildId }))
+  await replace('aaaaaaaaaaaa')
+  const live = await import(pathToFileURL(path))
+  assert.equal(live.buildInfo().restartRequired, false)
+  await replace('bbbbbbbbbbbb')
+  assert.deepEqual(live.buildInfo(), {
+    buildId: 'aaaaaaaaaaaa', installedBuildId: 'bbbbbbbbbbbb', restartRequired: true,
+  })
+})
 
 test('normal plugin entry, panel, exclusive files, failed port bind, reload and token retention', async t => {
   const { start, options, port, dir } = await fixture(t)
@@ -80,7 +103,15 @@ test('normal plugin entry, panel, exclusive files, failed port bind, reload and 
   const route = first.registered[2]
   assert.equal((await route.fetch(new Request('http://dsh.internal/api/subagent-bridge?embed=1'))).status, 404)
   const probe = await route.fetch(new Request('http://dsh.internal/api/subagent-bridge?asset=probe'))
-  assert.deepEqual(await probe.json(), { enabled: true })
+  assert.deepEqual(await probe.json(), { enabled: true, buildId, installedBuildId: buildId, restartRequired: false })
+  const routePost = (action, args) => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { 'x-bridge-panel': '1' }, body: JSON.stringify({ action, args }),
+  }))
+  const view = await routePost('projects', { checkBuild: true })
+  assert.equal(view.headers.get('x-bridge-build'), buildId)
+  assert.equal(view.headers.get('x-bridge-installed'), buildId)
+  assert.equal((await routePost('projects', {})).headers.get('x-bridge-installed'), null)
+  assert.equal((await (await routePost('policy', {})).json()).buildId, buildId)
   const client = await readFile(join(root, manifest.exports['./client']), 'utf8')
   assert.match(client, /window\.__ModuleLoader__\.load/)
   assert.doesNotMatch(client, /iframe|reverseSession|bindReverseSettings|__STUDIO_CSS__/)

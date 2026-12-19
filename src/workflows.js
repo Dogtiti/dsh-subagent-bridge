@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, posix, resolve, sep } from 'node:path'
-import { PACKAGE_VERSION } from './constants.js'
+import { buildInfo, PACKAGE_VERSION } from './constants.js'
 import { saveWorkers } from './registry.js'
 import { checkBudget, fallbackFor, preferences, validatePreferences } from './routing.js'
 import { assignment, ORCHESTRATOR, PLANNER, planPrompt, replanPrompt, reviewPrompt } from './prompts.js'
@@ -768,6 +768,7 @@ export function workflows(api, state, settings) {
       }
       return {
         bridgeVersion: PACKAGE_VERSION,
+        ...buildInfo(),
         instructions: profile.mode === 'off' ? 'Orchestration is disabled for this project.' : ORCHESTRATOR,
         profile,
       }

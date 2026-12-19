@@ -173,7 +173,13 @@ try {
       }
       if (action === 'configure') return Response.json((state.saved = args.profile))
       if (!(action in data)) throw Error('Unexpected call ' + action)
-      return Response.json(data[action], { headers: { 'x-bridge-rev': String(state.rev - 1) } })
+      const headers = { 'x-bridge-rev': String(state.rev - 1) }
+      if (args.checkBuild) {
+        const build = document.querySelector('[data-studio]').dataset.buildId
+        headers['x-bridge-build'] = state.server ?? build
+        headers['x-bridge-installed'] = state.installed ?? build
+      }
+      return Response.json(data[action], { headers })
     }
     bridge.apply({
       get: (name) => services[name],
@@ -226,6 +232,15 @@ try {
   await locate('[data-member="0"]').waitFor()
   assert.equal(await locate('aside button').evaluate((el) => getComputedStyle(el).display), 'inline-block')
   assert.equal(await locate('[data-page="space"]').getAttribute('aria-current'), 'page')
+  for (const key of ['server', 'installed']) {
+    await page.evaluate(key => { window.fixture[key] = 'other-build' }, key)
+    await button('刷新').click()
+    const warning = page.getByText('插件版本不一致', { exact: false })
+    await warning.waitFor()
+    await page.evaluate(key => { delete window.fixture[key] }, key)
+    await button('刷新').click()
+    await warning.waitFor({ state: 'hidden' })
+  }
   for (const dark of [false, true]) {
     await appearance('zh', dark)
     for (const [id, selector] of [

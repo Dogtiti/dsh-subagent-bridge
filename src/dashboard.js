@@ -1,5 +1,6 @@
 import { boardResult, boardSnapshot, boardWorkflow } from './board.js'
 import { collaboration } from './collaboration.js'
+import { buildInfo } from './constants.js'
 import { hasActiveFlow, hasActiveWork, panelEvents } from './panel-events.js'
 
 function projects(state, settings) {
@@ -51,7 +52,7 @@ export function dashboardRoute(ctx, api, ready, state = {}, settings, admit = in
       const url = new URL(request.url)
       if (request.method === 'GET') {
         const key = url.searchParams.get('asset')
-        if (key === 'probe') return json({ enabled: true })
+        if (key === 'probe') return json({ enabled: true, ...buildInfo() })
         if (key === 'rev') return json({ rev: updates.rev, active: hasActiveWork(state), flowActive: activeFlow() })
         if (key === 'events') {
           // Already loaded clients still expect a numeric frame until DSH reloads.
@@ -73,8 +74,12 @@ export function dashboardRoute(ctx, api, ready, state = {}, settings, admit = in
         // Capture before any asynchronous read so a concurrent change cannot
         // be acknowledged by an older snapshot.
         const rev = updates.rev
+        // Compare with the installed package only when a page opens or the
+        // user requests a refresh. SSE updates never need a manifest read.
+        const info = args.checkBuild ? buildInfo() : undefined
         const view = data => Response.json(data, {
-          headers: { ...headers, 'x-bridge-rev': String(rev), 'x-bridge-active': String(hasActiveWork(state)), 'x-bridge-flow': String(activeFlow()) },
+          headers: { ...headers, 'x-bridge-rev': String(rev), 'x-bridge-active': String(hasActiveWork(state)), 'x-bridge-flow': String(activeFlow()),
+            ...(info && { 'x-bridge-build': info.buildId, 'x-bridge-installed': info.installedBuildId }) },
         })
         if (action === 'projects') return view({ projects: projects(state, settings) })
         if (action === 'usage') return view({
