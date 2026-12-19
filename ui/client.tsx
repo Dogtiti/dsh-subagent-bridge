@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react'
-import { createRuntime, path, type Host } from './runtime'
-import { Icon } from './shared'
-import { t } from './i18n.js'
-import { Studio } from './Studio'
-import './tailwind.css'
-import s from './studio.module.css'
+import { createRuntime, path, type Host } from '@/services/runtime'
+import { t } from '@/i18n'
+import { Icon } from '@/components/ui/Icon'
+import { Studio } from '@/app/Studio'
+import './styles/tailwind.css'
+import s from '@/styles/studio.module.css'
 
 declare const __STUDIO_CSS__: string
 const id = 'dsh-subagent-bridge'

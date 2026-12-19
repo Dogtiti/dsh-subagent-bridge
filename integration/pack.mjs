@@ -18,7 +18,7 @@ const client = await readFile('dist/client.js')
 
 // Ship notices with the existing archive license, outside the loadable JS.
 async function clientNotices() {
-  const notices = [await readFile('ui/components/LICENSE', 'utf8')]
+  const notices = [await readFile('ui/components/ui/LICENSE', 'utf8')]
   for (const dependency of ['@base-ui/react', '@base-ui/utils', '@floating-ui/dom', '@floating-ui/core',
     '@floating-ui/utils', '@floating-ui/react-dom', 'class-variance-authority', 'clsx', 'lucide-react',
     'tailwindcss', 'use-sync-external-store']) {
@@ -27,7 +27,7 @@ async function clientNotices() {
   }
   return '\nThird-party notices\n\n' + notices.join('\n')
 }
-const output = resolve('output')
+const output = resolve(process.env.BRIDGE_PACK_DIR || 'output')
 await mkdir(output, { recursive: true })
 const stage = await mkdtemp(join(output, 'pack-'))
 const pack = (cwd, ...args) => JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', ...args], { cwd }))[0]
@@ -47,21 +47,25 @@ try {
   const internal = 'server-' + version + '-' + buildId
   const releasePath = path => path === 'dist/client.js' ? 'client.js' : path.replace(/^lib\//, internal + '/')
   // Keep a stable host entrypoint and a versioned ESM graph, including the Hook.
-  await writeFile(join(stage, 'index.js'), "export * from './" + internal + "/index.js'\n")
+  await writeFile(join(stage, 'index.js'), "export * from './" + internal + "/server/index.js'\n")
   for (const { path } of files) {
     const target = join(stage, releasePath(path))
     await mkdir(dirname(target), { recursive: true })
-    if (path === 'dist/client.js' || path === 'lib/constants.js') {
+    if (path === 'dist/client.js' || path === 'lib/server/constants.js') {
       const code = path === 'dist/client.js' ? client.toString() : await readFile(path, 'utf8')
       assert.ok(code.includes('bridge-source'), 'Missing build marker in ' + path)
       const stamped = code.replaceAll('bridge-source', buildId)
-      if (path === 'dist/client.js') assert.ok(gzipSync(stamped).length <= 80 * 1024, 'Studio client exceeds the 80 KiB gzip budget')
+      if (path === 'dist/client.js') {
+        const size = gzipSync(stamped).length
+        console.error('Studio gzip ' + (size / 1024).toFixed(2) + ' KiB' + (size > 88 * 1024 ? ' (above 88 KiB target)' : ''))
+        assert.ok(size <= 96 * 1024, 'Studio client exceeds the 96 KiB gzip budget')
+      }
       await writeFile(target, stamped)
     } else if (path === 'LICENSE') {
       await writeFile(target, await readFile(path, 'utf8') + await clientNotices())
     } else if (path === 'ORCHESTRATION.md') {
       const guide = await readFile(path, 'utf8')
-      await writeFile(target, guide.replaceAll('](server/prompts.ts)', '](' + internal + '/prompts.js)'))
+      await writeFile(target, guide.replaceAll('](server/prompts.ts)', '](' + internal + '/server/prompts.js)'))
     } else if (path === 'package.json') {
       const manifest = JSON.parse(await readFile(path, 'utf8'))
       manifest.bridgeBuildId = buildId

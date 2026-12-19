@@ -25,6 +25,10 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 
 Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
 
+**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **Answer now** in Task flow to jump to a waiting worker. An answer applies only to that specific question. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
+
+Delivery separates observed checks, the independent review and the planner’s decision. Only changes from isolated worktrees are attributed to a worker. An edit call alone cannot establish a file change. Dashed coral lines preview downstream impact. The original planner retains control of revisions and final approval. After approval, select the diamond on the path to see delivery details.
+
 **Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
@@ -320,15 +324,18 @@ Use Node.js 22.18+ or 24 for development. Some tests import TypeScript modules d
 ```bash
 npm ci --ignore-scripts
 npm run check:i18n
+npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
 
-Run `npm run check:i18n` to check the Studio catalog, plugin metadata and diagnostic placeholders. Put interface text in `ui/i18n.ts`. For a bridge error, add a stable code and English fallback in `server/diagnostics.ts` and the matching Chinese template in `ui/i18n.ts`. Leave provider messages and user content untouched.
+Run `npm run check:i18n` to check the Studio catalog, plugin metadata and diagnostic placeholders. Put interface text in `ui/i18n/index.ts`. For a bridge error, add a stable code and English fallback in `shared/diagnostics.ts` and the matching Chinese template in `ui/i18n/index.ts`. Leave provider messages and user content untouched.
 
-Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) components use Base UI, Lucide and prefixed Tailwind CSS utilities without Preflight. Canvas effects and responsive layout stay in CSS Modules. The client loads from one script with an 80 KiB gzip budget. The plugin requires no extra packages at installation.
+Start with the [Studio directory guide](docs/frontend.md) when changing the UI. Run `npm run check:ui` to check file names, page boundaries and CSS Module references.
+
+Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) components use Base UI, Lucide and prefixed Tailwind CSS utilities without Preflight. Canvas effects and responsive layout stay in CSS Modules. The client loads from one script with an 88 KiB gzip target and a 96 KiB CI limit. The plugin requires no extra packages at installation.
 
 `npm run test:studio` uses installed Chrome in headless mode with offline fixtures. It checks all four pages, project search, model roles, keyboard controls, theme and language changes, and stable node positions at three widths.
 
@@ -342,7 +349,7 @@ GitHub Actions runs `tests (22)` and `tests (24)` on pull requests, pushes to `m
 server/index.ts     DSH plugin entry and lifecycle
 server/             MCP, orchestration, sessions, routing and Codex hooks
 ui/                 React components, canvas, timeline and synchronization
-shared/             TypeScript contracts shared by the server and Studio
+shared/             Shared TypeScript contracts and dependency traversal
 integration/        Build, packaging and compatibility checks
 lib/                Compiled server (generated)
 dist/client.js      Studio client (generated)

@@ -1,5 +1,5 @@
 // Persistent records must also describe old snapshots with missing optional fields.
-import type { Diagnostic } from './diagnostics.js'
+import type { Diagnostic } from '../shared/diagnostics.js'
 import type { HostEvent, Question } from './host.js'
 import type { panelEvents } from './panel-events.js'
 
@@ -104,6 +104,7 @@ export interface Operation extends OperationInput, Receipt {
   chargeUntil?: number
   durationMs?: number
   lastActivityAt?: number
+  activities?: import('../shared/collaboration.js').Activity[]
   logs?: { seq: number; event: string; label: string; step?: number }[]
   selectedModel?: Model
   queued?: boolean
@@ -215,6 +216,7 @@ export type Workflow = {
   rerunId?: string
 }
 export interface Waiter {
+  instance: string
   operationId: string
   questions: Question[]
   settle(answer: unknown): void

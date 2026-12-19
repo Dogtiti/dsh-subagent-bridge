@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile, readdir } from 'node:fs/promises'
 import ts from 'typescript'
-import { descriptions } from '../server/diagnostics.ts'
-import { messages, translations } from '../ui/i18n.ts'
+import { descriptions } from '../shared/diagnostics.ts'
+import { messages, translations } from '../ui/i18n/index.ts'
 
 const root = new URL('../', import.meta.url)
 const han = /\p{Script=Han}/u
@@ -67,7 +67,7 @@ test('only catalogs and the explicit orchestration trigger contain localized lit
   for (const dir of ['server', 'shared', 'ui']) {
     for (const entry of await readdir(new URL(dir + '/', root), { recursive: true })) {
       const path = dir + '/' + entry.replaceAll('\\', '/')
-      if (!/\.tsx?$/.test(path) || path === 'ui/i18n.ts') continue
+      if (!/\.tsx?$/.test(path) || path === 'ui/i18n/index.ts') continue
       problems.push(...audit(path, await readFile(new URL(path, root), 'utf8')))
     }
   }

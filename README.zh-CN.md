@@ -25,6 +25,10 @@
 
 点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
 
+**v1.2 开发版**默认打开实时流。每张卡片列出任务约定、最近的读取、编辑、搜索和检查。点**去回答**可以从任务流定位待答成员，答案只提交给仍在等待的那一次提问。点击顶部连线切到**完整星轨**，选中成员可查看详情或预览返工影响。调整团队拓扑只影响后续任务。
+
+交付摘要分开显示检查结果、独立审查意见和规划者的决定。只有隔离工作树的变更才归属到成员，编辑工具返回不代表文件已改动。珊瑚色虚线表示预计影响范围。实际返工和最终验收仍由原规划者决定。验收通过后点连线上的菱形查看交付摘要。
+
 **效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
@@ -318,15 +322,18 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 ```bash
 npm ci --ignore-scripts
 npm run check:i18n
+npm run check:ui
 npm test
 npm run test:studio
 npm run test:compat
 npm run test:codex
 ```
 
-运行 `npm run check:i18n` 可检查面板文案、插件简介与错误占位符。界面文案统一放在 `ui/i18n.ts`。新增插件错误时，在 `server/diagnostics.ts` 定义稳定的错误码和英文回退文案，并在 `ui/i18n.ts` 补上中文模板。供应商报错和用户内容保留原文。
+运行 `npm run check:i18n` 可检查面板文案、插件简介与错误占位符。界面文案统一放在 `ui/i18n/index.ts`。新增插件错误时，在 `shared/diagnostics.ts` 定义稳定的错误码和英文回退文案，并在 `ui/i18n/index.ts` 补上中文模板。供应商报错和用户内容保留原文。
 
-协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后上限为 80 KiB。安装插件无需额外下载依赖。
+前端开发请参阅 [Studio 目录规范](docs/frontend.md)。运行 `npm run check:ui` 可检查文件命名、页面依赖边界和 CSS Modules 的样式引用。
+
+协作空间复用 DSH 的 React。通用控件基于 [shadcn/ui](https://ui.shadcn.com/)、Base UI 和 Lucide，Tailwind CSS 使用专属前缀并关闭全局样式重置。画布和响应式布局保留 CSS Modules。客户端打包为单个脚本，gzip 压缩后目标为 88 KiB 以内，CI 上限为 96 KiB。安装插件无需额外下载依赖。
 
 `npm run test:studio` 使用本机 Chrome 无头模式和离线样例，检查四个页面、项目搜索、模型分工、键盘操作、主题和语言切换，并在三种窗口宽度下检查节点位置。
 
@@ -340,7 +347,7 @@ GitHub Actions 在 PR、推送到 `main` 和推送 `v*` 标签时运行 `tests (
 server/index.ts     DSH 插件入口与生命周期
 server/             MCP、编排、会话、模型路由和 Codex Hook
 ui/                 React 组件、画布、回放与状态同步
-shared/             前后端共用的 TypeScript 类型
+shared/             前后端共用的 TypeScript 类型和任务依赖计算
 integration/        构建、打包与兼容性验证
 lib/                编译后的服务端代码（自动生成）
 dist/client.js      协作空间客户端（自动生成）

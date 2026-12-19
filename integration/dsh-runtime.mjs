@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 const rootPath = resolve(process.env.BRIDGE_PACKAGE ?? '.')
 const manifest = JSON.parse(await readFile(join(rootPath, 'package.json'), 'utf8'))
 const modules = manifest.files.find(pattern => pattern.endsWith('/**/*.js')).split('/')[0]
-const plugin = file => import(pathToFileURL(join(rootPath, modules, file)))
+const plugin = file => import(pathToFileURL(join(rootPath, modules, 'server', file)))
 const { createApi, createBridgeServer } = await import(pathToFileURL(join(rootPath, manifest.exports['.'])))
 const { resolveSettings } = await plugin('settings.js')
 const { codexHooks } = await plugin('codex-hooks.js')
@@ -121,6 +121,12 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         send('turn/end', { turn, reason: { kind: 'error', error: { code: 'RATE_LIMIT', message: 'fixture' } } })
         return { accepted: true }
       }
+      const callId = 'read-' + turn
+      send('tool/call', { turn, step: 1, name: 'read', callId, arguments: JSON.stringify({ file_path: join(home,'src/query.ts') }) })
+      send('tool/result', { turn, step: 1, message: {
+        id: 'result-' + turn, role: 'tool', toolCallId: callId, source: { kind:'tool', callId },
+        content: [{ type: 'text', text: 'private result' }],
+      } }, { surfaceOp: 'append' })
       const text =
         current.model === 'reviewer'
           ? JSON.stringify(
@@ -213,6 +219,18 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const done = await call('dsh_workflow', { ...id, action: 'accept', feedback: 'all tests verified' })
   assert.equal(done.status, 'completed')
   assert.equal(done.reviews.length, 4)
+  const { collaboration } = await plugin('collaboration.js')
+  const { space } = collaboration(state, run.workflowId, ctx)
+  const activity = space.agents[0].activities
+  assert.equal(activity.length, 1)
+  assert.equal(activity[0].file, 'src/query.ts')
+  assert.equal(activity[0].status, 'returned')
+  assert.ok(activity[0].end > activity[0].seq)
+  assert.equal(space.delivery.decision.text, 'all tests verified')
+  assert.equal(space.delivery.report.text, 'reviewed again')
+  assert.equal(space.events.filter(e => e.kind === 'revise').length, 1)
+  assert.doesNotMatch(JSON.stringify(space), /private result|file_path/)
+  assert.doesNotMatch(JSON.stringify(done), /activities|src\/query/)
   assert.equal(
     (await call('dsh_usage', {})).groups.reduce((n, g) => n + g.totalTokens, 0),
     20,

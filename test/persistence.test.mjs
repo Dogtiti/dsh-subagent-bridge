@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { createApi, loadWorkers, saveWorkers } from '../lib/index.js'
+import { createApi, loadWorkers, saveWorkers } from '../lib/server/index.js'
 
 /**
  * Fresh empty bookkeeping state.
@@ -230,7 +230,7 @@ test('a blocking task does not regain a spawn slot after a reload', async () => 
 })
 
 test('independent followups survive reload without inheriting a completed workflow', async () => {
-  const { boardSnapshot } = await import('../lib/board.js')
+  const { boardSnapshot } = await import('../lib/server/board.js')
   await withDir(async ({ file }) => {
     const settings = { workersFile: file }
     const { ctx } = liveHost()

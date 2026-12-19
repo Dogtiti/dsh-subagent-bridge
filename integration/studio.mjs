@@ -4,7 +4,8 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
-import { example } from '../ui/example.ts'
+import { liveSuite } from './studio-space.mjs'
+import { example } from '../ui/features/collaboration/example.ts'
 
 const { STUDIO_SHOTS, DSH_REACT_DIR, BRIDGE_PACKAGE } = process.env
 const client = BRIDGE_PACKAGE ? join(BRIDGE_PACKAGE, 'client.js') : 'dist/client.js'
@@ -125,7 +126,7 @@ try {
         },
       },
       theme: { getTheme: () => ({ active: { mode: state.dark ? 'dark' : 'light' } }) },
-      sessions: { list: { getSnapshot: () => ({ ids: ['s0'] }) } },
+      sessions: { list: { getSnapshot: () => ({ ids: state.realProjection ? ['s0', 's1', 's2', 's3'] : ['s0'] }) } },
       workspaces: { list: { getSnapshot: () => ({}) } },
       uiWorkspace: {
         openSession: (id) => {
@@ -161,7 +162,9 @@ try {
       state.requests.push(action)
       if (action === 'codexHooks' && state.hookError)
         return Response.json(state.hookError, { status: 400 })
-      const data = {
+      const data = state.realProjection && ['board', 'collaboration', 'answer'].includes(action)
+        ? { [action]: await window.spaceRequest(action, args) }
+        : {
         projects: { projects },
         models,
         policy: { profile },
@@ -231,7 +234,7 @@ try {
       },
       { lang, dark },
     )
-  await locate('[data-member="0"]').waitFor()
+  await locate('[data-agent]').first().waitFor()
   assert.equal(await locate('aside button').evaluate((el) => getComputedStyle(el).display), 'inline-block')
   assert.equal(await locate('[data-page="space"]').getAttribute('aria-current'), 'page')
   for (const key of ['server', 'installed']) {
@@ -246,7 +249,7 @@ try {
   for (const dark of [false, true]) {
     await appearance('zh', dark)
     for (const [id, selector] of [
-      ['space', '[data-member="0"]'],
+      ['space', '[data-agent]'],
       ['roles', '[data-role="ui"]'],
       ['usage', 'time'],
       ['tasks', 'article'],
@@ -464,6 +467,9 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.scope), '/work/manual')
   await nav('usage')
   assert.equal(await page.getByText(/USD|未计价/).count(), 0)
+  const quota = page.locator('[data-quota]')
+  await quota.waitFor()
+  assert.equal(await quota.evaluate(el => getComputedStyle(el).marginTop), '22px', 'separate quota from usage rows')
   await button('查询额度').click()
   await page.getByText(/75.0%/).waitFor()
   await page.evaluate(() => (window.fixture.groups[0].totalTokens = 21000))
@@ -490,6 +496,7 @@ try {
     }
   })
   await nav('space')
+  await locate('button[aria-label="Orbit"]').click()
   await locate('[data-member="0"][data-state="pending"]').waitFor()
   await page.evaluate(async () => {
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
@@ -526,8 +533,12 @@ try {
     window.fixture.emit(0)
   })
   await locate('[data-member="0"][data-state="completed"]').waitFor()
+  const canvasSize = () => locate('main canvas').evaluate((el) => [el.clientWidth, el.clientHeight])
+  const sizeBeforeInspection = await canvasSize()
   await locate('[data-member="0"]').click()
-  await dialog.waitFor()
+  await locate('[data-inspect][data-docked]').waitFor()
+  assert.deepEqual(await canvasSize(), sizeBeforeInspection, 'docking preserves the canvas dimensions')
+  assert.equal(await dialog.count(), 0)
   await escape()
   await button('Replay').click()
   await button('Pause').click()
@@ -551,6 +562,8 @@ try {
   await button('Pause').waitFor()
   assert.ok(await slider.evaluate((el) => el.valueAsNumber < Number(el.max) / 2))
   assert.deepEqual(await page.evaluate(() => window.fixture.counts), { measures: 0, listeners: 0 })
+  await liveSuite({page, nav, shot, appearance, button, locate, escape})
+  await appearance('en',true)
   await page.evaluate(() => (window.fixture.empty = true))
   await nav('tasks')
   await nav('space')

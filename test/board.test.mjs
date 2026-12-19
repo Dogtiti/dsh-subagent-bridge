@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createApi } from '../lib/api.js'
-import { boardResult, boardSnapshot, boardWorkflow } from '../lib/board.js'
-import { saveWorkers } from '../lib/registry.js'
+import { createApi } from '../lib/server/api.js'
+import { boardResult, boardSnapshot, boardWorkflow } from '../lib/server/board.js'
+import { saveWorkers } from '../lib/server/registry.js'
 
 function host() {
   const state = {}

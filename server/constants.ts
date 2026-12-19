@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 function manifest() {
   try {
-    return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    return JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   } catch {
     return {}
   }

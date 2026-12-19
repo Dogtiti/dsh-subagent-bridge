@@ -4,11 +4,11 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createApi, createBridgeServer, handleJsonRpc, loadWorkers } from '../lib/index.js'
-import { resolveSettings } from '../lib/settings.js'
-import { dashboardRoute } from '../lib/dashboard.js'
-import { codexHooks } from '../lib/codex-hooks.js'
-import { runHook } from '../lib/codex-hook.js'
+import { createApi, createBridgeServer, handleJsonRpc, loadWorkers } from '../lib/server/index.js'
+import { resolveSettings } from '../lib/server/settings.js'
+import { dashboardRoute } from '../lib/server/dashboard.js'
+import { codexHooks } from '../lib/server/codex-hooks.js'
+import { runHook } from '../lib/server/codex-hook.js'
 
 const original = {
   hooks: {

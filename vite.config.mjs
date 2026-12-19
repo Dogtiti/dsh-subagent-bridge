@@ -1,11 +1,18 @@
 import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
+import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // DSH evaluates a single synchronous factory. React belongs to its module
 // loader. Keep the scoped stylesheet in the factory, not a global CSS asset.
 export default defineConfig({
   publicDir: false,
+  // check:ui enforces unique module names across all features.
+  css: {
+    modules: {
+      generateScopedName: (local, file) => `dsb_${basename(file, '.module.css')}_${local}`,
+    },
+  },
   resolve: { alias: { '@': fileURLToPath(new URL('./ui', import.meta.url)) } },
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   esbuild: { jsx: 'automatic' },

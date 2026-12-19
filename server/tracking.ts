@@ -1,5 +1,6 @@
 import type { State, Settings, Operation, Check, Usage } from './types.js'
 import type { Host, HostEvent, Session } from './host.js'
+import { activityWindow } from './activity.js'
 import { releaseTools } from './context.js'
 import { observeCheck } from './checks.js'
 import { finishOperation, operationReport } from './operations.js'
@@ -101,6 +102,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     priced = true,
     model = op.selectedModel
   const logs = []
+  const stream = op.workflowId ? activityWindow(op.worktree?.path ?? op.root) : undefined
   // The host emits request/context only on a model change.
   for (const e of events) {
     if (e.seq > ceiling) break
@@ -115,6 +117,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     if (boundary != null && e.seq > boundary) continue
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
     if (observeCheck(checks, e) && op.workflowId && state.workflows?.get(op.workflowId)?.orchestrated) op.checkLimit = true
+    stream?.observe(e, checks)
     if (e.type !== 'assistant/message') continue
     const blocks = e.data?.message?.content
     if (Array.isArray(blocks)) {
@@ -135,6 +138,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   }
   if (logs.at(-1)?.seq !== op.logs?.at(-1)?.seq) op.lastActivityAt = Date.now()
   op.logs = logs.slice(-50)
+  if (stream) op.activities = stream.rows()
   const observed = [...checks.values()]
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
   op.checks = observed.slice(-40).map(c => ({ ...c }))

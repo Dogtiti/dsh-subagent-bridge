@@ -10,6 +10,10 @@
 
 点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
 
+**v1.2 开发版**默认打开实时流。每张卡片列出任务约定、最近的读取、编辑、搜索和检查。点**去回答**可以从任务流定位待答成员，答案只提交给仍在等待的那一次提问。点击顶部连线切到**完整星轨**，选中成员可查看详情或预览返工影响。调整团队拓扑只影响后续任务。
+
+交付摘要分开显示检查结果、独立审查意见和规划者的决定。只有隔离工作树的变更才归属到成员，编辑工具返回不代表文件已改动。珊瑚色虚线表示预计影响范围。实际返工和最终验收仍由原规划者决定。验收通过后点连线上的菱形查看交付摘要。
+
 **效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
 
 **回放协作**按实际交接顺序加速播放，拖动时间轴或用方向键逐步查看，点**返工**跳到下一次退回。连线表示任务依赖和审查关系。独立审查给出「建议通过」后仍可返工。只有主会话或指定的规划模型最终确认后，才显示「验收通过」。还没有编排或批量任务时，点**播放示例协作**即可体验并行执行、审查和返工。示例只在本地播放，不发请求、不写记录。
@@ -176,6 +180,10 @@ Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select 
 **Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see outcomes, pending questions and related conversations. Accept work in the conversation that started it.
 
 Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+
+**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **Answer now** in Task flow to jump to a waiting worker. An answer applies only to that specific question. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
+
+Delivery separates observed checks, the independent review and the planner’s decision. Only changes from isolated worktrees are attributed to a worker. An edit call alone cannot establish a file change. Dashed coral lines preview downstream impact. The original planner retains control of revisions and final approval. After approval, select the diamond on the path to see delivery details.
 
 **Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
