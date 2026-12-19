@@ -878,6 +878,93 @@
   justify-content: flex-end;
   margin-top: 6px;
 }
+/* Drawer stage conclusion: untrusted Markdown, never wider than the sheet. */
+.studio .md,
+.studio .conclusion {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.studio .conclusion {
+  display: grid;
+  gap: 6px;
+}
+.studio .conclusion > strong {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.studio dialog .md {
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.75;
+}
+.studio .md > :first-child {
+  margin-top: 0;
+}
+.studio .md > :last-child {
+  margin-bottom: 0;
+}
+.studio .md p {
+  margin: 0 0 8px;
+  color: inherit;
+  line-height: inherit;
+}
+.studio .md ul,
+.studio .md ol {
+  margin: 0 0 8px;
+  padding: 0 0 0 20px;
+}
+.studio .md ul {
+  list-style: disc;
+}
+.studio .md ol {
+  list-style: decimal;
+}
+.studio .md li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+.studio .md li::marker {
+  color: var(--dim);
+}
+.studio .md strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.studio .md code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--text);
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.studio .md pre {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.studio .md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  white-space: inherit;
+  tab-size: 2;
+}
+.studio[data-theme='dark'] .md code,
+.studio[data-theme='dark'] .conclusion > strong {
+  color: var(--text);
+}
 .studio .drawer footer {
   margin-top: auto;
   padding-top: 22px;

@@ -18,6 +18,7 @@ import {
   useStudio,
 } from './shared'
 import { diagnostic, t } from './i18n.js'
+import { Markdown } from './Markdown'
 import s from './studio.module.css'
 
 type Task = Target & {
@@ -261,16 +262,19 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           ))}
           {info.issue && <p className={s.error}>{diagnostic(info.issue)}</p>}
           {info.review && (
-            <p>
-              {t(info.review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed')} {info.review.feedback}
-            </p>
+            <div className={s.conclusion} data-result="review">
+              <strong>{t(info.review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed')}</strong>
+              {info.review.feedback && <Markdown text={info.review.feedback} />}
+            </div>
           )}
           {info.status === 'awaiting_review' && (
             <p>{t(info.review?.verdict === 'revise' ? 'reviseHint' : 'reviewHint')}</p>
           )}
-          <p>
-            {info.result || (!info.issue && !info.questions.length && !info.review && stageName(info.status))}
-          </p>
+          {info.result ? (
+            <Markdown text={info.result} />
+          ) : (
+            !info.issue && !info.questions.length && !info.review && <p>{stageName(info.status)}</p>
+          )}
           {!!info.conversations.length && (
             <>
               <h3>{t('conversations')}</h3>

@@ -160,7 +160,7 @@ try {
         policy: { profile },
         codexHooks: { installed: true },
         board: { workflows, workers: [] },
-        workflow: { ...workflows[0], questions: [], conversations: [{ sessionId: 's0', name: 'API' }] },
+        workflow: { ...workflows[0], ...state.detail, questions: [], conversations: [{ sessionId: 's0', name: 'API' }] },
         usage: { priced: false, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
         collaboration: state.empty
           ? { items: [] }
@@ -289,6 +289,31 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.opened), 's0')
   await page.mouse.click(12, 240)
   await dialog.waitFor({ state: 'hidden' })
+  // The offline host has no Markdown module. Exercise the safe drawer fallback.
+  const result = [
+    '**范围**：`a..b`',
+    '- 一项\n- 二项',
+    '行内 `<div>`',
+    '![图片](https://example.invalid/a.png)',
+    '<img src="x">',
+    'x'.repeat(240),
+  ].join('\n\n')
+  for (const detail of [
+    { result },
+    { review: { verdict: 'revise', feedback: '**反馈**：`cache.ts`\n\n- 复核' } },
+  ]) {
+    await page.evaluate((detail) => { window.fixture.detail = detail }, detail)
+    await locate('article button').first().click()
+    const body = dialog.locator('[data-markdown="fallback"]')
+    await body.locator('strong', { hasText: detail.result ? '范围' : '反馈' }).waitFor()
+    await body.locator('code', { hasText: detail.result ? 'a..b' : 'cache.ts' }).waitFor()
+    await body.locator('li', { hasText: detail.result ? '二项' : '复核' }).waitFor()
+    if (detail.result) await body.locator('code', { hasText: '<div>' }).waitFor()
+    assert.equal(await body.locator('img, iframe, script, style').count(), 0)
+    assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await escape()
+    await dialog.waitFor({ state: 'hidden' })
+  }
   await nav('roles')
   await button('Codex Hook').hover()
   await locate('[role=tooltip]').waitFor()
