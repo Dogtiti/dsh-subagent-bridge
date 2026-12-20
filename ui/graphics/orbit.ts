@@ -37,11 +37,12 @@ export function labelClearance(p: Point, mid: number, top: number, width: number
   return min(ring, text)
 }
 
-export function orbit(canvas: HTMLCanvasElement) {
+export function orbit(canvas: HTMLCanvasElement, cast?: Element) {
   const ctx = canvas.getContext('2d')!
   let scene: Scene | null, width: number, height: number, stars: Path2D, dark: boolean, time = 0, still = false
   const points = new Map<number, Point>()
   const paths = new Map<string, Route>()
+  let stacked = false, span = 0
   const resize = new ResizeObserver(measure)
 
   function measure() {
@@ -75,12 +76,9 @@ export function orbit(canvas: HTMLCanvasElement) {
         bottom: box.bottom - bounds.y, textWidth: min(232, box.width),
       })
     }
-    const edge = scene.links.find(([a]) => a === -1) ?? scene.links[0]
-    const mark = edge ? path(edge[0], edge[1])?.at(.46) : [width/2, height/2]
-    if (mark) {
-      canvas.parentElement!.style.setProperty('--mx', mark[0] + 'px')
-      canvas.parentElement!.style.setProperty('--my', mark[1] + 'px')
-    }
+    // A narrow inspector overlays the canvas. Route in the visible node area.
+    span = cast?.getBoundingClientRect().width ?? width
+    stacked = !!cast && getComputedStyle(cast).flexDirection === 'column'
     draw(time, still)
   }
   function dot(x: number, y: number, radius: number, ink: Paint) {
@@ -151,15 +149,15 @@ export function orbit(canvas: HTMLCanvasElement) {
     // Use the gap between two stations for the return journey. In a
     // single-column layout, the outer margin is the only clear route.
     const vertical = Math.abs(dx) < 2
-    const across = width > 680 && Math.abs(dy) < 2 && Math.abs(dx) > width * .54
+    const across = !stacked && Math.abs(dy) < 2 && Math.abs(dx) > span * .54
     const between = across && points.size === 4
     if (vertical) {
-      const bend = width <= 680 && Math.abs(dy) > height * .55 ? width * .88 : min(320, width * .38, 120 + Math.abs(dy) * .48)
-      x += bend * (x > width * .56 ? -1 : 1)
+      const bend = stacked && Math.abs(dy) > height * .55 ? span * .88 : min(320, span * .38, 120 + Math.abs(dy) * .48)
+      x += bend * (x > span * .56 ? -1 : 1)
     } else if (Math.abs(dy) < 2) {
       y -= min(height * .36, Math.abs(dx) * .27)
       if (between) y = height - a.y - 14
-    } else if (width > 680) {
+    } else if (!stacked) {
       y += Math.sign(y - height / 2) * min(78, Math.abs(dx) * .22)
     } else {
       // On stacked rows, leave the upper badge sideways to clear its caption.
@@ -230,13 +228,13 @@ export function orbit(canvas: HTMLCanvasElement) {
     light(x, y, 32, ink)
     dot(x, y, 7, ink)
     dot(x, y, 4.5, '#fff')
-    if (label && width > 680) {
+    if (label && !stacked) {
       ctx.globalAlpha *= clamp(min(v, 1 - v) * 7 - .65)
       ctx.font = '600 12px system-ui, sans-serif'
       const title = label.length > 21 ? label.slice(0, 10) + '…' + label.slice(-9) : label
       const w = min(166, ctx.measureText(title).width + 24)
       const top = route.side ? y - 12 : route.below || y < 54 ? y + 13 : y - 38
-      const mid = max(w/2 + 4, min(width - w/2 - 4, x + route.side * (w/2 + 16)))
+      const mid = max(w/2 + 4, min(span - w/2 - 4, x + route.side * (w/2 + 16)))
       // All hit boxes were cached at resize.
       for (const p of points.values()) {
         ctx.globalAlpha *= clamp(labelClearance(p, mid, top, w) / 16)
@@ -264,10 +262,10 @@ export function orbit(canvas: HTMLCanvasElement) {
     const { focus, preview } = scene
     const coral = '#f47372', green = '#1ac794'
     ctx.save()
-    ctx.translate(width/2,height/2)
+    ctx.translate(span/2,height/2)
     if (scene.links.length) for (const r of [.22,.34,.46,.58]) {
       ctx.beginPath()
-      ctx.ellipse(0,0,width*r,height*r*.84,-.18,0,tau)
+      ctx.ellipse(0,0,span*r,height*r*.84,-.18,0,tau)
       stroke(dark ? '#afc9ff15' : '#576d9c1a',.75)
     }
     ctx.restore()
@@ -340,6 +338,7 @@ export function orbit(canvas: HTMLCanvasElement) {
       if (!scene) resize.disconnect()
       else if (changed) {
         resize.observe(canvas)
+        if (cast) resize.observe(cast)
         measure()
       }
     },

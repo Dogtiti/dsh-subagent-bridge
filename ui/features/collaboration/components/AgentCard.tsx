@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useStudio } from '@/app/context'
-import { diagnostic, t } from '@/i18n'
+import { diagnostic, reviewLabel, t } from '@/i18n'
 import { duration, stageName } from '@/lib/format'
 import { ink } from '@/lib/palette'
 import { Button } from '@/components/ui/Controls'
 import { Icon } from '@/components/ui/Icon'
 import { Status } from '@/components/common/Status'
 import { Checks } from './Checks'
-import { type Actions, label, role } from '../agents'
+import { type Actions, label, role, upstream } from '../agents'
+import { revisionImpact } from '../replay'
 import type { Agent } from '../../../../shared/collaboration.js'
 import s from '@/styles/studio.module.css'
 import c from '../live.module.css'
@@ -38,7 +39,37 @@ export function AgentCard({
     return () => clearInterval(tick)
   }, [startedAt])
   const rows = a.activities?.slice(close ? -8 : -4)
-  const files = a.files?.join(', ')
+  const report = !replay && a.role === 'independent' && scene.delivery?.report
+  const completed =
+    !replay &&
+    !a.role &&
+    a.status === 'completed' &&
+    scene.events.some((e) => e.index === index && e.kind === 'finish' && e.status === 'completed')
+  const revisions = completed
+    ? scene.events.filter(
+        (e) => e.kind === 'revise' && e.task && revisionImpact(scene.agents, e.task, scene.batch).has(index),
+      ).length
+    : 0
+  const path =
+    close &&
+    !rows?.length &&
+    !preview &&
+    [
+      upstream(scene.agents, a)
+        .map((i) =>
+          i < 0
+            ? t(scene.caller ? 'handOwner' : scene.batch ? 'handBatch' : 'handLead')
+            : label(scene.agents[i]),
+        )
+        .join(' · '),
+      label(a),
+      scene.agents
+        .filter((b) => upstream(scene.agents, b).includes(index))
+        .map(label)
+        .join(' · '),
+    ]
+      .filter(Boolean)
+      .join(' → ')
   return (
     <article
       className={c.tile}
@@ -51,7 +82,10 @@ export function AgentCard({
           <Icon name={a.role ? 'review' : a.type || 'coding'} size={19} />
         </i>
         <div>
-          <strong>{label(a)}</strong>
+          <strong title={label(a)}>
+            {label(a)}
+            {a.role === 'independent' ? <em>{t('readReview')}</em> : a.type && <em>{stageName(a.type)}</em>}
+          </strong>
           <small>{a.model || stageName(a.type || a.status)}</small>
         </div>
         <Status value={a.status} />
@@ -73,10 +107,30 @@ export function AgentCard({
             {a.files && (
               <div>
                 <small>{t('inScope')}</small>
-                {files || (a.fileCount ? '—' : t('noWrites'))}
+                <span>
+                  {a.files.length
+                    ? a.files.map((file) => <code key={file}>{file}</code>)
+                    : a.fileCount
+                      ? '—'
+                      : t('noWrites')}
+                </span>
                 {a.fileCount! > a.files.length && ' +' + (a.fileCount! - a.files.length)}
               </div>
             )}
+          </div>
+        )}
+        {completed && <div>{revisions ? t('reworked', revisions) : t('firstRound')}</div>}
+        {report && (
+          <div>
+            <span className={c.pill} data-state={report.verdict}>
+              {reviewLabel(report.verdict)}
+            </span>
+          </div>
+        )}
+        {path && (
+          <div>
+            <small>{t('flowPath')}</small>
+            <p>{path}</p>
           </div>
         )}
         {!!rows?.length && (
@@ -106,7 +160,9 @@ export function AgentCard({
         )}
         {!replay && !!a.attention?.questions?.length && (
           <div className={c.decision} data-decision="">
-            {a.attention.questions.map((q, i) => <p key={i}>{q}</p>)}
+            {a.attention.questions.map((q, i) => (
+              <p key={i}>{q}</p>
+            ))}
             <small>{t('askHint')}</small>
           </div>
         )}
@@ -136,19 +192,18 @@ export function AgentCard({
         <span className={s.spacer} />
         {!close && (
           <Button
-            size="icon"
-            title={t('orbits')}
-            aria-label={t('orbits') + ' · ' + label(a)}
+            size="compact"
+            variant="secondary"
+            aria-label={t('locateOrbit') + ' · ' + label(a)}
             onClick={() => inspect(index)}
           >
-            <Icon name="space" />
+            <Icon name="space" /> {t('locateOrbit')}
           </Button>
         )}
-        {sessionId && !scene.sample && (
+        {sessionId && !scene.sample && host.session(sessionId) && (
           <Button
             variant={close ? 'default' : 'ghost'}
             size="compact"
-            disabled={!host.session(sessionId)}
             onClick={() => host.session(sessionId, true)}
           >
             {t('openChat')}

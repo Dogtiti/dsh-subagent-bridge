@@ -4,23 +4,43 @@ import { Icon } from '@/components/ui/Icon'
 import { Markdown } from '@/components/common/Markdown'
 import { Checks } from './Checks'
 import { type Actions, label } from '../agents'
-import s from '@/styles/studio.module.css'
 import c from '../live.module.css'
 
-export function Delivery({ scene, inspect }: Pick<Actions, 'scene' | 'inspect'>) {
+export function Delivery({ scene, inspect, close }: Actions & { close?: () => void }) {
   const { observed, report, decision } = scene.delivery ?? { observed: [] }
   const candidate =
     report?.task ??
     scene.agents.find((a) => a.status === 'blocked')?.name ??
     scene.agents.find((a) => a.name && scene.agents.some((b) => b.dependsOn?.includes(a.name!)))?.name
   const index = candidate ? scene.agents.findIndex((a) => a.name === candidate) : -1
+  const verdict = report && reviewLabel(report.verdict)
+  const status = decision
+    ? t('handAccept')
+    : report && report.verdict !== 'accept'
+      ? verdict
+      : t(scene.status)
+  const prose =
+    report &&
+    (report.verdict === 'blocked' ? (
+      <p>{diagnostic({ issue: report.text, diagnostic: report.diagnostic })}</p>
+    ) : (
+      <Markdown text={report.text} />
+    ))
   return (
     <section className={c.delivery} data-delivery="">
-      <div className={s.line}>
+      <div className={c.heading}>
         <strong>
           <Icon name="complex" size={15} />
           {t('delivery')}
         </strong>
+        <span className={c.pill} data-state={decision?.verdict ?? scene.status}>
+          {status}
+        </span>
+        {close && (
+          <Button aria-label={t('dismiss')} size="icon" onClick={close}>
+            <Icon name="close" />
+          </Button>
+        )}
         {index >= 0 && !decision && !scene.batch && (
           <Button size="compact" onClick={() => inspect(index, true)}>
             {candidate} · {t('impact')} <Icon name="arrow" size={13} />
@@ -30,48 +50,42 @@ export function Delivery({ scene, inspect }: Pick<Actions, 'scene' | 'inspect'>)
       <div className={c.sources}>
         <div>
           <small>{t('evidence')}</small>
-          {observed.map(({ agent, checks, changes, count }, i) => (
-            <div key={i}>
+          {observed.map(({ agent, checks, count }, i) => (
+            <div className={c.evidence} key={i}>
               <b>
                 {label(scene.agents.find((a) => (a.name ?? a.role) === agent) ?? { name: agent, status: '' })}
               </b>
               <Checks checks={checks} />
-              {!!changes?.length && (
-                <p>
-                  {changes.join(' · ')} {count! > changes.length && '+' + (count! - changes.length)}
-                </p>
-              )}
+              {!!count && <code>{t('changedFiles', count)}</code>}
             </div>
           ))}
           {!observed.length && t('waitingEvidence')}
         </div>
-        {!scene.batch && (
-          <>
+        {decision ? (
+          <div>
+            <small>{t('decision')}</small>
+            <Markdown text={decision.text} />
+          </div>
+        ) : (
+          report && (
             <div>
-              <small>{t('reporting')}</small>
-              {report ? (
-                <>
-                  <b>{reviewLabel(report.verdict)}</b>
-                  {report.verdict === 'blocked'
-                    ? <p>{diagnostic({ issue: report.text, diagnostic: report.diagnostic })}</p>
-                    : <Markdown text={report.text} />}
-                </>
-              ) : (
-                t('waitingReport')
-              )}
+              <small>
+                {t('reporting')}
+                {status !== verdict && ' · ' + verdict}
+              </small>
+              {prose}
             </div>
-            <div>
-              <small>{t('decision')}</small>
-              {decision ? (
-                <>
-                  <b>{t('handAccept')}</b>
-                  <Markdown text={decision.text} />
-                </>
-              ) : (
-                t(scene.status === 'awaiting_review' ? 'pendingOwner' : scene.status)
-              )}
-            </div>
-          </>
+          )
+        )}
+        {decision && report && (
+          <details>
+            <summary>
+              {t('reporting')} · {verdict}
+              <span>{t('showReport')}</span>
+              <span>{t('hideReport')}</span>
+            </summary>
+            <div>{prose}</div>
+          </details>
         )}
       </div>
     </section>

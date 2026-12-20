@@ -92,6 +92,7 @@
   display: inline-block;
   flex: none;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--tone, #25bd85);
   vertical-align: 1px;
   margin-right: 6px;

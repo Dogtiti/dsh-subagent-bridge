@@ -179,42 +179,44 @@ function fixture() {
       feedback: '**建议通过**。重复匹配与空查询已覆盖，方向键切换后焦点保持在当前结果。',
     })
   }
-  return { api, post, first, ask, respond, review, flow, keys, workflows: state.workflows }
+  function archive() {
+    sessions.clear()
+    for (const op of state.operations.values()) delete op.activities
+  }
+  return { api, post, first, ask, respond, review, flow, keys, archive, workflows: state.workflows }
 }
 
-async function checkInspector(page, docked) {
-  const issues = await page.locator('[data-inspect]').evaluate(async (panel, docked) => {
-    // Allow resize observers to place the card after resizing the viewport.
+async function checkInspector(page) {
+  const issues = await page.locator('[data-inspect]').evaluate(async (panel) => {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const sky = panel.parentElement
-    const bounds = sky.getBoundingClientRect()
+    const stage = panel.closest('[data-stage]')
+    const bounds = stage.getBoundingClientRect()
+    const bar = stage.firstElementChild.getBoundingClientRect()
+    const sky = stage.querySelector('canvas').getBoundingClientRect()
+    const hud = stage.querySelector('[data-transport]').getBoundingClientRect()
     const box = panel.getBoundingClientRect()
+    const overlay = stage.closest('[data-studio]').clientWidth <= 960
     const problems = []
-    if (box.left < bounds.left + 9.5 || box.right > bounds.right - 9.5) problems.push('clipped')
-    if (panel.hasAttribute('data-docked') !== docked) problems.push('wrong layout')
-    if (docked && box.top < sky.nextElementSibling.getBoundingClientRect().bottom - 1)
+    if (stage.scrollTop || stage.scrollHeight > stage.clientHeight || bar.top < bounds.top || bar.top < 0)
+      problems.push('scrolled stage')
+    if (Math.abs(box.right - bounds.right) > 1 || box.top < bar.bottom || box.bottom > bounds.bottom + 1)
+      problems.push('clipped rail')
+    if ((getComputedStyle(panel).position === 'absolute') !== overlay) problems.push('wrong layout')
+    if (overlay ? sky.right < bounds.right - 1 : sky.right > box.left + 1) problems.push('canvas width')
+    if (!hud.height || hud.bottom > bounds.bottom + 1 || (box.bottom > hud.top + 1 && box.left < hud.right - 1))
       problems.push('covered HUD')
-    for (const member of sky.querySelectorAll('[data-member]')) {
+    for (const member of stage.querySelectorAll('[data-member]')) {
       for (const label of member.children) {
         const r = label.getBoundingClientRect()
-        if (r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom)
-          problems.push('covered ' + member.dataset.member)
+        if (r.width && (r.right > box.left || r.left < sky.left || r.top < sky.top || r.bottom > sky.bottom))
+          problems.push('clipped ' + member.dataset.member)
       }
-    }
-    if (!docked) {
-      const badge = sky.querySelector('[aria-pressed=true][data-member] > span').getBoundingClientRect()
-      const line = getComputedStyle(panel, '::before')
-      const x = box.left + parseFloat(line.left)
-      const end = x + parseFloat(line.width)
-      const near = (a, b) => Math.abs(a - b) < 1
-      const connected = box.right < badge.left
-        ? near(x, box.right) && near(end, badge.left - 11)
-        : near(x, badge.right + 11) && near(end, box.left)
-      if (!connected || !near(box.top + parseFloat(line.top), badge.top + badge.height / 2))
-        problems.push('detached guide')
+      const badge = member.firstElementChild
+      if (CSS.supports('corner-shape', 'round') && !['round', 'superellipse(1)'].includes(getComputedStyle(badge).cornerTopLeftShape))
+        problems.push('non-circular badge ' + getComputedStyle(badge).cornerTopLeftShape)
     }
     return problems
-  }, docked)
+  })
   assert.deepEqual(issues, [], 'inspector at width ' + page.viewportSize().width + ': ' + issues.join(', '))
 }
 
@@ -241,6 +243,17 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   assert.equal(await button('全部命中').count(), 0)
   assert.equal(await locate('[data-agent]').count(), 3)
   assert.equal(await locate('[data-member]').count(), 0)
+  const pulse = locate('[data-stream] button[data-busy]')
+  assert.equal(await pulse.count(), 4)
+  assert.ok(await pulse.evaluateAll((nodes) => nodes.every((node, i) => {
+    const band = node.parentElement.parentElement.getBoundingClientRect()
+    const box = node.getBoundingClientRect()
+    return band.height <= 128 && box.top >= band.top && box.bottom <= band.bottom &&
+      nodes.slice(0, i).every((previous) => {
+        const other = previous.getBoundingClientRect()
+        return other.right <= box.left || other.left >= box.right || other.bottom <= box.top
+      })
+  })))
   await shot('01-stream-dark')
   await appearance('zh', false)
   await shot('01-stream-light')
@@ -257,10 +270,19 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   )
   await page.setViewportSize({ width: 1232, height: 860 })
   await appearance('zh', false)
-  await locate('button[aria-label="完整星轨"]').click()
+  await pulse.filter({ hasText: 'highlight' }).click()
   const member = (i) => locate('[data-member="' + i + '"]')
-  await member(1).click()
+  await member(1).and(locate('[aria-pressed=true]')).waitFor()
   await ask.waitFor()
+  await checkInspector(page)
+  await page.setViewportSize({ width: 420, height: 740 })
+  await checkInspector(page)
+  await shot('02-question-narrow')
+  await appearance('en', true)
+  await checkInspector(page)
+  await shot('02-question-narrow-dark')
+  await appearance('zh', false)
+  await page.setViewportSize({ width: 1232, height: 860 })
   assert.equal(await ask.locator('input,button,textarea').count(), 0)
   await respond([{ id: 'match', selected: ['全部命中'] }])
   assert.deepEqual((await f.first).answers, [{ id: 'match', selected: ['全部命中'] }])
@@ -277,9 +299,9 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   const before = await badge.boundingBox()
   await button('打开对话').click()
   assert.equal(await page.evaluate(() => window.fixture.opened), 's2')
-  await escape()
   await member(2).hover()
   assert.deepEqual(await badge.boundingBox(), before)
+  await escape()
   await nav('usage')
   const second = f.ask([
     {
@@ -307,7 +329,13 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await delivery.getByText('独立审查受阻').waitFor()
   assert.equal(await delivery.getByText('独立审查建议返工').count(), 0)
   assert.equal(await delivery.getByText('独立审查通过').count(), 0)
+  await page.getByText('完整星轨', { exact: true }).click()
+  await button('交付摘要').click()
+  await delivery.getByText('独立审查受阻').waitFor()
+  await checkInspector(page)
+  await button('实时流').click()
   f.flow.reviews.pop()
+  accepted.feedback += '\n\n' + 'Reviewed keyboard navigation, empty queries and repeated matches in the highlighted results. '.repeat(23)
   f.flow.reviews.push(accepted)
   f.flow.status = 'awaiting_review'
   await refresh()
@@ -317,23 +345,32 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   const inspector = locate('[data-inspect]')
   await inspector.getByText('highlight · shortcuts · 独立审查', { exact: true }).waitFor()
   assert.equal(await member(3).getAttribute('data-dim'), 'false')
-  await checkInspector(page, false)
+  await checkInspector(page)
   assert.equal(await locate('dialog').count(), 0)
-  assert.equal(await locate('button[aria-label="交付摘要"]').count(), 0)
+  assert.equal(await button('交付摘要').getAttribute('aria-pressed'), 'false')
   await shot('03-impact-dark')
   await appearance('zh', false)
   await shot('03-impact-light')
-  for (const [width, docked] of [[1152, false], [996, true], [766, true], [420, true], [1232, false]]) {
+  for (const width of [1152, 996, 961, 960, 766, 590, 420, 1232]) {
     await page.setViewportSize({ width, height: 860 })
-    await checkInspector(page, docked)
+    await checkInspector(page)
+    if (width === 766) await shot('03-impact-narrow')
   }
-  await escape()
+  await page.setViewportSize({ width: 996, height: 600 })
+  await checkInspector(page)
+  await button('交付摘要').click()
+  await checkInspector(page)
+  await page.setViewportSize({ width: 1232, height: 860 })
+  await delivery.locator('[data-markdown]').waitFor()
+  assert.equal(await delivery.locator('details').count(), 0)
+  assert.equal(await button('交付摘要').getAttribute('aria-pressed'), 'true')
+  await shot('03-review-light')
   await member(1).click()
   await button('查看返工影响范围').click()
   await inspector.getByText('独立审查', { exact: true }).waitFor()
   assert.equal(await member(3).getAttribute('data-dim'), 'false')
   assert.equal(await member(2).getAttribute('data-dim'), 'true')
-  await checkInspector(page, false)
+  await checkInspector(page)
   await escape()
   f.flow.status = 'completed'
   f.flow.reviews.push({
@@ -345,13 +382,37 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   })
   await refresh()
   await button('交付摘要').click()
-  await page.waitForTimeout(230)
+  await checkInspector(page)
+  const report = delivery.locator('details')
+  assert.equal(await report.evaluate((el) => el.open), false)
+  await report.locator('summary').click()
+  assert.ok(await report.locator('div').first().evaluate((el) => el.scrollHeight > el.clientHeight))
   await shot('04-delivery-light')
   await appearance('zh', true)
   await shot('04-delivery-dark')
+  await page.setViewportSize({ width: 420, height: 740 })
+  await checkInspector(page)
+  await report.evaluate((el) => { el.parentElement.scrollTop = el.parentElement.scrollHeight })
+  await checkInspector(page)
+  await shot('04-delivery-narrow-dark')
+  await page.setViewportSize({ width: 1232, height: 860 })
   await escape()
   await button('实时流').click()
-  await locate('button[aria-label="完整星轨"]').click()
+  await shot('05-stream-complete')
+  await report.locator('summary').click()
+  const stream = locate('[data-stream]')
+  const barTop = () => locate('[data-stage] > :first-child').evaluate((el) => el.getBoundingClientRect().top)
+  const top = await barTop()
+  assert.ok(await stream.evaluate((el) => {
+    el.scrollTop = el.scrollHeight
+    return el.scrollTop > 0
+  }))
+  assert.equal(await barTop(), top)
+  await page.getByText('完整星轨', { exact: true }).click()
+  assert.equal(await barTop(), top)
+  await button('实时流').click()
+  assert.equal(await stream.evaluate((el) => el.scrollTop), 0)
+  await locate('button[aria-label="完整星轨"]').click({ position: { x: 6, y: 6 } })
   await button('交付摘要').waitFor()
   await button('实时流').click()
   f.keys.job.skippedModels = ['test/missing']
@@ -360,6 +421,40 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await page.getByText(/仅影响后续任务/).waitFor()
   await page.waitForFunction(() => document.activeElement.dataset.role === 'ui')
   assert.equal(await page.evaluate(() => window.fixture.scope), '/work/ops')
+  // Historical receipts may outlive both the session and the live activity buffer.
+  f.archive()
+  f.flow.tasks = f.flow.tasks.filter((task) => task.name !== 'highlight')
+  delete f.keys.job.skippedModels
+  await nav('space')
+  await refresh()
+  await delivery.locator('summary').waitFor()
+  await locate('[data-agent="task:highlight"]').waitFor({ state: 'detached' })
+  assert.equal(await button('打开对话').count(), 0)
+  await appearance('zh', false)
+  await shot('06-archived-stream')
+  await button('星轨定位 · shortcuts').click()
+  await inspector.getByText('search-core → shortcuts → 独立审查').waitFor()
+  await checkInspector(page)
+  await shot('06-archived-node')
+  await button('交付摘要').click()
+  await report.locator('summary').click()
+  await shot('06-archived-delivery')
+  await button('交付摘要').click()
+  assert.equal(await inspector.count(), 0)
+  await nav('usage')
+  f.workflows.set('batch', {
+    ...f.flow,
+    id: 'batch',
+    orchestrated: false,
+    control: undefined,
+    reviews: [],
+    tasks: [{ name: 'batch-check', status: 'completed', checks: [{ runner: 'node --test', status: 'passed' }] }],
+  })
+  await nav('space')
+  await delivery.getByText('batch-check').waitFor()
+  await delivery.getByText('node --test').waitFor()
+  assert.equal(await delivery.locator('[data-markdown], button, details').count(), 0)
+  await nav('usage')
   // A separate large roster exercises the fold without changing the screenshots.
   const tasks = Array.from({ length: 8 }, (_, i) => ({
     name: 'worker-' + i,

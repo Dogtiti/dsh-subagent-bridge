@@ -54,6 +54,7 @@
   height: 7px;
   flex: none;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--tone, #25bd85);
   margin-right: 6px;
 }
