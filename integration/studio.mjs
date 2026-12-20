@@ -173,7 +173,7 @@ try {
         models,
         policy: { profile },
         codexHooks: { installed: true },
-        board: { workflows, workers: [] },
+        board: { workflows: state.cards || workflows, workers: [] },
         workflow: { ...workflows[0], ...state.detail, questions: [], conversations: [{ sessionId: 's0', name: 'API' }] },
         usage: { priced: false, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
         collaboration: state.empty
@@ -293,6 +293,37 @@ try {
   await cdp.detach()
   console.log('Stable topology at three widths')
   await page.setViewportSize({ width: 996, height: 760 })
+  // The rounded button mask used to shave off glyphs at both ends of a card title.
+  await page.evaluate(() => {
+    window.fixture.cards = ['RC.3 卡内答题与返工验收', 'PR #11 整体独立评审'].map((name, i) => ({
+      workflowId: 'id' + i, createdAt: Date.now(), status: 'blocked', lane: 'blocked',
+      root: 'studio-check', models: [], agents: [],
+      goal: name + ' · 缓存命中率报告。只在当前测试目录内作业，核对真实用量与原始数据，确认所有边界条件和验收结果。',
+      issue: 'Unexpected non-whitespace character after JSON at position 1995. ' + 'weekly.test.mjs/'.repeat(6),
+    }))
+  })
+  await nav('tasks')
+  const cards = locate('article')
+  await cards.nth(1).waitFor()
+  for (const width of [1000, 420]) {
+    await page.setViewportSize({ width, height: 820 })
+    await appearance('zh', width === 420)
+    assert.ok(await cards.evaluateAll((items, width) => {
+      const boxes = items.map(el => el.getBoundingClientRect())
+      return (boxes[0].top === boxes[1].top) === (width === 1000) && items.every(el => {
+        const heading = el.querySelector('button')
+        const style = getComputedStyle(heading)
+        return parseFloat(style.borderTopLeftRadius) === 0 && el.scrollWidth <= el.clientWidth + 1 &&
+          [heading, el.querySelector('p')].every(node => getComputedStyle(node).webkitLineClamp === 'none' &&
+            node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1)
+      })
+    }, width))
+    await shot('task-cards-' + width)
+  }
+  await page.evaluate(() => { delete window.fixture.cards })
+  await appearance('zh', false)
+  await page.setViewportSize({ width: 996, height: 760 })
+  await nav('roles')
   await nav('tasks')
   await button('按项目筛选').click()
   await popup.getByRole('combobox').fill('studio')
