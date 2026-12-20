@@ -19,7 +19,7 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 
 1. [Connect Codex to the MCP server](#codex), then choose **Collaboration** in the DSH sidebar. It shows bridge tasks across all projects on this host, even when no conversation is open. If you unpinned it, look under **More**.
 2. Open **Team topology**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its node. Click **Save model roles**.
-3. For automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
+3. For manual grants or automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
 **Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see Markdown outcomes and reviews, pending questions and related conversations. After cancellation is confirmed, **Run again** starts the original plan under a new ID and links both runs. Accept work in the conversation that started it.
 
@@ -195,11 +195,15 @@ Refresh after a withdrawal or a stale answer. Never replay an old choice against
 
 ## Upgrade notes
 
+**1.2.0 candidate** adds live streams, an orbit inspector, review receipt recovery and manual authorization fixes. After upgrading from 1.1.0 or an earlier preview, restart DSH. Open **Team topology → Codex Hook**. If **Update needed** appears, select **Update hooks**, review and trust both commands in Codex Settings → Hooks or `/hooks`, then start a new chat. The update keeps project roles, modes and task history. A policy check alone cannot verify trust in both hooks.
+
+In manual mode, try “Use DSH to review the code”. Generic agent requests, questions, planning and withdrawn requests should stay outside DSH. New workflows, batches and MCP reruns require a current grant. Manual and strict modes block direct worker dispatch. Off blocks new workflows, batches and reruns while retaining explicitly requested standalone MCP operations. Existing status and cancellation remain available. See [orchestration policy](ORCHESTRATION.md#english).
+
 When upgrading from `0.24.x` or an earlier release candidate, let active tasks finish and back up `workers.json`. Back it up again before a rollback because older versions can overwrite workflow history.
 
 RC6 and RC7 could report `interrupted` when DSH added workspace instructions, runtime context, a skill catalog or time information. This was fixed in RC8. Check the DSH session and file changes before retrying an affected task. The worker may have continued.
 
-- **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
+- **Dispatch direction.** When standalone dispatch is allowed, Codex and Claude Code can send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
 - **Task panel.** New installations enable the panel by default. If **Collaboration** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
 - **Automatic orchestration.** Routine upgrades keep compatible Codex hooks, but the earlier blanket restriction on native agents requires a hook update. If **Team topology → Codex Hook** shows **Update needed**, check the configuration before updating and review the changed commands in Codex.

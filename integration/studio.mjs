@@ -172,7 +172,7 @@ try {
         projects: { projects },
         models,
         policy: { profile },
-        codexHooks: { installed: true },
+        codexHooks: { installed: true, ...state.hookStatus },
         board: { workflows: state.cards || workflows, workers: [] },
         workflow: { ...workflows[0], ...state.detail, questions: [], conversations: [{ sessionId: 's0', name: 'API' }] },
         usage: { priced: false, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
@@ -480,6 +480,19 @@ try {
   await page.evaluate(() => { delete window.fixture.hookError })
   await button('检查状态').click()
   await dialog.getByText('已写入').waitFor()
+  await dialog.getByText(/未信任时/).waitFor()
+  await page.evaluate(() => { window.fixture.hookStatus = { needsUpdate: true, lastSeenAt: 100 } })
+  await button('检查状态').click()
+  await dialog.getByText(/旧配置可能误派发/).waitFor()
+  await button('更新配置').waitFor()
+  await shot('hooks-upgrade')
+  await appearance('en', true)
+  await dialog.getByText(/Old hooks can misroute/).waitFor()
+  await appearance('zh', false)
+  await page.evaluate(() => { window.fixture.hookStatus = { lastSeenAt: 100 } })
+  await button('检查状态').click()
+  await dialog.getByText(/最近收到策略查询/).waitFor()
+  await page.evaluate(() => { delete window.fixture.hookStatus })
   await escape()
   await locate('aside button').focus()
   await page.keyboard.press('Control+k')

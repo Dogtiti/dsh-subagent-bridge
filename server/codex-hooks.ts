@@ -18,10 +18,10 @@ const marker = ' --dsh-bridge-hook-v1'
 // only after reviewing its online and offline policy behavior. Retire unsafe
 // revisions even if the protocol stays at v1. Never trust a self-reported ID.
 const v1Sources = new Set([
-  '306fd0f9e7a6a509f94b312f3ad2dd3e5c7a7067dc28abfb9515a0101d15e517', // session-scoped manual activation
+  'a9e334a7af25bdd85f23305a10ec6a4f58b3c7d26d0643a811cd768a5e96a983', // session-scoped manual activation
 ])
 const matcher =
-  '^(Bash|apply_patch|Edit|Write|spawn_agent|Agent|mcp__.+__dsh_(spawn|task|dispatch|batch|followup|orchestrate))$'
+  '^(Bash|apply_patch|Edit|Write|spawn_agent|Agent|mcp__.+__dsh_(spawn|task|dispatch|batch|followup|orchestrate|workflow))$'
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const writable = new Set()
 

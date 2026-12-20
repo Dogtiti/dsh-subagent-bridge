@@ -257,6 +257,46 @@ test('pricing accounts for cache separately and daily limit survives restart', a
   await assert.rejects(h.api.task({ prompt: 'again' }), /Daily/)
 })
 
+test('off rejects orchestration and batches, including nested projects, but keeps standalone MCP available', async t => {
+  const h = await fixture(t)
+  await h.api.configure({ cwd: h.dir, profile: { mode: 'off', planner: 'caller' } })
+  const args = { cwd: join(h.dir, 'src'), goal: 'check', tasks: [job('one')] }
+  for (const name of ['dsh_batch', 'dsh_orchestrate']) {
+    const { result } = await handleJsonRpc({ id: 1, method: 'tools/call', params: { name, arguments: args } }, h.api)
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /disabled/)
+  }
+  assert.equal(h.state.workflows.size, 0)
+  assert.equal(h.sessions.size, 0)
+  await h.api.task({ cwd: h.dir, prompt: 'explicit standalone request' })
+  assert.equal(h.requests.length, 1)
+})
+
+for (const mode of ['manual', 'strict']) {
+  test(mode + ' blocks direct MCP dispatch without a hook, including existing worker sessions', async t => {
+    const h = await fixture(t)
+    const { sessionId } = await h.api.spawn({ cwd: h.dir, taskName: 'old', message: 'before mode change' })
+    await h.api.configure({ cwd: h.dir, profile: { mode, planner: 'caller', executor: 'p/a' } })
+    const cwd = join(h.dir, 'src')
+    for (const [name, args] of [
+      ['dsh_task', { cwd, prompt: 'test' }],
+      ['dsh_spawn', { cwd, task_name: 'new', message: 'test', workflowId: 'not-trusted' }],
+      ['dsh_spawn', { fork_turns: 'all', from: sessionId, task_name: 'fork', message: 'test' }],
+      ['dsh_followup', { worker: 'old', message: 'test' }],
+      ['dsh_task', { sessionId, cwd: '/', prompt: 'test' }],
+      ['dsh_dispatch', { sessionId, text: 'test' }],
+    ]) {
+      const { result } = await handleJsonRpc({ id: 1, method: 'tools/call', params: { name, arguments: args } }, h.api)
+      assert.equal(result.isError, true, name)
+      assert.match(result.content[0].text, /Direct dispatch/, name)
+    }
+    assert.equal(h.sessions.size, 1)
+    assert.equal(h.requests.length, 1)
+    assert.equal(h.state.workflows.size, 0)
+    await h.api.close({ worker: 'old' })
+  })
+}
+
 test('one explicit manual request starts one simulated workflow and never saves its grant', async t => {
   const h = await fixture(t)
   await h.api.configure({ profile: { mode: 'manual', executor: 'p/a', planner: 'caller' } })
@@ -278,6 +318,13 @@ test('one explicit manual request starts one simulated workflow and never saves 
   assert.ok(h.requests.length > 0)
   assert.ok(!JSON.stringify(h.requests).includes(manualGrant))
   assert.ok(!(await readFile(h.settings.workersFile, 'utf8')).includes(manualGrant))
+  const next = await runHook({ ...h.settings, endpointFile }, {
+    hook_event_name: 'UserPromptSubmit', session_id: 'a', prompt: 'Use DSH to run tests', cwd: h.dir,
+  })
+  const batchGrant = next.hookSpecificOutput.additionalContext.match(/manualGrant=([a-f0-9.]+)/)[1]
+  const batch = await h.api.batch({ ...args, tasks: [job('two')], manualGrant: batchGrant })
+  assert.equal(batch.status, 'completed')
+  await assert.rejects(h.api.orchestrate({ ...args, manualGrant: batchGrant }), /explicit DSH/)
 })
 
 test('caller orchestrates without native agents, reviews, revises with same worker, and explicitly accepts', async (t) => {
@@ -676,7 +723,9 @@ test('confirmed rerun copies only the cancelled plan once and stores both histor
   h.state.preferences = { '*': { mode: 'off' } }
   assert.equal((await send(true)).status, 400)
   assert.equal(h.requests.length, 1)
-  h.state.preferences = {}
+  h.state.preferences = { '*': { mode: 'manual' } }
+  await assert.rejects(h.api.workflow({ ...args, action: 'rerun', confirm: true, studio: true }), /explicit DSH/)
+  assert.equal(h.requests.length, 1)
   h.service.hold = false
   const [a, b] = await Promise.all([send(true), send(true)])
   const child = await a.json()

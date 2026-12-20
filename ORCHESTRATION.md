@@ -27,22 +27,22 @@
 1. 完成 [Codex MCP 连接](README.zh-CN.md#codex)，确保 DSH 和本机 Codex 使用同一个用户目录。本地 Hook 需要独立的 Node.js，建议 22 或更高版本。
 2. 在本机面板选 **协作空间 → 团队拓扑 → Codex Hook → 一键配置**。面板只在本机回环地址提供安装和移除功能，安装范围为 Codex 用户级。模式与模型分工可以按项目覆盖，工作目录向上寻找最近的配置。
 3. 在 **Codex 设置 → Hooks** 或 CLI 的 `/hooks` 中检查并信任两项 DSH Hook。新建会话，发送一条消息，然后回到面板点「检查状态」。**已写入**表示文件已配置，**已收到调用**表示本次 DSH 启动后收到了提交消息时的策略查询。它无法证明所有 Hook 均受信任或模型已派单。检查具体派单请看协作空间。
-4. 直接说「给登录页加验证码，补测试和文档」。无需维护个人 Skill。未安装 Hook 的客户端可以明确要求「用编排模式」或使用 MCP 提示词 `orchestrate`。
+4. 直接说「给登录页加验证码，补测试和文档」。无需维护个人 Skill。自动模式下未安装 Hook 的客户端可以明确要求「用编排模式」或使用 MCP 提示词 `orchestrate`。
 
 | 模式 | 行为 |
 | --- | --- |
 | 自动 `auto`（默认） | 通过消息提交 Hook 把开发、调试、测试、审查及项目文档请求交给 Codex 判断并编排。普通问答直接回答，允许当次明确退出 |
 | 手动 `manual` | 信任两条 Hook 后，以“用 DSH”或“编排模式：”开头。普通子代理请求不触发编排 |
-| 关闭 `off` | 不注入编排指令，拒绝新建编排。保留普通 MCP 工具及现有工作流 |
+| 关闭 `off` | 不注入编排指令，拒绝新编排、批量及重跑。保留独立 MCP 工具及现有工作流 |
 | 强制 `strict` | 要求开发走编排，并通过工具调用 Hook 拒绝直接编辑、原生子代理、普通派发捷径和大部分 Shell 命令。只允许少量简单检查命令。构建和测试应委派给 DSH |
 
 **触发边界** 采用 [Codex 命令 Hook](https://learn.chatgpt.com/docs/hooks)。`UserPromptSubmit` 和匹配的 `PreToolUse` 通过回环 MCP 自动调用 `dsh_policy`，只提交工作目录和事件类型。Hook 不发送提示词、转录或命令内容，不会自行创建付费任务。Codex 根据当前请求决定如何调用编排工具。关闭模式也需查询模式。
 
-**手动授权** 新建 `dsh_orchestrate` 或 `dsh_batch` 需要当前 Hook 生成的 `manualGrant`。授权限当前工作目录，10 分钟内可用一次，同一会话发送下一条消息即撤销。Hook 仅在本地保存摘要和过期时间。手动模式下 Codex 不可通过单独派发工具绕过编排。查询和取消不需要授权。
+**手动授权** 新建 `dsh_orchestrate`、`dsh_batch` 或经 MCP 发起 `dsh_workflow` 重跑 需要当前 Hook 生成的 `manualGrant`。授权限当前工作目录，10 分钟内可用一次，同一会话发送下一条消息即撤销。Hook 仅在本地保存摘要和过期时间。不要将授权写入任务内容。手动和强制模式在服务端拒绝直接派发，包括 `dsh_task`、`dsh_spawn`、`dsh_dispatch` 和 `dsh_followup`。询问、仅做计划或撤回时不应执行。授权检查是保守的，遇到含问号或意图不清的请求，请另发一条独立执行指令。任务流中手动确认的重新执行单独处理。查询和取消不需要授权。
 
 **离线与限制** 命令 Hook 在 DSH 离线时尝试读取上次保存的项目模式，使用安装时的默认配置作为后备。强制模式届时仍会拦截受支持的直接执行，自动模式要求模型说明阻塞。Hook 只能约束 Codex 提供的事件，未受信任、禁用、执行器故障、超时以及未覆盖的工具都可能导致限制无法生效。不要将强制模式当成文件权限或安全沙箱。
 
-**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。常规升级和面板内切换模式会保留兼容的脚本及命令。限制原生子代理的旧版 Hook 需要更新并重新审查。若 Node 路径、端点文件、历史文件位置或离线默认模式改变，或脚本不再兼容，面板会提示「待更新」。核对原因后再更新，并在 Codex 中审查变更的命令。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
+**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。常规升级和面板内切换模式会保留兼容的脚本及命令。旧版手动授权和限制原生子代理的 Hook 需要更新并重新审查。若 Node 路径、端点文件、历史文件位置或离线默认模式改变，或脚本不再兼容，面板会提示「待更新」。核对原因后再更新，并在 Codex 中审查变更的命令。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
 
 ### 负责人如何调度
 
@@ -203,13 +203,13 @@ The local installer requires standalone Node.js (22+ recommended). It backs up a
 
 After trusting both hooks, send a request in a new Codex conversation. Return to **Team topology** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
-Routine upgrades preserve compatible helpers and commands. Earlier helpers that restrict native agents need an update and renewed review. Switching modes in Studio also leaves them unchanged. If the Node executable, endpoint or registry path, offline default, or supported helper changes, check **Update needed** before updating. Review changed commands in Codex. The bridge never grants trust.
+Routine upgrades preserve compatible helpers and commands. Earlier manual grant helpers and those that restrict native agents need an update and renewed review. Switching modes in Studio also leaves them unchanged. If the Node executable, endpoint or registry path, offline default, or supported helper changes, check **Update needed** before updating. Review changed commands in Codex. The bridge never grants trust.
 
 Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
 ### Orchestration modes
 
-Mode defaults to `auto`. The hook queries policy for the working directory on prompt submission and matching tool events. It sends only the directory and event type. Codex decides which tasks to delegate, with no trigger phrase for development requests. Use `manual` for explicit activation or `off` to disable new orchestration. In `strict`, PreToolUse rejects ordinary edits, native subagents, direct dispatch shortcuts and most shell commands. Offline checks use saved project preferences and installation defaults. Coverage depends on Codex events, trust and a working hook runtime. These checks cannot replace OS permissions. In manual mode, trust both hooks and start with “Use DSH”. New workflows and batches require a single-use `manualGrant` scoped to the current directory. It expires after ten minutes or at the next prompt in the same session. Only a digest and expiry are saved locally. Codex direct dispatch shortcuts are denied in manual mode. Status and cancellation remain available. In auto mode without hooks, request orchestration explicitly. No personal skill is required. Use the [example](#一次完整的调用) with a project root and an array of tasks. Omit tasks to request a plan from a configured DSH planner. In caller mode this returns planning instructions.
+Mode defaults to `auto`. The hook queries policy for the working directory on prompt submission and matching tool events. It sends only the directory and event type. Codex decides which tasks to delegate, with no trigger phrase for development requests. Use `manual` for explicit activation or `off` to disable new orchestration. In `strict`, PreToolUse rejects ordinary edits, native subagents, direct dispatch shortcuts and most shell commands. Offline checks use saved project preferences and installation defaults. Coverage depends on Codex events, trust and a working hook runtime. These checks cannot replace OS permissions. In manual mode, trust both hooks and start with “Use DSH”. New workflows, batches and MCP reruns require a single-use `manualGrant` scoped to the current directory. It expires after ten minutes or at the next prompt in the same session. Only a digest and expiry are saved locally. Keep grants out of worker messages. The server rejects direct task, spawn, dispatch and followup in manual and strict modes. Questions, plan-only requests and withdrawals should never start work. Use a separate imperative for execution if punctuation or mixed intent prevents activation. A confirmed rerun in the owner panel is a separate user action. Off blocks workflows, batches and reruns while keeping standalone MCP tools. Status and cancellation remain available. In auto mode without hooks, request orchestration explicitly. No personal skill is required. Use the [example](#一次完整的调用) with a project root and an array of tasks. Omit tasks to request a plan from a configured DSH planner. In caller mode this returns planning instructions.
 
 ### Running and reviewing tasks
 

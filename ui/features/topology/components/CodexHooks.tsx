@@ -60,7 +60,7 @@ export function CodexHooks() {
         style={ink(error || info?.issue ? '#e96363' : seen ? '#22bd87' : '#e8a342')}
       >
         <i />
-        {t('hookName')}
+        {t('hookName')}{stale && ' · ' + t('updateNeeded')}
         <Icon name="down" size={13} />
       </Button>
       {show && (
