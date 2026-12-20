@@ -45,10 +45,9 @@
 }
 [data-studio] .heading {
   white-space: normal;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: block;
+  border-radius: 0;
+  overflow: visible;
   text-align: left;
   font-size: 17px;
   line-height: 1.48;
@@ -66,10 +65,7 @@
 }
 .focus article p {
   color: var(--dim);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .focus article footer {
   margin-top: auto;
