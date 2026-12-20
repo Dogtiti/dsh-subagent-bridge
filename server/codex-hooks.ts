@@ -18,11 +18,10 @@ const marker = ' --dsh-bridge-hook-v1'
 // only after reviewing its online and offline policy behavior. Retire unsafe
 // revisions even if the protocol stays at v1. Never trust a self-reported ID.
 const v1Sources = new Set([
-  '0d61cc3ae8e87a76499995615a73a480cda8a82f51f39bd18b85b04d5cb1c55b', // 1.1.0
-  'b47da9693e8726751650b45212fff1978398e2a239dd52b5a27eafe7baad74fa', // 1.2.0-rc.1
+  '306fd0f9e7a6a509f94b312f3ad2dd3e5c7a7067dc28abfb9515a0101d15e517', // session-scoped manual activation
 ])
 const matcher =
-  '^(Bash|apply_patch|Edit|Write|spawn_agent|Agent|mcp__.+__dsh_(spawn|task|dispatch|batch|followup))$'
+  '^(Bash|apply_patch|Edit|Write|spawn_agent|Agent|mcp__.+__dsh_(spawn|task|dispatch|batch|followup|orchestrate))$'
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const writable = new Set()
 
@@ -145,6 +144,7 @@ type Entry = { event: string; g: HookGroup; path: string; hash: string }
 async function compatible(entries: Entry[], node: string, invocation: string) {
   if (entries.length !== events.length) return false
   const { path, hash } = entries[0]
+  const script = await regular(path)
   const command = node + ' ' + quote(path) + marker
   for (const event of events) {
     const entry = entries.find(item => item.event === event)
@@ -154,7 +154,6 @@ async function compatible(entries: Entry[], node: string, invocation: string) {
     const label = entry.g.hooks[0]?.statusMessage
     if (typeof label !== 'string' || !isDeepStrictEqual(entry.g, group(event, command, label))) return false
   }
-  const script = await regular(path)
   if (!script || digest(script) !== hash || !script.endsWith(invocation)) return false
   return v1Sources.has(digest(script.slice(0, -invocation.length)))
 }

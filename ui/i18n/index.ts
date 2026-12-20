@@ -354,8 +354,8 @@ export const messages: Record<string, [string, string]> = {
     'Disable orchestration in this scope. Shared hooks stay installed for other projects.',
   ],
   manualHelp: [
-    '只在你明确要求“用编排模式”时派发任务。',
-    'Delegate only when you explicitly request orchestration.',
+    '信任 Hook 后，以“用 DSH”开头触发编排。',
+    'With trusted hooks, start with “Use DSH”.',
   ],
   autoHelp: [
     '信任 Hook 后，开发、审查和文档任务自动交给 DSH。普通问答由 Codex 直接回答。',

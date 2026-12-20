@@ -1,10 +1,11 @@
 type Config = { endpointFile: string; workersFile: string; defaultMode?: string }
-type HookEvent = { hook_event_name: string; cwd?: string; tool_name?: string; tool_input?: { command?: string } }
+type HookEvent = { hook_event_name: string; cwd?: string; session_id?: string; prompt?: string; tool_name?: string; tool_input?: { command?: string; cwd?: string; manualGrant?: string } }
 type Policy = { mode: string; configured: boolean }
 
 // Copied as a standalone, content-addressed ES module. Keep dependencies built-in.
 // Never send the user's prompt, command, session, or transcript to the policy endpoint.
-import { readFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { request } from 'node:http'
 
@@ -97,6 +98,43 @@ function strictCheck(event: HookEvent, online: boolean) {
   }
 }
 
+// A request for agents, a mention of DSH, or a quoted instruction is not activation.
+function requested(prompt: string) {
+  const text = prompt.trim()
+  if (/[?？]|(?:不要(?:再)?(?:使用|用|调用|走|启用)?|不用|别用|禁用|取消|停止|关闭|不使用|不调用|不需要|无需|禁止|不走|不启用|不允许|不通过|不想用|不准|不再用)\s*(?:DSH|编排模式)|\b(?:no|not|never|without|stop|don't|disable)\b.*\bdsh\b/i.test(text)) return false
+  return /^(?:(?:我希望你|请你|请|帮我|麻烦你|现在)\s*){0,3}(?:(?:使用|用|启用|调用|通过|开启|走)\s*(?:DSH(?![\w-])|编排模式)|编排模式(?:$|[\s:：,，])|(?:please\s+)?(?:use|invoke|enable)\s+DSH\b)/i.test(text)
+}
+
+// Only a digest is stored locally. Bind a single launch to the session and
+// project. A new prompt revokes an unused grant even if the mode changed.
+const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+const grantPath = (config: Config, slot: string) => config.workersFile + '.manual-' + slot
+async function proof(cwd: string, grant: string) {
+  return hash(JSON.stringify([await realpath(cwd), grant]))
+}
+
+// Serialize consumers within the bridge. Unlink also excludes another process.
+const consuming = new Set<string>()
+export async function manualGrantValid(config: Config, cwd: string, grant: unknown, session?: string) {
+  if (typeof grant !== 'string' || !/^[a-f0-9]{64}\.[a-f0-9]{48}$/.test(grant) || !cwd) return false
+  const slot = grant.slice(0, 64)
+  if (session !== undefined && slot !== hash(session)) return false
+  const path = grantPath(config, slot)
+  if (consuming.has(path)) return false
+  if (session === undefined) consuming.add(path)
+  try {
+    const { expires, digest } = JSON.parse(await readFile(path, 'utf8'))
+    if (!(Date.now() < expires) || digest !== await proof(cwd, grant)) return false
+    // PreToolUse only checks. The bridge consumes before creating the workflow.
+    if (session === undefined) await unlink(path)
+    return true
+  } catch {
+    return false
+  } finally {
+    if (session === undefined) consuming.delete(path)
+  }
+}
+
 export async function runHook(config: Config, event: HookEvent) {
   const hook = event.hook_event_name
   if (!['UserPromptSubmit', 'PreToolUse'].includes(hook)) return {}
@@ -106,10 +144,36 @@ export async function runHook(config: Config, event: HookEvent) {
     policy = await probe(config, cwd, hook)
   } catch {}
   const mode = policy?.mode ?? (await offlineMode(config, cwd))
+  const session = event.session_id
+  const path = session && grantPath(config, hash(session))
+  if (hook === 'UserPromptSubmit' && path) {
+    try { await unlink(path) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
   if (mode === 'off') return {}
+  let manual = ''
+  if (mode === 'manual') {
+    if (hook === 'PreToolUse') {
+      const name = event.tool_name ?? ''
+      if (!/^mcp__.+__dsh_(?:spawn|task|dispatch|batch|followup|orchestrate)$/.test(name)) return {}
+      const input = event.tool_input
+      if (session && /__dsh_(?:orchestrate|batch)$/.test(name) &&
+          await manualGrantValid(config, input?.cwd || cwd, input?.manualGrant, session)) return {}
+      return { hookSpecificOutput: { hookEventName: hook, permissionDecision: 'deny',
+        permissionDecisionReason: 'Manual mode requires an explicit DSH request via dsh_orchestrate. Other tools are unaffected.' } }
+    }
+    if (!session || !path || !requested(event.prompt ?? '')) return {}
+    if (policy?.configured) {
+      const grant = hash(session) + '.' + randomBytes(24).toString('hex')
+      const data = { digest: await proof(cwd, grant), expires: Date.now() + 600000 }
+      await writeFile(path, JSON.stringify(data), { flag: 'wx', mode: 0o600 })
+      manual = 'For this request only, pass manualGrant=' + grant + ' to dsh_orchestrate using the current directory. Never include it in tasks.'
+    }
+  }
   if (hook === 'PreToolUse') return mode === 'strict' ? strictCheck(event, !!policy) : {}
   const rules: Record<string, string> = {
-    manual: 'Use DSH orchestration only when explicitly requested. Otherwise work normally.',
+    manual,
     auto: 'Automatically use DSH orchestration for actionable software development, debugging, tests, code review and project documentation requests, including implementation follow-ups. Respect an explicit opt-out. Do not require a trigger phrase.',
     strict:
       'DSH orchestration is required for all development tasks. No direct edits, builds, test execution or native delegation. Use simple read-only inspection commands for planning. Delegate verification commands through DSH and check the evidence.',
@@ -118,7 +182,7 @@ export async function runHook(config: Config, event: HookEvent) {
     'Codex DSH hook (' + mode + '). ' + rules[mode],
     'Answer ordinary questions and planning-only requests directly. Do not assume permission to implement. For ongoing work reuse the active workflowId and respect stop requests.',
     policy?.configured
-      ? 'For orchestration read dsh_policy for the absolute project root. Follow its planner and task types (coding, ui, documentation, review, research, complex). Use dsh_orchestrate and dsh_workflow. Verify results. Do not use native subagents or alternate CLIs. If the DSH tools are missing, report the connection issue.'
+      ? 'For orchestration read dsh_policy for the absolute project root. Follow its planner and task types (coding, ui, documentation, review, research, complex). Use dsh_orchestrate and dsh_workflow. Verify results. Only DSH workflow tasks must use DSH executors. Outside DSH, native delegation is unaffected. If the DSH tools are missing, report the connection issue.'
       : 'If orchestration applies, report the blocker before execution. ' +
         (policy
           ? 'In the DSH sidebar, open Collaboration → Team topology and choose a default execution model.'

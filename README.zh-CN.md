@@ -35,7 +35,7 @@
 
 插件界面实时跟随 DSH 的明暗主题和语言。中文环境使用简体中文，其他语言使用英文。切换语言会保留筛选条件和未保存的配置。
 
-信任 Hook 后，默认使用**自动**模式，直接说“给登录页加验证码，补测试”即可。未安装 Hook 时，可以明确要求“用编排模式”，或选择 MCP 提示词 `orchestrate`。两种方式都无需维护个人调度 Skill。
+信任 Hook 后，默认使用**自动**模式，直接说“给登录页加验证码，补测试”即可。**手动**模式需要信任两条 Hook，并以“用 DSH”或“编排模式：”开头。只说“用三个 subagent”不会启动 DSH。自动模式未安装 Hook 时，可以明确要求“用编排模式”，或选择 MCP 提示词 `orchestrate`。两种方式都无需维护个人调度 Skill。
 
 [查看分工、任务面板、批量编排、费用与 Git 隔离指南](ORCHESTRATION.md#中文)
 
@@ -202,7 +202,7 @@ await dsh_workflow({ workflowId, timeoutMs: 240000 })
 - **派发方向** Codex 和 Claude Code 仍可通过 MCP 使用 `dsh_dispatch` 向 DSH 派发任务。RC7 移除了反向调用本机 CLI 的 `codex_dispatch` 和 `claude_dispatch`。旧 CLI 配置会被忽略。手动复制过 `delegate-to-external-agent` 的用户可移除该 Skill。
 - **连接和历史任务** 保留原来的端口和端点文件即可复用 MCP 连接。`dsh_wait` 可以读取已保存的结果。无法确认由插件创建的旧会话不能续派，请新建 Worker。
 - **任务面板** 新安装默认启用。沿用旧配置时，若左侧栏和 **更多** 里都找不到 **协作空间**，请在插件的 `config` 中加入 `dashboard: true` 并重新加载插件。
-- **自动编排** 常规升级会保留兼容的 Codex Hook，包括 1.1.0 安装的两项 Hook。仅当「团队拓扑 → Codex Hook」显示「待更新」时，才需要核对配置。更新后请在 Codex 中重新审查变更的命令。
+- **自动编排** 常规升级会保留兼容的 Codex Hook，旧版限制原生子代理的 Hook 需要更新。仅当「团队拓扑 → Codex Hook」显示「待更新」时，才需要核对配置。更新后请在 Codex 中重新审查变更的命令。
 
 ## 配置
 

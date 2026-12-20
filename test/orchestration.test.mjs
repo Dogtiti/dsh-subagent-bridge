@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createApi, handleJsonRpc, loadWorkers } from '../lib/server/index.js'
+import { randomBytes } from 'node:crypto'
+import { createBridgeServer } from '../lib/server/index.js'
+import { runHook } from '../lib/server/codex-hook.js'
 import { resolveSettings } from '../lib/server/settings.js'
 import { onSessionEvent } from '../lib/server/tracking.js'
 import { dashboardRoute } from '../lib/server/dashboard.js'
@@ -252,6 +255,29 @@ test('pricing accounts for cache separately and daily limit survives restart', a
   assert.equal((await fresh.usage()).today, task.estimatedCost)
   assert.equal((await fresh.usage()).groups[0].cacheReadTokens, 5)
   await assert.rejects(h.api.task({ prompt: 'again' }), /Daily/)
+})
+
+test('one explicit manual request starts one simulated workflow and never saves its grant', async t => {
+  const h = await fixture(t)
+  await h.api.configure({ profile: { mode: 'manual', executor: 'p/a', planner: 'caller' } })
+  const token = randomBytes(24).toString('base64url')
+  const bridge = createBridgeServer({ port: 0, token, api: h.api })
+  await bridge.listen()
+  t.after(() => bridge.close())
+  const endpointFile = join(h.dir, 'endpoint.json')
+  await writeFile(endpointFile, JSON.stringify({ port: bridge.port, token }))
+  const hook = await runHook({ ...h.settings, endpointFile }, {
+    hook_event_name: 'UserPromptSubmit', session_id: 'a', prompt: '用 DSH 检查代码', cwd: h.dir,
+  })
+  const manualGrant = hook.hookSpecificOutput.additionalContext.match(/manualGrant=([a-f0-9.]+)/)[1]
+  const args = { cwd: h.dir, goal: 'check', tasks: [job('one')], manualGrant, timeoutMs: 5000 }
+  const attempts = await Promise.allSettled([h.api.orchestrate(args), h.api.orchestrate(args)])
+  assert.equal(attempts.filter(x => x.status === 'fulfilled').length, 1)
+  assert.match(attempts.find(x => x.status === 'rejected').reason.message, /explicit DSH/)
+  assert.equal(h.state.workflows.size, 1)
+  assert.ok(h.requests.length > 0)
+  assert.ok(!JSON.stringify(h.requests).includes(manualGrant))
+  assert.ok(!(await readFile(h.settings.workersFile, 'utf8')).includes(manualGrant))
 })
 
 test('caller orchestrates without native agents, reviews, revises with same worker, and explicitly accepts', async (t) => {

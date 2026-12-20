@@ -1,3 +1,4 @@
+import { manualGrantValid } from './codex-hook.js'
 import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
 import { workflowInstructions } from './policy.js'
@@ -9,6 +10,7 @@ import type { WorkerApi } from './api.js'
 
 type WaitOptions = { timeoutMs?: number; signal?: AbortSignal; waitFor?: string }
 type Submission = WaitOptions & {
+  manualGrant?: string
   goal?: string
   tasks?: TaskSpec[]
   cwd?: string
@@ -790,6 +792,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (!tasks && planner === 'caller')
         return { status: 'plan_required', instructions: ORCHESTRATOR, format: PLANNER, profile }
     }
+    if (!source && profile.mode === 'manual' && !(await manualGrantValid(settings, cwd ?? '', args.manualGrant)))
+      throw new Error('Manual mode requires an explicit DSH request and a fresh Codex hook grant.')
     const flow: Workflow = {
       id: randomUUID(),
       createdAt: Date.now(),

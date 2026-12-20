@@ -258,7 +258,7 @@ const tasks = { type: 'array', minItems: 1, maxItems: 24, items: schema({
   files: { ...strings, description: 'Owned project-relative paths, [] for read-only. Required in orchestration.' },
   acceptance: string, isolation,
 }, ['name', 'message']) }
-const batch = { tasks, cwd: string, goal: string, concurrency: number, retries: number, budget: { type: 'number', exclusiveMinimum: 0,
+const batch = { manualGrant: { ...string, description: 'Manual mode only. One-time value from the current explicit DSH request hook.' }, tasks, cwd: string, goal: string, concurrency: number, retries: number, budget: { type: 'number', exclusiveMinimum: 0,
     description: 'Total workflow spending limit, including planning, retries and review. Requires configured prices and serializes execution. The final model call may overrun.' },
   timeoutMs: number, workspace: bool, isolation, autoClose: bool, waitFor: { enum: ['all', 'any', 'first_success'], type: 'string' } }
 
@@ -274,8 +274,8 @@ add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removi
   ...target, action: { type: 'string', enum: ['summary', 'diff', 'apply', 'cleanup'] }, files: strings, confirm: bool,
 })
 add('dsh_batch', 'Run a dependency graph on DSH only. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
-add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration. No native subagents.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
-add('dsh_orchestrate', 'Use when the project policy or user requests orchestration. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
+add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
+add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent request alone does not select DSH. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
   ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
 add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID.', {
