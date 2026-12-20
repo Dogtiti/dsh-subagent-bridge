@@ -224,7 +224,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
 - **Task panel.** New installations enable the panel by default. If **Collaboration** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
-- **Automatic orchestration.** Install or update the optional Codex hooks in the task panel, then review and trust the commands in Codex. Upgrading the plugin alone leaves Codex settings unchanged.
+- **Automatic orchestration.** Routine upgrades keep compatible Codex hooks, including those installed by 1.1.0. If **Team topology → Codex Hook** shows **Update needed**, check the configuration before updating and review the changed commands in Codex.
 
 ## Configuration
 
