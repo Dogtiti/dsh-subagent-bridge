@@ -23,6 +23,7 @@ function apply(agents: Agent[], event: Event, batch?: boolean) {
     for (const i of revisionImpact(agents, event.task ?? '', batch)) {
       const a = agents[i]
       a.status = review(a) ? 'pending' : 'queued'
+      if (review(a)) a.model = undefined
       a.checks = undefined
       a.attempt = undefined
     }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { collaboration } from '../lib/server/collaboration.js'
 import { dashboardRoute } from '../lib/server/dashboard.js'
 import { labelClearance } from '../ui/graphics/orbit.ts'
+import { position } from '../ui/features/collaboration/replay.ts'
 
 test('file tags fade before overlapping the caller ring or the caption below it', () => {
   const caller = { x: 100, y: 100, r: 30, bottom: 210, textWidth: 150 }
@@ -47,7 +48,8 @@ test('retained attempts, control turns and caller decisions stay chronological a
   const state = fixture()
   const { space } = collaboration(state)
   assert.deepEqual(space.events.map(e => e.at), [1, 2, 3, 4, 5, 6, 7, 9, 10, 11])
-  assert.deepEqual(space.agents.map(a => a.model), ['beta', 'gamma'])
+  assert.deepEqual(space.agents.map(a => a.model), ['beta', undefined])
+  assert.equal(space.events[4].model, 'gamma')
   assert.equal(space.events[1].model, 'alpha')
   assert.equal(space.events[5].kind, 'suggest')
   assert.equal(space.delivery.observed.some(o => o.agent === 'independent'), false, 'previous revision is not current evidence')
@@ -57,6 +59,48 @@ test('retained attempts, control turns and caller decisions stay chronological a
   assert.equal(space.events[6].task, 'edit')
   assert.deepEqual(space.events[8].checks, [{ runner: 'node --test', status: 'passed', passed: 5, total: 6 }])
   assert.doesNotMatch(JSON.stringify(space), /private|workerId|operationId|sessionId|logs|feedback|command/)
+})
+
+test('superseded reviews retain their receipts in replay only until the new review runs', () => {
+  for (const role of ['independent', 'review']) {
+    const state = fixture()
+    const { flow, operations } = state
+    flow.status = 'running'
+    flow.stage = 'execute'
+    flow.reviews.pop()
+    flow.reviews[0].role = role
+    const previous = operations.get('review')
+    const worker = 'run_flow_bridge_' + role
+    previous.taskName = worker + '_0'
+    previous.usage = { totalTokens: 42 }
+    previous.activities = [{ kind: 'test', seq: 1 }]
+    const { space } = collaboration(state)
+    const live = space.agents[1]
+    assert.deepEqual(live, { key: 'role:' + role, role, status: 'pending' })
+    const before = position(space, 4)[1]
+    assert.equal(before.status, 'completed')
+    assert.equal(before.attempt.tokens, 42)
+    assert.equal(before.attempt.durationMs, 1)
+    assert.equal(before.checks[0].passed, 5)
+    const revised = position(space, 6)[1]
+    assert.equal(revised.status, live.status)
+    assert.equal(revised.attempt, undefined)
+    assert.equal(revised.model, undefined)
+    assert.equal(space.delivery.report, undefined)
+
+    // Restored operations can be enumerated in a different order.
+    operations.delete('review')
+    operations.set('fresh', {
+      ...previous, operationId: 'fresh', taskName: worker + '_1', model: { model: 'delta' },
+      startedAt: 12, endedAt: 15, usage: { totalTokens: 13 },
+    })
+    operations.set('review', previous)
+    const current = collaboration(state).space.agents[1]
+    assert.equal(current.status, 'completed')
+    assert.equal(current.model, 'delta')
+    assert.equal(current.attempt.tokens, 13)
+    assert.equal(current.attempt.durationMs, 3)
+  }
 })
 
 test('current waiting agent uses coarse activity, not command or tool arguments', () => {
