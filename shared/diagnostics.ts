@@ -23,6 +23,8 @@ export const descriptions = {
   workersStopping: 'Wait for all cancelled workers to stop before rerunning',
   cancelledWorkflow: 'Cancelled work cannot resume or be revised. Use rerun with confirm:true for a new workflow.',
   disabled: 'Orchestration is disabled for this project',
+  manualGrant: 'Manual mode requires an explicit DSH request and a fresh grant. Update and trust both Codex hooks, then start with “Use DSH”.',
+  directDispatch: 'Direct dispatch is unavailable in {0} mode. Use dsh_orchestrate according to project policy.',
   unknownWorker: 'Unknown operation or worker',
   cannotResume: 'Only paused or blocked runs may resume',
   reviewFormat: 'The review receipt has no single valid verdict. Inspect the original response.',

@@ -26,6 +26,7 @@ type Submission = WaitOptions & {
   autoClose?: boolean
 }
 type WorkflowRequest = WaitOptions & {
+  manualGrant?: string
   action?: string
   workflowId?: string
   operationId?: string
@@ -775,7 +776,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     return summary(flow, state)
   }
 
-  async function submit(args: Submission, orchestrated: boolean, source?: Workflow) {
+  async function submit(args: Submission, orchestrated: boolean, source?: Workflow, studio = false) {
     const { tasks, goal } = args
     checkBudget(state, settings, args.budget)
     const cwd = args.cwd && isAbsolute(args.cwd) ? resolve(args.cwd) : args.cwd
@@ -785,15 +786,18 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     if (args.isolation && args.isolation !== 'worktree') throw new Error('Unsupported isolation')
     if (args.waitFor && !['all', 'any', 'first_success'].includes(args.waitFor))
       throw new Error('Unsupported wait mode')
+    if (profile.mode === 'off') throw new BridgeError('disabled')
     if (orchestrated) {
-      if (profile.mode === 'off') throw new BridgeError('disabled')
       requireString(goal, 'goal')
       if (!isAbsolute(cwd ?? '')) throw new Error('Supply an absolute project directory')
       if (!tasks && planner === 'caller')
         return { status: 'plan_required', instructions: ORCHESTRATOR, format: PLANNER, profile }
     }
-    if (!source && profile.mode === 'manual' && !(await manualGrantValid(settings, cwd ?? '', args.manualGrant)))
-      throw new Error('Manual mode requires an explicit DSH request and a fresh Codex hook grant.')
+    // A confirmed rerun from the owner panel is an explicit user action.
+    // MCP arguments cannot select this path, even with confirm:true.
+    const confirmed = source && studio
+    if (!confirmed && profile.mode === 'manual' && !(await manualGrantValid(settings, cwd ?? '', args.manualGrant)))
+      throw new BridgeError('manualGrant')
     const flow: Workflow = {
       id: randomUUID(),
       createdAt: Date.now(),
@@ -824,10 +828,12 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       for (const job of flow.tasks) job.type ??= 'coding'
     }
     checkCapacity(flow)
+    const mode = preferences(state, settings, cwd).mode
+    if (mode === 'off') throw new BridgeError('disabled')
+    if (mode === 'manual' && profile.mode !== mode && !confirmed) throw new BridgeError('manualGrant')
     if (source) {
       // Recheck after canonicalRoot yields. Two confirmations may race.
       if (source.rerunId) return wait(state.workflows.get(source.rerunId), args)
-      if (preferences(state, settings, cwd).mode === 'off') throw new BridgeError('disabled')
       if (state.workflows.get(source.id) !== source || !canRerun(source, state))
         throw new BridgeError('workersStopping')
       flow.rerunOf = source.id
@@ -865,7 +871,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     },
     batch: (args: Submission) => submit(args, false),
     orchestrate: (args: Submission) => submit(args, true),
-    async workflow(args: WorkflowRequest) {
+    async workflow(args: WorkflowRequest, studio = false) {
       if (!args.workflowId && args.action && args.action !== 'status') throw new Error('workflowId required')
       await reconcileAll()
       if (!args.workflowId)
@@ -894,12 +900,13 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         // Only replay the original specification. tasksFor strips receipts,
         // sessions, corrections, worktrees and other attempt-specific state.
         return submit({
+          manualGrant: args.manualGrant,
           goal: flow.goal, cwd: flow.cwd, planner: flow.planner, tasks: flow.tasks.length ? flow.tasks : undefined,
           concurrency: flow.concurrency, retries: flow.retries, maxRevisions: flow.maxRevisions,
           independentReview: flow.independentReview, compactTools: flow.compactTools, budget: flow.budget,
           autoClose: flow.autoClose, isolation: flow.isolation, workspace: flow.workspace,
           timeoutMs: args.timeoutMs ?? 0, signal: args.signal, waitFor: args.waitFor,
-        }, flow.orchestrated, flow)
+        }, flow.orchestrated, flow, studio)
       }
       if (stopped(flow) && ['revise', 'resume'].includes(action))
         throw new BridgeError('cancelledWorkflow')

@@ -4,7 +4,7 @@ import type { State, Settings, Operation, Outcome, Worker, RouteOptions, Model, 
 import type { Host } from './host.js'
 import { codexHooks } from './codex-hooks.js'
 import { management } from './management.js'
-import { checkBudget, estimate, fallbackFor, prepareRoute, routeModel } from './routing.js'
+import { checkBudget, estimate, fallbackFor, preferences, prepareRoute, routeModel } from './routing.js'
 import { nextActivity, outcome, refresh } from './tracking.js'
 import { createTree, inspectTree } from './worktrees.js'
 import { workflows } from './workflows.js'
@@ -103,6 +103,17 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
   state.onPersistenceError ??= (message) => {
     if (ctx.logger?.warn !== undefined) ctx.logger.warn(message)
     else console.warn(message)
+  }
+  // The public MCP methods cannot supply workflowId. Only the workflow engine
+  // passes it to its own workers after admission. Reads and cancellation stay open.
+  function checkDirect(root?: string) {
+    const { mode } = preferences(state, settings, root)
+    if (mode === 'manual' || mode === 'strict') throw new BridgeError('directDispatch', mode)
+  }
+  function checkSession(sessionId: string, cwd?: string) {
+    const root = resolveWorker(state, sessionId)?.record?.root
+    checkDirect(root || cwd)
+    if (root && cwd && root !== cwd) checkDirect(cwd)
   }
   const controller = () => ctx.get('sessionController')
   const sessions = () => ctx.get('sessions')
@@ -328,6 +339,10 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       state.reserved ??= new Map()
       if (state.workers.has(taskName) || state.reserved.has(taskName)) throw new Error(`task_name ${JSON.stringify(taskName)} is already in use`)
       const root = typeof cwd === 'string' && cwd !== '' ? cwd : forkTurns === 'all' ? `fork:${String(from)}` : '(default)'
+      if (!workflowId) {
+        if (forkTurns === 'all' && from) checkSession(from, cwd)
+        else checkDirect(cwd)
+      }
       if (isolation === 'worktree' && forkTurns === 'all') throw new Error('Fork and worktree isolation cannot be combined')
       let tree, sessionId, admissionAttempted, release
       state.reserved.set(taskName, root)
@@ -395,6 +410,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
+      if (!workflowId) checkDirect(target.record?.root)
       protectWorkflow(target.record, workflowId)
       const release = claimDispatch(target.sessionId)
       const existing = target.record
@@ -460,6 +476,8 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
 
     async task({ prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }: TaskRequest): Promise<TaskResult> {
       checkBudget(state, settings, budget)
+      if (sessionId) checkSession(sessionId, cwd)
+      else checkDirect(cwd)
       if (isolation === 'worktree' && sessionId) throw new Error('Isolation requires a new session')
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
@@ -699,6 +717,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       checkBudget(state, settings)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
+      checkSession(sessionId)
       protectWorkflow(resolveWorker(state, sessionId)?.record)
       const release = claimDispatch(sessionId)
       try {

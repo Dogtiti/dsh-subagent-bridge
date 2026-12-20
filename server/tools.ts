@@ -11,7 +11,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'dsh_task',
     description:
-      'Delegate one self-contained task to DeepSeek Harness and wait for the finished answer, exactly like spawning a subagent: the bridge opens a fresh DSH session in `cwd`, delivers the task, blocks up to 240 seconds, and returns the answer. A result with status "timeout" and running:true means the worker is STILL WORKING: keep the turn open and call only dsh_wait with the original session id (never redispatch) until it is no longer running. Never pass a timeout above 240 seconds — the MCP client aborts tool calls after 300. The prompt is delivered verbatim as an ordinary user message in that session, so write it as a work order for a colleague: do not mention your own tools, skills, or role framing — the worker has no such skill and will only waste a turn looking for it.',
+      'Run a standalone DSH subagent only on explicit DSH requests in auto or off mode. Generic subagent requests do not select this tool. Wait for the finished answer: the bridge opens a fresh DSH session in `cwd`, delivers the task, blocks up to 240 seconds, and returns the answer. A result with status "timeout" and running:true means the worker is STILL WORKING: keep the turn open and call only dsh_wait with the original session id (never redispatch) until it is no longer running. Never pass a timeout above 240 seconds — the MCP client aborts tool calls after 300. The prompt is delivered verbatim as an ordinary user message in that session, so write it as a work order for a colleague: do not mention your own tools, skills, or role framing — the worker has no such skill and will only waste a turn looking for it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -273,12 +273,12 @@ add('dsh_usage', 'Aggregate retained usage by project, type and model. Day is UT
 add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removing a clean tree requires explicit user authorization and confirm:true. No commit.', {
   ...target, action: { type: 'string', enum: ['summary', 'diff', 'apply', 'cleanup'] }, files: strings, confirm: bool,
 })
-add('dsh_batch', 'Run a dependency graph on DSH only. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
+add('dsh_batch', 'Run a dependency graph on DSH. Off blocks new batches. Manual requires a hook grant. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
 add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
 add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent request alone does not select DSH. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
   ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
-add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID.', {
-  workflowId: string, operationId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
+add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
+  manualGrant: batch.manualGrant, workflowId: string, operationId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
   action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse'] },
 })

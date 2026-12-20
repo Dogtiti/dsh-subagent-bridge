@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { link, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { link, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { createApi, createBridgeServer, handleJsonRpc, loadWorkers } from '../lib/server/index.js'
 import { resolveSettings } from '../lib/server/settings.js'
@@ -105,6 +105,8 @@ test('Codex user configuration merges, backs up, repairs and removes only its ow
 
 test('legacy manual instructions require explicit upgrade and a backup', async t => {
   const h = await fixture(t)
+  await h.profile('manual')
+  const registry = await readFile(h.settings.workersFile, 'utf8')
   const { path, script, folder } = await install110(h.home, h.settings)
   const raw = await readFile(h.file, 'utf8')
   assert.equal((await h.manage('status')).needsUpdate, true)
@@ -115,6 +117,8 @@ test('legacy manual instructions require explicit upgrade and a backup', async t
   assert.equal((await h.manage('install')).changed, undefined)
   const backup = (await readdir(h.home)).find(f => f.endsWith('.bak'))
   assert.equal(await readFile(join(h.home, backup), 'utf8'), raw)
+  assert.equal(await readFile(h.settings.workersFile, 'utf8'), registry)
+  assert.equal(h.api.policy().profile.mode, 'manual')
   assert.equal((await readdir(folder)).length, 1)
   await h.manage('remove')
   assert.deepEqual((await h.read()).hooks, {})
@@ -300,8 +304,14 @@ async function exerciseHooks(t, version) {
     assert.ok(matcher.test('mcp__dsh_bridge__dsh_orchestrate'))
     const dispatch = { ...tool, session_id: user.session_id, tool_name: 'mcp__dsh_bridge__dsh_orchestrate' }
     const args = { goal: 'check', cwd: h.home, tasks: [] }
-    for (const prompt of ['我希望你用三个subagent来review目前整体的sdk代码', '用 Codex 自带的三个 subagent，不要用 DSH', '你为什么调用了dsh？', 'Use DSH? No', '用 DSH 审查，不要用 DSH']) {
-      assert.deepEqual(await run({ ...user, prompt }), {})
+    for (const prompt of [
+      '我希望你用三个subagent来review目前整体的sdk代码', '用 Codex 自带的三个 subagent，不要用 DSH',
+      '你为什么调用了dsh？', 'Use DSH? No', '用 DSH 审查，不要用 DSH', '用 DSH 审查代码，先不要执行，只给方案',
+      '用 DSH 审查代码，算了，改用原生代理', '用 DSH 和用原生代理有什么区别', '编排模式：只给计划',
+      '用 DSH 审查代码，先不要执行', 'Use DSH to review. Plan only.', 'Use DSH to test, use native agents instead',
+      'Use DSH to review, do not execute', '用 DSH', '“用 DSH 检查代码”是示例',
+    ]) {
+      assert.deepEqual(await run({ ...user, prompt }), {}, prompt)
     }
     for (const tool_name of ['spawn_agent', 'Agent', 'Bash', 'mcp__dsh_bridge__dsh_cancel', 'mcp__dsh_bridge__dsh_workflow'])
       assert.deepEqual(await run({ ...tool, tool_name }), {})
@@ -325,6 +335,16 @@ async function exerciseHooks(t, version) {
   }
   await h.profile('off', h.home)
   assert.deepEqual(await run(user), {})
+  if (version === 'current') {
+    assert.ok(matcher.test('mcp__dsh_bridge__dsh_workflow'))
+    for (const name of ['batch', 'orchestrate', 'workflow']) {
+      const event = { ...tool, tool_name: 'mcp__dsh_bridge__dsh_' + name, tool_input: { action: 'rerun' } }
+      assert.equal((await run(event)).hookSpecificOutput.permissionDecision, 'deny')
+    }
+    for (const action of ['cancel', 'status', 'accept', 'reparse'])
+      assert.deepEqual(await run({ ...tool, tool_name: 'mcp__dsh_bridge__dsh_workflow', tool_input: { action } }), {})
+    assert.deepEqual(await run({ ...tool, tool_name: 'spawn_agent' }), {})
+  }
   await assert.rejects(h.api.orchestrate({ cwd: h.home, goal: 'go' }), /disabled/)
   await h.profile('strict', h.home)
   assert.match((await run({ ...user, cwd: join(h.home, 'src') })).hookSpecificOutput.additionalContext, /required/)
@@ -369,6 +389,27 @@ test('strict offline policy guards supported shortcuts while allowing inspection
   assert.equal(fresh.policy().profile.mode, 'strict')
   await assert.rejects(h.profile('invalid'), /Invalid orchestration mode/)
   await assert.rejects(h.manage('execute'), { diagnostic: { code: 'hookAction' } })
+})
+
+test('pre-upgrade and expired grants cannot start work, even if the old helper was trusted', async t => {
+  const h = await fixture(t)
+  await h.profile('manual')
+  const cwd = await realpath(h.home)
+  const hash = value => createHash('sha256').update(value).digest('hex')
+  const slot = hash(user.session_id)
+  const manualGrant = slot + '.' + randomBytes(24).toString('hex')
+  const path = h.settings.workersFile + '.manual-' + slot
+  for (const [proof, expires] of [
+    [[cwd, manualGrant], Date.now() + 600000],
+    [['manual-v2', cwd, manualGrant], Date.now() - 1],
+  ]) {
+    await writeFile(path, JSON.stringify({ digest: hash(JSON.stringify(proof)), expires }))
+    await assert.rejects(h.api.batch({ cwd, manualGrant, tasks: [] }), /explicit DSH/)
+    const event = { ...tool, cwd, session_id: user.session_id, tool_name: 'mcp__dsh_bridge__dsh_workflow',
+      tool_input: { action: 'rerun', manualGrant } }
+    assert.equal((await runHook(h.settings, event)).hookSpecificOutput.permissionDecision, 'deny')
+  }
+  assert.equal(h.state.workflows.size, 0)
 })
 
 test('nested routing overrides inherit strict policy both online and offline', async (t) => {

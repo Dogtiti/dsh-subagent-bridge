@@ -108,7 +108,7 @@ test('lists the bridge tools', async () => {
     'dsh_batch', 'dsh_policy', 'dsh_orchestrate', 'dsh_workflow',
   ])
   assert.deepEqual(reply.result.tools[0].inputSchema.required, ['prompt'])
-  assert.match(reply.result.tools[0].description, /subagent/)
+  assert.match(reply.result.tools[0].description, /Generic subagent requests do not select this tool/)
   const workflow = reply.result.tools.find(tool => tool.name === 'dsh_workflow').inputSchema.properties
   assert.ok(workflow.action.enum.includes('rerun'))
   assert.equal(workflow.confirm.type, 'boolean')

@@ -183,10 +183,6 @@ export const messages: Record<string, [string, string]> = {
     '在本机 Codex 用户目录的 hooks.json 中添加 UserPromptSubmit 和 PreToolUse，保留已有配置并备份原文件。脚本只向本机桥发送工作目录与事件名称，不发送对话或命令。移除只会撤销本插件的 Hook。',
     'Setup backs up hooks.json in your local Codex home directory and adds UserPromptSubmit and PreToolUse without replacing other hooks. The helper sends only the working directory and event name to the local bridge. Removing the hooks leaves other entries intact.',
   ],
-  hookSetup: [
-    '请先连接 DSH 的 MCP 服务。首次配置或更新后，在 Codex 设置 → Hooks 中检查并信任这两项，或在 CLI 中打开 /hooks。若未收到调用，请检查连接与信任状态并新建会话。',
-    'Connect Codex to the DSH MCP server first. After setup or an update, review and trust both hooks in Codex Settings → Hooks or run /hooks in the CLI. If no calls arrive, check the connection and trust settings, then start a new conversation.',
-  ],
   scope: ['应用范围', 'Scope'],
   load: ['读取配置', 'Load settings'],
   mode: ['编排模式', 'Orchestration mode'],
@@ -350,8 +346,8 @@ export const messages: Record<string, [string, string]> = {
   round_robin: ['顺序轮转', 'Round robin'],
   random: ['随机分配', 'Random'],
   offHelp: [
-    '停用当前范围的编排。不会移除其他项目共用的 Hook。',
-    'Disable orchestration in this scope. Shared hooks stay installed for other projects.',
+    '拒绝新编排、批量和重跑。保留独立工具和现有任务。',
+    'Block new workflows, batches and reruns. Keep standalone tools and existing runs.',
   ],
   manualHelp: [
     '信任 Hook 后，以“用 DSH”开头触发编排。',
@@ -420,6 +416,8 @@ export const translations = {
   workersStopping: '请等待所有执行者确认停止后再重新执行。',
   cancelledWorkflow: '已取消的任务不能恢复或返工。请确认后重新执行。',
   disabled: '该项目已关闭编排。',
+  manualGrant: '手动模式需要本次授权。请更新并信任两项 Codex Hook，再以“用 DSH”开头发起任务。',
+  directDispatch: '{0} 模式不支持直接派发，请按项目策略使用 dsh_orchestrate。',
   unknownWorker: '找不到这次操作或执行者。',
   cannotResume: '仅能恢复暂停或阻塞的任务。',
   budgetReached: '已达到编排预算。',
