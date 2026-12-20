@@ -5,9 +5,9 @@
   word-break: break-word;
 }
 [data-studio] dialog .md {
-  color: var(--dim);
+  color: var(--text);
   font-size: 13px;
-  line-height: 1.75;
+  line-height: 1.8;
 }
 [data-studio] .md > :first-child {
   margin-top: 0;
@@ -16,7 +16,7 @@
   margin-bottom: 0;
 }
 [data-studio] .md p {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   color: inherit;
   line-height: inherit;
 }
@@ -43,7 +43,7 @@
   font-weight: 600;
 }
 [data-studio] .md code {
-  padding: 1px 5px;
+  padding: 0 4px;
   border-radius: 5px;
   background: var(--soft);
   color: var(--text);
@@ -70,6 +70,8 @@
   white-space: inherit;
   tab-size: 2;
 }
-[data-studio][data-theme='dark'] .md code {
-  color: var(--text);
+[data-studio] dialog .md :not(pre) > code {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
 }

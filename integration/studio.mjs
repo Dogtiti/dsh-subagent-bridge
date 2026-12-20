@@ -377,6 +377,35 @@ try {
     await escape()
     await dialog.waitFor({ state: 'hidden' })
   }
+  // A single-line review should remain readable without changing the evidence.
+  const feedback = [
+    '文件：weekly.mjs（第 23-24 行）及 weekly.test.mjs（第 15-32、98-100 行）。',
+    '展示字符串被解析后再与阈值比较（`Number.parseFloat(rate) >= WEEKLY_TARGET_PERCENT`），导致临界值判断错误。',
+    '已观察到的情况：395 completed / 99 failed = 79.9595%，展示为 80.0%，但 metTarget 为 true；',
+    '794/199 和 795/199 也在原始值低于目标时返回 true。',
+    '修正方案：使用原始计数计算达标情况，保留现有展示格式。',
+    '另请注意：已验证 `node --check weekly.mjs` 以及 `node --test rate.test.mjs weekly.test.mjs`。',
+  ].join('')
+  await page.evaluate((feedback) => {
+    window.fixture.detail = { status: 'awaiting_review', review: { verdict: 'revise', feedback } }
+  }, feedback)
+  await locate('article button').first().click()
+  const review = dialog.locator('[data-result="review"] [data-markdown]')
+  await review.locator('code').first().waitFor()
+  assert.equal(await review.textContent(), feedback.replaceAll('`', ''))
+  assert.ok(await review.locator('p').count() >= 5)
+  for (const [width, dark] of [[1232, false], [420, true]]) {
+    await page.setViewportSize({ width, height: 880 })
+    await appearance('zh', dark)
+    assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    assert.ok(await review.locator('code').evaluateAll(nodes => nodes.every(el => el.getClientRects().length === 1)))
+    await review.evaluate(el => el.parentElement.scrollIntoView({ block: 'start' }))
+    await shot('review-' + (dark ? 'dark' : 'light'))
+  }
+  await escape()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 996, height: 760 })
+  await appearance('zh', false)
   await page.evaluate(() => {
     window.fixture.detail = { status: 'blocked', issue: 'Invalid JSON', reparseOperationId: 'review-1' }
   })

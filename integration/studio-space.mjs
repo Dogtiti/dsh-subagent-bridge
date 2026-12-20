@@ -245,15 +245,22 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   assert.equal(await locate('[data-member]').count(), 0)
   const pulse = locate('[data-stream] button[data-busy]')
   assert.equal(await pulse.count(), 4)
-  assert.ok(await pulse.evaluateAll((nodes) => nodes.every((node, i) => {
-    const band = node.parentElement.parentElement.getBoundingClientRect()
-    const box = node.getBoundingClientRect()
-    return band.height <= 128 && box.top >= band.top && box.bottom <= band.bottom &&
-      nodes.slice(0, i).every((previous) => {
-        const other = previous.getBoundingClientRect()
-        return other.right <= box.left || other.left >= box.right || other.bottom <= box.top
+  const checkPulse = async (maxHeight) => {
+    assert.ok(await pulse.evaluateAll((nodes, limit) => {
+      const band = nodes[0].parentElement.parentElement
+      const bounds = band.getBoundingClientRect()
+      if (band.scrollHeight > band.clientHeight || bounds.height > limit) return false
+      return nodes.every((node, i) => {
+        const box = node.getBoundingClientRect()
+        return box.top >= bounds.top && box.bottom <= bounds.bottom &&
+          nodes.slice(0, i).every((previous) => {
+            const other = previous.getBoundingClientRect()
+            return other.right <= box.left || other.left >= box.right || other.bottom <= box.top
+          })
       })
-  })))
+    }, maxHeight))
+  }
+  await checkPulse(128)
   await shot('01-stream-dark')
   await appearance('zh', false)
   await shot('01-stream-light')
@@ -452,8 +459,44 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   })
   await nav('space')
   await delivery.getByText('batch-check').waitFor()
+  const picker = locate('[data-stage] [data-picker]')
+  assert.match(await picker.textContent(), /^批量任务/)
   await delivery.getByText('node --test').waitFor()
   assert.equal(await delivery.locator('[data-markdown], button, details').count(), 0)
+  await nav('usage')
+  // Three peers at the same dependency depth used to clip the last node.
+  f.workflows.set('parallel', {
+    ...f.flow,
+    id: 'parallel',
+    goal: 'SDK 并行只读审查',
+    status: 'running',
+    stage: 'execute',
+    reviews: [],
+    control: undefined,
+    tasks: ['identity', 'commerce', 'platform'].map(name => ({ name, type: 'review', status: 'running' })),
+  })
+  await nav('space')
+  const platform = pulse.filter({ hasText: 'platform' })
+  await platform.waitFor()
+  assert.match(await picker.textContent(), /^编排任务 · SDK 并行只读审查/)
+  await picker.click()
+  await shot('07-workflow-picker')
+  await page.keyboard.press('Escape')
+  const identity = locate('[data-agent="task:identity"]')
+  assert.equal(await identity.getByText('0', { exact: true }).count(), 0)
+  assert.equal(await identity.getByText('方案验收', { exact: true }).count(), 1)
+  assert.equal(await pulse.count(), 4)
+  for (const width of [996, 420]) {
+    await page.setViewportSize({ width, height: 760 })
+    await appearance('zh', width === 420)
+    await checkPulse(184)
+    await shot('07-parallel-' + width)
+  }
+  await platform.click()
+  await locate('[data-inspect] [data-agent="task:platform"]').waitFor()
+  assert.match(await picker.textContent(), /^编排任务 · SDK 并行只读审查/)
+  await page.setViewportSize({ width: 1232, height: 860 })
+  await appearance('zh', false)
   await nav('usage')
   // A separate large roster exercises the fold without changing the screenshots.
   const tasks = Array.from({ length: 8 }, (_, i) => ({

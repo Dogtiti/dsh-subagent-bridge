@@ -9,14 +9,14 @@ declare const require: ((id: string) => any) | undefined
 const PRIMITIVES = '@deepseek-ai/dsh-client-ui-primitives/client'
 function host(): ComponentType<Record<string, unknown>> | null {
   try {
-    const part = typeof require === 'function' ? require(PRIMITIVES)?.MarkdownText : undefined
-    return part ? (part as ComponentType<Record<string, unknown>>) : null
+    return require?.(PRIMITIVES)?.MarkdownText ?? null
   } catch {
     return null
   }
 }
 
-type Block = { kind: 'p'; lines: string[] } | { kind: 'ul' | 'ol'; items: string[] } | { kind: 'code'; lines: string[] }
+type Block =
+  { kind: 'p'; lines: string[] } | { kind: 'ul' | 'ol'; items: string[] } | { kind: 'code'; lines: string[] }
 const fence = /^\s*```/
 const bullet = /^\s*[-*+]\s+(.*)$/
 const numbered = /^\s*\d+[.)]\s+(.*)$/
@@ -29,7 +29,7 @@ const image = /!\[/
 function blocks(text: string): Block[] {
   const out: Block[] = []
   let code = false,
-    list: Block & { kind: 'ul' | 'ol' } | undefined
+    list: (Block & { kind: 'ul' | 'ol' }) | undefined
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
     if (fence.test(line)) {
       code = !code
@@ -72,66 +72,68 @@ function blocks(text: string): Block[] {
 function inline(text: string): ReactNode[] {
   const nodes: ReactNode[] = []
   const pattern = /(\*\*(?=\S)[\s\S]*?\S\*\*|__(?=\S)[\s\S]*?\S__)|`([^`]+)`|\[([^\]\n]+)\]\(([^)\s]*)\)/g
-  let index = 0,
-    key = 0
+  let index = 0
   for (const match of text.matchAll(pattern)) {
-    const at = match.index ?? 0
+    const at = match.index
     if (at > index) nodes.push(text.slice(index, at))
     if (match[1]) {
-      nodes.push(<strong key={key++}>{inline(match[1].slice(2, -2))}</strong>)
+      nodes.push(<strong key={at}>{inline(match[1].slice(2, -2))}</strong>)
     } else if (match[2] !== undefined) {
-      nodes.push(<code key={key++}>{match[2]}</code>)
+      nodes.push(<code key={at}>{match[2]}</code>)
     } else if (match[4]) {
       nodes.push(
-        <span key={key++} title={match[4]}>
+        <span key={at} title={match[4]}>
           {match[3]}
         </span>,
       )
     } else nodes.push(match[3])
     index = at + match[0].length
   }
-  if (index < text.length) nodes.push(text.slice(index))
+  nodes.push(text.slice(index))
   return nodes
 }
 
-function Flow({ text }: { text: string }) {
+function flow(text: string) {
   const list = blocks(text)
-  return list.length ? (
-    <>
-      {list.map((block, i) =>
-        block.kind === 'code' ? (
-          <pre key={i}>
-            <code>{block.lines.join('\n')}</code>
-          </pre>
-        ) : block.kind === 'p' ? (
-          <p key={i}>{inline(block.lines.join('\n'))}</p>
-        ) : block.kind === 'ul' ? (
-          <ul key={i}>
-            {block.items.map((item, j) => (
-              <li key={j}>{inline(item)}</li>
-            ))}
-          </ul>
-        ) : (
-          <ol key={i}>
-            {block.items.map((item, j) => (
-              <li key={j}>{inline(item)}</li>
-            ))}
-          </ol>
-        ),
-      )}
-    </>
-  ) : (
-    <p>{text}</p>
-  )
+  if (!list.length) return <p>{text}</p>
+  return list.map((block, i) => {
+    if (block.kind === 'code')
+      return (
+        <pre key={i}>
+          <code>{block.lines.join('\n')}</code>
+        </pre>
+      )
+    if (block.kind === 'p') return <p key={i}>{inline(block.lines.join('\n'))}</p>
+    const List = block.kind
+    return (
+      <List key={i}>
+        {block.items.map((item, j) => (
+          <li key={j}>{inline(item)}</li>
+        ))}
+      </List>
+    )
+  })
+}
+
+// Some review receipts contain a whole report on one line. Preserve inline
+// code and emphasize only labels already present in the reviewer's prose.
+function paragraphs(text: string) {
+  return text
+    .replace(/`[^`]*`|[。！？；]|[.!?;](?=\s+[A-Z])/g, (part) => (part.length === 1 ? part + '\n' : part))
+    .split('\n')
+    .filter(Boolean)
+    .map((line, i) => <p key={i}>{inline(line.replace(/^(\s*)(\p{L}[\p{L} ]{1,18}[:：])/u, '$1**$2**'))}</p>)
 }
 
 /** Untrusted task output for the drawer. Unsafe shapes never reach the host renderer. */
-export function Markdown({ text }: { text: string }) {
-  const Renderer = typeof text === 'string' && text.trim() && !image.test(text) ? host() : null
+export function Markdown({ text, review }: { text: string; review?: boolean }) {
+  const prose =
+    review && text.length > 160 && !/[\r\n\[]|\*\*|<\w|``|__|^\s*(?:#|[-+*>]|\d+[.)]\s)/.test(text)
+  const Renderer = !prose && typeof text === 'string' && text.trim() && !image.test(text) ? host() : null
   if (!Renderer)
     return (
       <div className={s.md} data-markdown="fallback">
-        <Flow text={text} />
+        {prose ? paragraphs(text) : flow(text)}
       </div>
     )
   const code = {
