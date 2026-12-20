@@ -13,7 +13,7 @@ const { apply, ...plugin } = await import(pathToFileURL(join(root, manifest.expo
 const buildId = manifest.bridgeBuildId ?? 'bridge-source'
 
 if (process.env.BRIDGE_PACKAGE) {
-  test('the packaged installer preserves both released 1.1.0 hooks', async t => {
+  test('the packaged installer retires the 1.1.0 manual policy', async t => {
     const home = await mkdtemp(join(process.cwd(), '.hook-upgrade-'))
     t.after(() => rm(home, { recursive: true, force: true }))
     const dir = manifest.files.find(path => path.endsWith('/**/*.js')).split('/')[0]
@@ -24,10 +24,11 @@ if (process.env.BRIDGE_PACKAGE) {
     const { script, path } = await install110(home, settings)
     const config = await readFile(join(home, 'hooks.json'), 'utf8')
     const manage = codexHooks(settings, {}, home)
-    assert.equal((await manage('status')).needsUpdate, false)
-    assert.equal((await manage('install')).changed, undefined)
+    assert.equal((await manage('status')).needsUpdate, true)
     assert.equal(await readFile(path, 'utf8'), script)
     assert.equal(await readFile(join(home, 'hooks.json'), 'utf8'), config)
+    assert.equal((await manage('install')).changed, true)
+    assert.equal((await manage('status')).needsUpdate, false)
   })
 
   test('the extracted release matches the source package and versioned modules', async () => {

@@ -103,25 +103,19 @@ test('Codex user configuration merges, backs up, repairs and removes only its ow
   assert.equal((await h.manage('remove')).installed, false)
 })
 
-test('a 1.1.0 install survives a routine upgrade without rewriting either hook or its script', async t => {
+test('legacy manual instructions require explicit upgrade and a backup', async t => {
   const h = await fixture(t)
   const { path, script, folder } = await install110(h.home, h.settings)
   const raw = await readFile(h.file, 'utf8')
-  const before = await Promise.all([stat(path), stat(h.file)])
-  h.state.lastCodexHookAt = 123
-  for (const action of ['status', 'install', 'status']) {
-    const result = await h.manage(action)
-    assert.equal(result.installed, true)
-    assert.equal(result.needsUpdate, false)
-    assert.equal(result.changed, undefined)
-    assert.equal(result.lastSeenAt, 123)
-  }
+  assert.equal((await h.manage('status')).needsUpdate, true)
   assert.equal(await readFile(path, 'utf8'), script)
   assert.equal(await readFile(h.file, 'utf8'), raw)
-  assert.deepEqual(await readdir(folder), [basename(path)])
-  assert.ok(!(await readdir(h.home)).some(f => f.endsWith('.bak')))
-  const after = await Promise.all([stat(path), stat(h.file)])
-  for (const key of ['ino', 'mtimeMs']) assert.deepEqual(after.map(s => s[key]), before.map(s => s[key]))
+  assert.equal((await h.manage('install')).changed, true)
+  assert.equal((await h.manage('status')).needsUpdate, false)
+  assert.equal((await h.manage('install')).changed, undefined)
+  const backup = (await readdir(h.home)).find(f => f.endsWith('.bak'))
+  assert.equal(await readFile(join(h.home, backup), 'utf8'), raw)
+  assert.equal((await readdir(folder)).length, 1)
   await h.manage('remove')
   assert.deepEqual((await h.read()).hooks, {})
   assert.deepEqual(await readdir(folder), [])
@@ -150,7 +144,7 @@ test('a self-consistent filename is insufficient for an unknown or altered helpe
   await assert.rejects(h.manage('install'), { diagnostic: { code: 'hookFile' } })
 })
 
-test('two individually supported helpers cannot be mixed in one installation', async t => {
+test('current and legacy helpers cannot be mixed in one installation', async t => {
   const h = await fixture(t)
   await h.manage('install')
   const current = await h.read()
@@ -174,8 +168,9 @@ test('neither status nor repair follows a linked helper directory', async t => {
 
 test('compatibility pins both events, the exact command and the full local configuration', async t => {
   const h = await fixture(t)
-  const legacy = await install110(h.home, h.settings)
+  await h.manage('install')
   const { hooks } = await h.read()
+  const legacy = hooks.UserPromptSubmit[0].hooks[0]
   for (const change of [
     x => x.PreToolUse.pop(),
     x => x.PreToolUse.push(x.PreToolUse[0]),
@@ -280,7 +275,7 @@ async function exerciseHooks(t, version) {
   await writeFile(h.settings.endpointFile, JSON.stringify({ port: bridge.port, token }))
   if (version === '1.1.0') await install110(h.home, h.settings)
   else await h.manage('install')
-  assert.equal((await h.manage('status')).needsUpdate, false)
+  assert.equal((await h.manage('status')).needsUpdate, version === '1.1.0')
   const json = await h.read()
   assert.ok(!JSON.stringify(json).includes(token))
   const run = (event, env) =>
@@ -299,7 +294,35 @@ async function exerciseHooks(t, version) {
   for (const removed of ['codex_dispatch', 'claude_dispatch'])
     assert.equal(matcher.test('mcp__dsh_bridge__' + removed), false)
   await h.profile('manual')
-  assert.match((await run(user)).hookSpecificOutput.additionalContext, /only when explicitly/)
+  if (version === '1.1.0') assert.match((await run(user)).hookSpecificOutput.additionalContext, /only when explicitly/)
+  else {
+    assert.deepEqual(await run(user), {})
+    assert.ok(matcher.test('mcp__dsh_bridge__dsh_orchestrate'))
+    const dispatch = { ...tool, session_id: user.session_id, tool_name: 'mcp__dsh_bridge__dsh_orchestrate' }
+    const args = { goal: 'check', cwd: h.home, tasks: [] }
+    for (const prompt of ['我希望你用三个subagent来review目前整体的sdk代码', '用 Codex 自带的三个 subagent，不要用 DSH', '你为什么调用了dsh？', 'Use DSH? No', '用 DSH 审查，不要用 DSH']) {
+      assert.deepEqual(await run({ ...user, prompt }), {})
+    }
+    for (const tool_name of ['spawn_agent', 'Agent', 'Bash', 'mcp__dsh_bridge__dsh_cancel', 'mcp__dsh_bridge__dsh_workflow'])
+      assert.deepEqual(await run({ ...tool, tool_name }), {})
+    for (const name of ['orchestrate', 'spawn', 'batch', 'dispatch', 'task', 'followup'])
+      assert.equal((await run({ ...dispatch, tool_name: 'mcp__dsh_bridge__dsh_' + name })).hookSpecificOutput.permissionDecision, 'deny')
+    await assert.rejects(h.api.orchestrate(args), /explicit DSH/)
+    await assert.rejects(h.api.batch(args), /explicit DSH/)
+    for (const prompt of ['请用 DSH 审查', '编排模式：检查代码', 'Use DSH to review']) {
+      const result = await run({ ...user, prompt })
+      const manualGrant = result.hookSpecificOutput.additionalContext.match(/manualGrant=([a-f0-9.]+)/)[1]
+      const check = { ...dispatch, tool_input: { manualGrant } }
+      assert.deepEqual(await run(check), {})
+      assert.equal((await run({ ...check, session_id: 'other' })).hookSpecificOutput.permissionDecision, 'deny')
+      assert.equal((await run({ ...check, tool_input: { manualGrant, cwd: process.cwd() } })).hookSpecificOutput.permissionDecision, 'deny')
+      if (prompt.startsWith('Use')) {
+        await assert.rejects(h.api.orchestrate({ ...args, manualGrant }), /Supply 1–24 tasks/)
+      } else await run(user)
+      await assert.rejects(h.api.orchestrate({ ...args, manualGrant }), /explicit DSH/)
+    }
+    assert.ok(calls.every(c => Object.keys(c).sort().join(',') === 'cwd,hook,signal'))
+  }
   await h.profile('off', h.home)
   assert.deepEqual(await run(user), {})
   await assert.rejects(h.api.orchestrate({ cwd: h.home, goal: 'go' }), /disabled/)

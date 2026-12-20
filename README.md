@@ -35,7 +35,7 @@ Delivery separates observed checks, the independent review and the planner’s d
 
 The native view follows the DSH theme and language. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact.
 
-With trusted hooks and the default `auto` mode, describe the work in plain language. Without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
+With trusted hooks and the default `auto` mode, describe the work in plain language. In `manual` mode, start with “Use DSH” and trust both hooks. A generic subagent request stays outside DSH. In `auto` mode without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
 [Routing, workflows, task panel, budgets and Git isolation](ORCHESTRATION.md#english)
 
@@ -202,7 +202,7 @@ RC6 and RC7 could report `interrupted` when DSH added workspace instructions, ru
 - **Dispatch direction.** Codex and Claude Code can still send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
 - **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
 - **Task panel.** New installations enable the panel by default. If **Collaboration** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
-- **Automatic orchestration.** Routine upgrades keep compatible Codex hooks, including those installed by 1.1.0. If **Team topology → Codex Hook** shows **Update needed**, check the configuration before updating and review the changed commands in Codex.
+- **Automatic orchestration.** Routine upgrades keep compatible Codex hooks, but the earlier blanket restriction on native agents requires a hook update. If **Team topology → Codex Hook** shows **Update needed**, check the configuration before updating and review the changed commands in Codex.
 
 ## Configuration
 

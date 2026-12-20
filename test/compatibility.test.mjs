@@ -24,10 +24,10 @@ const contract = {
   dsh_cancel: 'operationId timeoutMs worker',
   dsh_usage: 'day model root type',
   dsh_worktree: 'action confirm files operationId worker',
-  dsh_batch: 'autoClose budget concurrency cwd goal isolation retries tasks! timeoutMs waitFor workspace',
+  dsh_batch: 'autoClose budget concurrency cwd goal isolation manualGrant retries tasks! timeoutMs waitFor workspace',
   dsh_policy: 'cwd hook',
   dsh_orchestrate:
-    'autoClose budget compactTools concurrency cwd! goal! independentReview isolation maxRevisions planner retries tasks timeoutMs waitFor workspace',
+    'autoClose budget compactTools concurrency cwd! goal! independentReview isolation manualGrant maxRevisions planner retries tasks timeoutMs waitFor workspace',
   dsh_workflow: 'action confirm feedback operationId task timeoutMs waitFor workflowId',
 }
 const rpc = (method, params) => handleJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, {})

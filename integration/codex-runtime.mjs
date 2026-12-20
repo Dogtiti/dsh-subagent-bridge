@@ -70,7 +70,7 @@ test('Codex app-server discovers both hooks in an isolated home without approvin
   assert.deepEqual(await listHooks(home), [])
 })
 
-test('Codex sees the same 1.1.0 hook definitions before and after a compatible upgrade', async t => {
+test('Codex requires review after upgrading legacy manual hooks', async t => {
   const home = await mkdtemp(join(process.cwd(), '.hook-validation-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const settings = resolveSettings({ workersFile: join(home, 'workers.json'), endpointFile: join(home, 'endpoint.json') })
@@ -78,7 +78,10 @@ test('Codex sees the same 1.1.0 hook definitions before and after a compatible u
   const before = await listHooks(home)
   assert.deepEqual(before.map(h => h.eventName).sort(), ['preToolUse', 'userPromptSubmit'])
   const hooks = codexHooks(settings, {}, home)
-  assert.equal((await hooks('status')).needsUpdate, false)
-  assert.equal((await hooks('install')).changed, undefined)
-  assert.deepEqual(await listHooks(home), before)
+  assert.equal((await hooks('status')).needsUpdate, true)
+  assert.equal((await hooks('install')).changed, true)
+  const after = await listHooks(home)
+  assert.notDeepEqual(after, before)
+  assert.deepEqual(after.map(h => h.eventName).sort(), ['preToolUse', 'userPromptSubmit'])
+  assert.ok(after.every(h => h.trustStatus === 'untrusted'))
 })
