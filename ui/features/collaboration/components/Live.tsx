@@ -1,10 +1,9 @@
 import { useEffect, useState, useRef } from 'react'
 import { t } from '@/i18n'
 import { Button } from '@/components/ui/Controls'
-import type { Actions } from '../hooks/useReplies'
 import { AgentCard } from './AgentCard'
 import { Delivery } from './Delivery'
-import { priority } from '../agents'
+import { type Actions, priority } from '../agents'
 import c from '../live.module.css'
 
 export function Live(props: Actions & { focus?: string; changed: string[] }) {
@@ -31,7 +30,7 @@ export function Live(props: Actions & { focus?: string; changed: string[] }) {
             key={a.key ?? i}
             index={i}
             agent={a}
-            changed={!!a.key && ((a.key === focus && !!a.prompt) || changed.includes(a.key))}
+            changed={!!a.key && ((a.key === focus && a.status === 'waiting') || changed.includes(a.key))}
           />
         ))}
       </div>

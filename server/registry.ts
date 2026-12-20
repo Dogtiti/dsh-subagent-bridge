@@ -137,6 +137,8 @@ export async function loadWorkers(settings: Settings, state: State) {
   for (const flow of Array.isArray(parsed?.workflows) ? parsed.workflows : []) {
     if (typeof flow?.id !== 'string' || !Array.isArray(flow.tasks)) continue
     if (flow.status === 'running') flow.status = 'paused'
+    // A previous process cannot vouch for a live waiter after restart.
+    for (const job of [flow.control, ...flow.tasks]) if (job) delete job.pendingQuestion
     state.workflows.set(flow.id, flow)
   }
   state.operations ??= new Map()

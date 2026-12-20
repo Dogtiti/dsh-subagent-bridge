@@ -12,6 +12,9 @@ type RpcParams = {
     budget?: number
     isolation?: string
     worker?: string
+    workflowId?: string
+    operationId?: string
+    instance?: string
     from?: string
     fork_turns?: string
     cwd?: string
@@ -316,7 +319,7 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
             ...(typeof entry.custom === 'string' && entry.custom !== '' ? { custom: entry.custom } : {}),
           }
         })
-        return ok(id, text(await api.answer({ worker, answers })))
+        return ok(id, text(await api.answer({ worker, answers, workflowId: args.workflowId, operationId: args.operationId, instance: args.instance })))
       }
       case 'dsh_list_workers':
         return ok(id, text(await api.listWorkers(args)))

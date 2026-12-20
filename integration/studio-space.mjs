@@ -1,5 +1,5 @@
 // Scripted DSH events in a disposable, in-memory host. Use the production
-// projection and answer endpoint. No user sessions, inference or network.
+// projection and caller API. No user sessions, inference or network.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -19,7 +19,7 @@ function fixture() {
   const sessions = new Map(),
     agents = new Map()
   const ctx = { get: (key) => ({ sessions, agents })[key] }
-  const { state, api } = createBridge(ctx, {}, DEFAULTS)
+  const { state, api } = createBridge(ctx, {}, { ...DEFAULTS, workersFile: '' })
   const flow = {
     id: 'search-flow',
     planner: 'caller',
@@ -179,7 +179,7 @@ function fixture() {
       feedback: '**建议通过**。重复匹配与空查询已覆盖，方向键切换后焦点保持在当前结果。',
     })
   }
-  return { post, first, ask, respond, review, flow, keys, workflows: state.workflows }
+  return { api, post, first, ask, respond, review, flow, keys, workflows: state.workflows }
 }
 
 async function checkInspector(page, docked) {
@@ -227,18 +227,25 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
     window.fixture.realProjection = true
   })
   await nav('tasks')
-  await button('去回答').click()
-  const ask = locate('[data-question]')
+  await button('查看问题').click()
+  const respond = async (answers) => {
+    const snapshot = await f.api.workflow({ workflowId: f.flow.id })
+    const { worker, workflowId, operationId, instance } = snapshot.tasks.find((t) => t.pendingQuestion).pendingQuestion
+    assert.equal((await f.api.answer({ worker, workflowId, operationId, instance, answers })).answered, true)
+  }
+  const ask = locate('[data-decision]')
   const refresh = () => page.evaluate(() => window.fixture.emit(1))
   await ask.waitFor()
-  await button('全部命中').click()
+  await ask.getByText('多处命中时，高亮哪些匹配项？').waitFor()
+  assert.equal(await ask.locator('input,button,textarea').count(), 0)
+  assert.equal(await button('全部命中').count(), 0)
   assert.equal(await locate('[data-agent]').count(), 3)
   assert.equal(await locate('[data-member]').count(), 0)
   await shot('01-stream-dark')
   await appearance('zh', false)
   await shot('01-stream-light')
   await appearance('en', false)
-  await button('Send answer').waitFor()
+  await ask.getByText(/lead agent will ask/).waitFor()
   await page.setViewportSize({ width: 420, height: 740 })
   const fits = () => locate('[data-studio]').evaluate((el) => el.scrollWidth <= el.clientWidth)
   assert.equal(await fits(), true)
@@ -254,9 +261,8 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   const member = (i) => locate('[data-member="' + i + '"]')
   await member(1).click()
   await ask.waitFor()
-  assert.equal(await button('全部命中').getAttribute('aria-pressed'), 'true')
-  await button('提交回答').click()
-  await ask.waitFor({ state: 'hidden' })
+  assert.equal(await ask.locator('input,button,textarea').count(), 0)
+  await respond([{ id: 'match', selected: ['全部命中'] }])
   assert.deepEqual((await f.first).answers, [{ id: 'match', selected: ['全部命中'] }])
   f.respond()
   await refresh()
@@ -286,13 +292,9 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await nav('space')
   await page.getByText(/新增 1 项待处理/).waitFor()
   await locate('[data-agent="task:highlight"][data-changed="true"]').waitFor()
-  await button('键盘').click()
-  assert.equal(await page.getByText(/新增 1 项待处理/).count(), 0)
-  await button('鼠标').click()
-  await ask.locator('input').fill('触控')
-  await refresh()
-  await button('提交回答').click()
-  await ask.waitFor({ state: 'hidden' })
+  await ask.getByText('验证哪些输入方式？').waitFor()
+  assert.equal(await button('提交回答').count(), 0)
+  await respond([{ id: 'checks', selected: ['键盘', '鼠标'], custom: '触控' }])
   assert.deepEqual((await second).answers, [{ id: 'checks', selected: ['键盘', '鼠标'], custom: '触控' }])
   f.respond()
   f.review()
@@ -386,5 +388,5 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await page.evaluate(() => {
     window.fixture.realProjection = false
   })
-  console.log('Projected activity, inline answers, focused orbit, impact, delivery and routing passed')
+  console.log('Projected activity, read-only questions and caller answers, focused orbit, impact, delivery and routing passed')
 }

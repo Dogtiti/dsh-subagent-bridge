@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Answer } from './api.js'
-import type { Prompt } from '../shared/collaboration.js'
 import type { State, Operation, Waiter } from './types.js'
 import type { Host, Agent, Session, Question, QuestionRequest } from './host.js'
 import { resolveWorker } from './registry.js'
@@ -54,6 +53,8 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
     if (!questions.length || questions.some(q => !q || q.intent !== undefined)) return next()
     const op = questionOperation(state, sessionId)
     if (!op || op.cancelRequested || op.handedOff || state.openQuestions.has(sessionId)) return next()
+    // Never capture a batch the caller cannot safely see and answer.
+    if (op.workflowId && !supported(questions)) return next()
     return new Promise((resolve, reject) => {
       const retire = () => {
         if (state.openQuestions.get(sessionId) !== waiter) return false
@@ -65,7 +66,7 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
         try {
           seq = ctx.get('sessions')?.get?.(sessionId)?.snapshotEvents().at(-1)?.seq ?? Infinity
         } catch {}
-        consumed.set(op, seq)
+        retireQuestion(state, op, seq)
         state.panelEvents?.touch()
         return true
       }
@@ -104,21 +105,13 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
   }
 }
 
-/**
- * The question a worker is currently blocked on, if any.
- * `ask_user_question` records a tool call and waits for an answer; while it waits the call
- * has no result yet, which is exactly the signal used here.
- * @param ctx - Host context.
- * @param sessionId - session to inspect.
- * @returns the pending call and its questions, or undefined.
- */
-
 export function askable(state: State, ctx: Host, targets: string[]) {
   for (const target of targets) {
     const resolved = resolveWorker(state, target)
     const sessionId = resolved === undefined ? target : resolved.sessionId
     if (!resolved || resolved.record?.outcome || resolved.record?.status === 'closed') continue
-    const asked = pendingQuestion(ctx, sessionId, state)
+    const op = questionOperation(state, sessionId)
+    const asked = op?.workflowId ? workflowQuestion(ctx, state, op) : pendingQuestion(ctx, sessionId, state)
     if (asked !== undefined) return { worker: target, ...asked }
   }
   return undefined
@@ -185,7 +178,7 @@ function readQuestion(session: Session, floor?: number) {
   const questions: (Question & { multi_select?: boolean })[] = Array.isArray(parsed?.questions)
     ? parsed.questions
     : []
-  if (questions.length === 0) return undefined
+  if (!questions.length || questions.some(q => !q || 'intent' in Object(q))) return undefined
   const pending = {
     callId: String(waiting.callId),
     questions: questions.map((question) => ({
@@ -207,12 +200,41 @@ function readQuestion(session: Session, floor?: number) {
   return pending
 }
 
-export function consumeQuestion(op: Operation, question: object) {
-  const seq = sequence.get(question)
-  if (seq != null) consumed.set(op, seq)
+function retireQuestion(state: State, op: Operation, seq: number) {
+  consumed.set(op, seq)
+  const flow = op.workflowId && state.workflows.get(op.workflowId)
+  if (!flow) return
+  const job = [flow.control, ...flow.tasks].find(job => job?.operationId === op.operationId)
+  if (job) delete job.pendingQuestion
 }
 
-export function panelQuestion(ctx: Host, state: State, op: Operation): Prompt | undefined {
+export function consumeQuestion(state: State, op: Operation, question: object) {
+  const seq = sequence.get(question)
+  if (seq != null) retireQuestion(state, op, seq)
+}
+
+function supported(questions: Question[]) {
+  // Never claim a batch that requires truncation or has ambiguous choices.
+  return !(
+    !questions.length ||
+    questions.length > 12 ||
+    new Set(questions.map((q) => q.id)).size !== questions.length ||
+    questions.some(
+      (q) =>
+        typeof q.id !== 'string' || !q.id ||
+        typeof q.question !== 'string' || !q.question ||
+        q.id.length > 128 ||
+        q.question.length > 2048 ||
+        (q.options &&
+          (!Array.isArray(q.options) || q.options.length > 32 ||
+            q.options.some((o) => typeof o?.label !== 'string' || !o.label || o.label.length > 256 || (o.description?.length ?? 0) > 512) ||
+            new Set(q.options.map((o) => o.label)).size !== q.options.length)),
+    ) ||
+    JSON.stringify(questions).length > 16384
+  )
+}
+
+export function workflowQuestion(ctx: Host, state: State, op: Operation) {
   const flow = op.workflowId && state.workflows.get(op.workflowId)
   const { sessionId, operationId } = op
   const worker = state.workers?.get(op.taskName)
@@ -245,34 +267,16 @@ export function panelQuestion(ctx: Host, state: State, op: Operation): Prompt | 
     try {
       if (service.continued && !service.continued(agent).some(q => q.callId === pending.callId)) return
     } catch {
-      // A session projection may have been disposed while the panel refreshes.
+      // A session projection may have been disposed while the caller checks for a question.
       return
     }
   }
   const { questions } = pending
-  // Never truncate choices or map duplicate ids. An unsupported batch stays read-only.
-  if (
-    !questions.length ||
-    questions.length > 12 ||
-    new Set(questions.map((q) => q.id)).size !== questions.length ||
-    questions.some(
-      (q) =>
-        !q.id ||
-        !q.question ||
-        q.id.length > 128 ||
-        q.question.length > 2048 ||
-        (q.options &&
-          (q.options.length > 32 ||
-            q.options.some((o) => !o.label || o.label.length > 256 || (o.description?.length ?? 0) > 512) ||
-            new Set(q.options.map((o) => o.label)).size !== q.options.length)),
-    ) ||
-    JSON.stringify(questions).length > 16384
-  )
-    return
-  return { operationId, instance: open?.instance ?? 'call:' + seq, questions }
+  if (!supported(questions)) return
+  return { workflowId: flow.id, operationId, worker: op.taskName, callId: pending.callId, instance: open?.instance ?? 'call:' + seq, questions }
 }
 
-export function validAnswers(prompt: Prompt, answers: Answer[]) {
+export function validAnswers(prompt: { questions: Question[] }, answers: Answer[]) {
   return (
     Array.isArray(answers) &&
     answers.length === prompt.questions.length &&

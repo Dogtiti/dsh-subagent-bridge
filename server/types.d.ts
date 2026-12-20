@@ -167,7 +167,7 @@ export interface Job extends Partial<TaskSpec> {
   changes?: Changes
   changesWarning?: string
   checks?: Check[]
-  pendingQuestion?: { callId: string; questions: Question[] }
+  pendingQuestion?: { callId: string; questions: Question[]; worker: string; workflowId: string; operationId: string; instance: string }
 }
 export type Task = Job & { message: string; acceptance: string; dependsOn: string[] }
 export type Review = {

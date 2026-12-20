@@ -1,4 +1,4 @@
-import { panelQuestion } from './questions.js'
+import { workflowQuestion } from './questions.js'
 import { projectPath } from './activity.js'
 import type { State, Job, Check, Operation, Receipt, Workflow } from './types.js'
 import type { Host } from './host.js'
@@ -33,7 +33,7 @@ function observation(ctx: Host, state: State, op: Operation | undefined, endedAt
   }
 }
 
-function attention(state: State, job: Job, op?: Operation) {
+function attention(ctx: Host, state: State, job: Job, op?: Operation) {
   if (['blocked', 'failed', 'uncertain'].includes(job.status))
     return {
       issue: typeof job.error === 'string' ? job.error.slice(0, 420) : short(op?.errorCode),
@@ -42,10 +42,9 @@ function attention(state: State, job: Job, op?: Operation) {
   if (!op || job.status !== 'running' || op.endedAt || op.handedOff || !state.owned?.has(op.sessionId)) return
   const record = state.workers.get(op.taskName)
   if (record?.sessionId !== op.sessionId || record.handedOff) return
-  const pending = state.openQuestions?.get(op.sessionId)
-  const question = pending?.operationId === op.operationId ? pending : job.pendingQuestion
+  const question = workflowQuestion(ctx, state, op)
   if (question)
-    return { questions: question.questions?.map((q) => q.question?.slice(0, 420)).filter(Boolean) }
+    return { questions: question.questions.slice(0, 12).map((q) => q.question?.slice(0, 420)).filter(Boolean) }
 }
 
 function routing(job: Job, fallback = 'execution') {
@@ -104,7 +103,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
     fileCount: task.files?.length,
     model: short(task.modelUsed?.model),
     checks: ['queued', 'dispatching'].includes(task.status) ? undefined : checks(task.checks),
-    attention: attention(state, task),
+    attention: attention(ctx, state, task),
   }))
   const events: SceneEvent[] = []
   const add = (at: number | undefined, data: Omit<SceneEvent, 'at'>) => {
@@ -147,9 +146,8 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
       if (current && ['queued', 'dispatching'].includes(job.status)) return
       agent.attempt = attempt
       agent.activities = op && !op.handedOff ? op.activities?.slice(-12) : undefined
-      agent.prompt = current && op ? panelQuestion(ctx, state, op) : undefined
-      agent.attention = current ? attention(state, job, op) : undefined
-      if (agent.prompt || agent.attention?.questions) agent.status = 'waiting'
+      agent.attention = current ? attention(ctx, state, job, op) : undefined
+      if (agent.attention?.questions) agent.status = 'waiting'
       agent.model = model ?? agent.model
       if (agent.role && !agent.attention?.questions) agent.status = current ? status(job) : final
       if (current && !endedAt && op && !op.handedOff) {
@@ -198,7 +196,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
     turn(index, job, job)
     const agent = agents[index]
     agent.route = routing(job, 'planning')
-    agent.status = agent.prompt || agent.attention?.questions ? 'waiting' : status(job)
+    agent.status = agent.attention?.questions ? 'waiting' : status(job)
     // The turn can finish successfully while its verdict is unusable.
     const latest = flow.reviews?.at(-1)
     if (flow.status === 'blocked' && job.status === 'completed' && latest?.verdict === 'blocked' &&
@@ -207,8 +205,8 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
       agent.attention = { issue: latest.feedback.slice(0, 420), diagnostic: flow.diagnostic }
     }
     if (!job.operationId || ['queued', 'dispatching'].includes(job.status)) {
-      agent.checks = agent.attempt = agent.activity = agent.activities = agent.prompt = undefined
-      agent.attention = attention(state, job)
+      agent.checks = agent.attempt = agent.activity = agent.activities = undefined
+      agent.attention = attention(ctx, state, job)
     }
     agents[index].model = short(job.modelUsed?.model) ?? agents[index].model
   }

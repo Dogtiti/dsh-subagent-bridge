@@ -257,21 +257,23 @@ test('the live attempt shows bounded questions, usage and a conversation only wh
   const state = fixture()
   const job = state.flow.tasks[0], op = state.operations.get('second')
   state.owned = new Set(['ours'])
-  state.workers = new Map([['code', { sessionId: 'ours' }]])
+  state.workers = new Map([['code', { sessionId: 'ours', status: 'open', operationId: 'second' }]])
+  op.status = 'accepted'
   state.flow.status = job.status = 'running'
   op.sessionId = 'ours'
   delete op.endedAt
   op.usage = { inputTokens: 40, cacheReadTokens: 5, outputTokens: 22 }
   state.openQuestions = new Map([['ours', {
-    operationId: 'second', questions: [{ question: 'Use A or B?', options: ['private'] }],
+    operationId: 'second', instance: 'one', questions: [{ id: 'mode', question: 'Use A or B?', options: [{ label: 'private' }] }],
   }]])
-  const ctx = { get: key => key === 'sessions' && new Map([['ours', { seq: 10 }]]) }
+  const ctx = { get: key => key === 'sessions' && new Map([['ours', { seq: 10, snapshotEvents: () => [] }]]) }
   const current = () => collaboration(state, 'flow', ctx).space.agents[0]
   assert.deepEqual(current().attempt, { sessionId: 'ours', durationMs: undefined, startedAt: 9, tokens: 67 })
   assert.deepEqual(current().attention, { questions: ['Use A or B?'] })
   assert.equal(current().status, 'waiting')
   state.openQuestions.clear()
   assert.equal(current().attention, undefined)
+  op.status = 'completed'
   job.status = 'blocked'
   job.error = 'BLOCKED: missing input'
   op.endedAt = op.endCursor = 10

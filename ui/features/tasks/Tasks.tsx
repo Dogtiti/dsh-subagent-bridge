@@ -105,7 +105,7 @@ export function Tasks({ board }: { board: Board }) {
                 <small>{task.total ? t('subtasks', task.done, task.total) : task.models[0]}</small>
                 {task.workflowId && (
                   <Button variant="default" onClick={() => go(task.workflowId!, task.waitingKey)}>
-                    {t(task.waitingKey ? 'answerNow' : 'viewSpace')} <Icon name="arrow" />
+                    {t(task.waitingKey ? 'viewQuestion' : 'viewSpace')} <Icon name="arrow" />
                   </Button>
                 )}
               </footer>

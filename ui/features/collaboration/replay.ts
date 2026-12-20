@@ -46,7 +46,7 @@ export function position(space: Scene, cursor?: number): Agent[] {
   if (cursor == null) return space.agents
   const agents = space.agents.map(a => ({
     ...a, status: 'pending', checks: undefined, model: undefined, activity: undefined,
-    attempt: undefined, attention: undefined, activities: undefined, prompt: undefined, route: undefined,
+    attempt: undefined, attention: undefined, activities: undefined, route: undefined,
   }))
   for (let i = 0; i <= cursor; i++) apply(agents, space.events[i], space.batch)
   return agents

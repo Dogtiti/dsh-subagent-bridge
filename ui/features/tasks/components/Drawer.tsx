@@ -80,6 +80,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               {q}
             </p>
           ))}
+          {!!info.questions.length && <small>{t('askHint')}</small>}
           {info.issue && <p className={s.error}>{diagnostic(info)}</p>}
           {info.review && (
             <div className={styles.conclusion} data-result="review">

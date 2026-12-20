@@ -12,7 +12,7 @@ const contract = {
     'agentPreset budget cwd fork_turns from isolation message! mode model reasoningEffort task_name! team type workspace',
   dsh_followup: 'budget message! mode model reasoningEffort type worker!',
   dsh_close: 'worker!',
-  dsh_answer: 'answers! worker!',
+  dsh_answer: 'answers! instance operationId worker! workflowId',
   dsh_list_workers: 'includeResults limit offset root status',
   dsh_dispatch: 'mode sessionId! text!',
   dsh_wait: 'targets! timeoutMs',

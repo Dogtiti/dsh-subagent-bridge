@@ -1,3 +1,6 @@
+import type { Host } from './host.js'
+import { workflowQuestion } from './questions.js'
+import { workflowInstructions } from './policy.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { recoverableReview, readReview } from './review-receipt.js'
 import { affected } from '../shared/dependencies.js'
@@ -35,7 +38,7 @@ import { basename, dirname, isAbsolute, posix, resolve, sep } from 'node:path'
 import { buildInfo, PACKAGE_VERSION } from './constants.js'
 import { saveWorkers } from './registry.js'
 import { checkBudget, fallbackFor, preferences, validatePreferences } from './routing.js'
-import { assignment, ORCHESTRATOR, PLANNER, planPrompt, replanPrompt, reviewPrompt } from './prompts.js'
+import { assignment, DECISION_GUIDE, ORCHESTRATOR, PLANNER, planPrompt, replanPrompt, reviewPrompt } from './prompts.js'
 import { errorMessage, requireString, sleep } from './utils.js'
 
 const active = new Set(['running', 'dispatching', 'uncertain'])
@@ -256,6 +259,7 @@ function summary(flow: Workflow, state: State) {
         history,
       }),
     ),
+    ...(status === 'running' && jobs(flow).some(job => job.pendingQuestion) ? { next: DECISION_GUIDE } : {}),
     ...(status === 'awaiting_review'
       ? {
           next: 'Check the actual files and observed checks. Model summaries are unverified. For truncated reports use dsh_result with operationId. Accept with evidence or revise.',
@@ -264,7 +268,7 @@ function summary(flow: Workflow, state: State) {
   }
 }
 
-export function workflows(api: WorkerApi, state: State, settings: Settings) {
+export function workflows(api: WorkerApi, state: State, settings: Settings, ctx: Host) {
   const runners = new Map<string, Promise<void>>()
   const persist = () => saveWorkers(settings, state)
   const leased = (flow: Workflow, job: Job) =>
@@ -370,8 +374,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     if (!['running', 'uncertain'].includes(job.status) || !job.operationId) return
     const result = await api.result({ operationId: job.operationId })
     if (job.operationId !== result.operationId || !['running', 'uncertain'].includes(job.status)) return
-    if (JSON.stringify(job.pendingQuestion) !== JSON.stringify(result.pendingQuestion)) state.panelEvents?.touch()
-    job.pendingQuestion = result.pendingQuestion
+    // The waiter can change while result() is in flight.
+    if (job.pendingQuestion || result.pendingQuestion) syncQuestion(flow, job)
     const op = state.operations.get(job.operationId)
     if (!result.endedAt) {
       if (['unknown', 'offline'].includes(result.status)) job.status = 'uncertain'
@@ -686,7 +690,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
       job.error = undefined
       job.diagnostic = undefined
       const prompt = flow.orchestrated || deps.length || job.files ? assignment(flow, job) : job.message
-      starts.push(launch(flow, job, prompt))
+      starts.push(launch(flow, job, workflowInstructions(settings, prompt)))
     }
     await Promise.all(starts)
     if (flow.tasks.some((t) => t.status === 'uncertain')) return blockUncertain(flow)
@@ -738,11 +742,30 @@ export function workflows(api: WorkerApi, state: State, settings: Settings) {
     runners.set(flow.id, run())
   }
 
+  // Ask the active waiter, not just the last scheduler tick. This also
+  // handles timeoutMs=0, rapid withdrawal and back-to-back questions.
+  function syncQuestion(flow: Workflow, job: Job) {
+    const op = job.operationId ? state.operations.get(job.operationId) : undefined
+    const current = op?.workflowId === flow.id && op.taskName === job.worker
+      ? workflowQuestion(ctx, state, op) : undefined
+    if (job.pendingQuestion?.instance !== current?.instance) state.panelEvents?.touch()
+    job.pendingQuestion = current
+    return !!current
+  }
+
+  function refreshQuestions(flow: Workflow) {
+    if (flow.status !== 'running') return false
+    let waiting = false
+    for (const job of jobs(flow)) {
+      if (job.status === 'running' && syncQuestion(flow, job)) waiting = true
+    }
+    return waiting
+  }
+
   async function wait(flow: Workflow | undefined, { timeoutMs = 0, waitFor = 'all', signal }: WaitOptions) {
     if (!flow) throw new BridgeError('unknownWorkflow')
     const until = Date.now() + Math.min(240000, timeoutMs)
-    while (!signal?.aborted && flow.status === 'running' && Date.now() < until) {
-      if (flow.control?.pendingQuestion || flow.tasks.some((t) => t.pendingQuestion)) break
+    while (!refreshQuestions(flow) && !signal?.aborted && flow.status === 'running' && Date.now() < until) {
       if (waitFor === 'any' && flow.tasks.some((t) => final.has(t.status) || t.status === 'blocked')) break
       if (waitFor === 'first_success' && flow.tasks.some((t) => t.status === 'completed')) break
       await sleep(100)

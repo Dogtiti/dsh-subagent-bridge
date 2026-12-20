@@ -6,10 +6,8 @@ import { ink } from '@/lib/palette'
 import { Button } from '@/components/ui/Controls'
 import { Icon } from '@/components/ui/Icon'
 import { Status } from '@/components/common/Status'
-import type { Actions } from '../hooks/useReplies'
 import { Checks } from './Checks'
-import { QuestionForm } from './QuestionForm'
-import { label, role } from '../agents'
+import { type Actions, label, role } from '../agents'
 import type { Agent } from '../../../../shared/collaboration.js'
 import s from '@/styles/studio.module.css'
 import c from '../live.module.css'
@@ -18,7 +16,6 @@ export function AgentCard({
   scene,
   agent: a,
   index,
-  reply,
   inspect,
   close,
   preview,
@@ -107,9 +104,12 @@ export function AgentCard({
             {t('routeFix')} <Icon name="arrow" size={13} />
           </Button>
         )}
-        {a.prompt && !replay && !scene.sample
-          ? <QuestionForm reply={reply} prompt={a.prompt} />
-          : a.attention?.questions?.map((q, i) => <p key={i}>{q}</p>)}
+        {!replay && !!a.attention?.questions?.length && (
+          <div className={c.decision} data-decision="">
+            {a.attention.questions.map((q, i) => <p key={i}>{q}</p>)}
+            <small>{t('askHint')}</small>
+          </div>
+        )}
         {preview && (
           <div className={c.preview}>
             <strong>{t('downstream')}</strong>

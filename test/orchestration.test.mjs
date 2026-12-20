@@ -174,6 +174,36 @@ test('stale workers must re-acquire a slot and listing only returns a preview', 
   assert.equal((await h.api.result({ worker: 'a' })).text.length, 20000)
 })
 
+test('worker defaults stay bounded and the caller owns escalation in the current conversation', async (t) => {
+  for (const config of [{}, { assumeDefaults: false }, { assumptionPolicy: 'Follow local style.' }]) {
+    const h = await fixture(t, config)
+    const instructions = h.api.policy({ cwd: h.dir }).instructions
+    assert.match(instructions, /Resolve technical choices/)
+    assert.match(instructions, /current conversation.*explicit reply/)
+    assert.match(instructions, /Never invent consent/)
+    await h.api.batch({ tasks: [job('a')], timeoutMs: 5000 })
+    const prompt = h.requests[0].content[0].text
+    assert.match(prompt, /use ask_user_question.*Never use it to bypass host approvals/)
+    assert.equal(prompt.includes('Follow local style.'), !!config.assumptionPolicy)
+    assert.equal(prompt.includes('reversible implementation details'), config.assumeDefaults !== false && !config.assumptionPolicy)
+  }
+})
+
+test('restart discards saved decision handles until the host confirms a live question', async (t) => {
+  const h = await fixture(t)
+  const job = { status: 'running', pendingQuestion: { instance: 'dead', questions: [{ id: 'q', question: 'Old?' }] } }
+  await writeFile(h.settings.workersFile, JSON.stringify({
+    version: 1, workers: [],
+    workflows: [{ id: 'saved', status: 'running', control: job, tasks: [job] }],
+  }))
+  const restored = createState()
+  await loadWorkers(h.settings, restored)
+  const flow = restored.workflows.get('saved')
+  assert.equal(flow.status, 'paused')
+  assert.equal(flow.tasks[0].pendingQuestion, undefined)
+  assert.equal(flow.control.pendingQuestion, undefined)
+})
+
 test('pending questions wake a wait and cancellation distinguishes receipt from abort', async (t) => {
   const h = await fixture(t)
   h.service.hold = true
@@ -187,6 +217,8 @@ test('pending questions wake a wait and cancellation distinguishes receipt from 
   })
   const reply = await wait
   assert.equal(reply.pendingQuestion.callId, 'q1')
+  assert.match(reply.next, /current conversation/)
+  assert.match(reply.next, /dsh_wait/)
   assert.equal(reply.timedOut, false)
   assert.ok(reply.waitedMs < 1000)
   assert.equal((await h.api.cancel({ worker: 'q' })).confirmed, true)
@@ -542,7 +574,8 @@ test('a blocked task holds dependencies and only explicit escalation can use com
   assert.equal(run.status, 'blocked')
   assert.equal(run.tasks[1].status, 'queued')
   assert.equal(h.requests.length, 1)
-  assert.doesNotMatch(h.requests[0].content[0].text, /pick the most reasonable default/)
+  assert.match(h.requests[0].content[0].text, /reversible implementation details within scope/)
+  assert.match(h.requests[0].content[0].text, /unresolved cross-task decisions/)
   const args = {
     workflowId: run.workflowId,
     action: 'revise',
