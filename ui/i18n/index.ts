@@ -180,8 +180,8 @@ export const messages: Record<string, [string, string]> = {
   remove: ['移除', 'Remove'],
   permissions: ['配置范围与权限', 'Scope and permissions'],
   hookScope: [
-    '备份 hooks.json，保留其他配置。UserPromptSubmit 与 PreToolUse 仅向本机桥查询策略，只发送目录和事件名。',
-    'Setup backs up hooks.json and preserves other hooks. UserPromptSubmit and PreToolUse send only the directory and event name to the local policy endpoint.',
+    '在本机 Codex 用户目录的 hooks.json 中添加 UserPromptSubmit 和 PreToolUse，保留已有配置并备份原文件。脚本只向本机桥发送工作目录与事件名称，不发送对话或命令。移除只会撤销本插件的 Hook。',
+    'Setup backs up hooks.json in your local Codex home directory and adds UserPromptSubmit and PreToolUse without replacing other hooks. The helper sends only the working directory and event name to the local bridge. Removing the hooks leaves other entries intact.',
   ],
   scope: ['应用范围', 'Scope'],
   load: ['读取配置', 'Load settings'],
@@ -371,13 +371,13 @@ export const messages: Record<string, [string, string]> = {
   unconfigured: ['未配置', 'Not configured'],
   update: ['更新配置', 'Update hooks'],
   updateHelp: [
-    '旧配置可能误派发或限制原生代理。更新后请重新信任两项 Hook，已有分工和历史保留。',
-    'Old hooks can misroute tasks or restrict native agents. Update and trust both hooks again. Roles and history stay intact.',
+    '配置不完整或版本有变化。更新后请在 Codex 中重新检查两项 Hook。',
+    'The configuration is incomplete or outdated. After updating, review both hooks again in Codex.',
   ],
-  seen: ['最近收到策略查询 · {0}。请在 Codex 确认两项 Hook 均已信任。', 'Last policy check · {0}. Verify trust for both hooks in Codex.'],
+  seen: ['最近收到策略查询 · {0}', 'Last policy check · {0}'],
   trust: [
-    '请在 Codex 设置 → Hooks 或 /hooks 中信任两项 Hook，再新建会话。未信任时手动授权或自动触发可能失效。',
-    'Trust both hooks in Codex Settings → Hooks or /hooks and start a new chat. Manual grants and automatic activation may otherwise fail.',
+    '请在 Codex 设置 → Hooks 中信任两项 DSH Hook。发送一条消息后，点「检查状态」验证。',
+    'Trust both DSH hooks in Codex Settings → Hooks. Send a message, then select Check status.',
   ],
   removed: ['已移除。', 'Hooks removed. '],
   setupHelp: [

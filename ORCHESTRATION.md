@@ -42,7 +42,7 @@
 
 **离线与限制** 命令 Hook 在 DSH 离线时尝试读取上次保存的项目模式，使用安装时的默认配置作为后备。强制模式届时仍会拦截受支持的直接执行，自动模式要求模型说明阻塞。Hook 只能约束 Codex 提供的事件，未受信任、禁用、执行器故障、超时以及未覆盖的工具都可能导致限制无法生效。不要将强制模式当成文件权限或安全沙箱。
 
-**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。常规升级和面板内切换模式会保留兼容的脚本及命令。旧版手动授权和限制原生子代理的 Hook 需要更新并重新审查。若 Node 路径、端点文件、历史文件位置或离线默认模式改变，或脚本不再兼容，面板会提示「待更新」。核对原因后再更新，并在 Codex 中审查变更的命令。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
+**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。常规升级和面板内切换模式会保留兼容的脚本及命令。若 Node 路径、端点文件、历史文件位置或离线默认模式改变，或脚本不再兼容，面板会提示「待更新」。核对原因后再更新，并在 Codex 中审查变更的命令。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
 
 ### 负责人如何调度
 
@@ -203,7 +203,7 @@ The local installer requires standalone Node.js (22+ recommended). It backs up a
 
 After trusting both hooks, send a request in a new Codex conversation. Return to **Team topology** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
-Routine upgrades preserve compatible helpers and commands. Earlier manual grant helpers and those that restrict native agents need an update and renewed review. Switching modes in Studio also leaves them unchanged. If the Node executable, endpoint or registry path, offline default, or supported helper changes, check **Update needed** before updating. Review changed commands in Codex. The bridge never grants trust.
+Routine upgrades preserve compatible helpers and commands. Switching modes in Studio also leaves them unchanged. If the Node executable, endpoint or registry path, offline default, or supported helper changes, check **Update needed** before updating. Review changed commands in Codex. The bridge never grants trust.
 
 Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
