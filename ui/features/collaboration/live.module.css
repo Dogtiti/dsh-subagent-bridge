@@ -10,9 +10,8 @@
   align-content: start;
 }
 .band {
-  max-height: 128px;
   min-width: 0;
-  overflow: auto;
+  overflow-x: auto;
   scrollbar-width: thin;
   border-radius: 16px;
   background:

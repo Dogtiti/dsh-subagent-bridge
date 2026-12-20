@@ -84,8 +84,11 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           {info.issue && <p className={s.error}>{diagnostic(info)}</p>}
           {info.review && (
             <div className={styles.conclusion} data-result="review">
-              <strong>{reviewLabel(info.review.verdict)}</strong>
-              {info.review.feedback && <Markdown text={info.review.feedback} />}
+              <strong className={s.status} data-state={info.review.verdict}>
+                <i />
+                {reviewLabel(info.review.verdict)}
+              </strong>
+              {info.review.feedback && <Markdown review text={info.review.feedback} />}
             </div>
           )}
           {info.status === 'awaiting_review' && (

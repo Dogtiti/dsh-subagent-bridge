@@ -84,7 +84,7 @@ export function AgentCard({
         <div>
           <strong title={label(a)}>
             {label(a)}
-            {a.role === 'independent' ? <em>{t('readReview')}</em> : a.type && <em>{stageName(a.type)}</em>}
+            {a.role === 'independent' ? <em>{t('readReview')}</em> : a.model && a.type && <em>{stageName(a.type)}</em>}
           </strong>
           <small>{a.model || stageName(a.type || a.status)}</small>
         </div>
@@ -96,7 +96,7 @@ export function AgentCard({
         )}
       </div>
       <div className={c.body}>
-        {(a.files || a.dependsOn?.length) && (
+        {(a.files || !!a.dependsOn?.length) && (
           <div className={c.scope}>
             {!!a.dependsOn?.length && (
               <div>

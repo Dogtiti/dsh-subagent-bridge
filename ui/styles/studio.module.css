@@ -346,11 +346,14 @@
   margin: 0 0 0 auto;
   height: 100dvh;
 }
+.studio .drawer:has([data-result="review"]) {
+  width: clamp(465px, 46vw, 620px);
+}
 .studio .drawer section {
   height: 100%;
   max-height: 100%;
   border-radius: 0;
-  padding: 30px;
+  padding: clamp(16px, 4vw, 30px);
 }
 .drawer h2 {
   white-space: normal;

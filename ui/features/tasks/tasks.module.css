@@ -147,17 +147,20 @@
   color: var(--dim);
 }
 [data-studio] .conclusion {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
   display: grid;
-  gap: 6px;
+  gap: 14px;
+  min-width: 0;
 }
-[data-studio] .conclusion > strong {
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
+.conclusion > strong {
+  --tone: var(--red);
+  justify-self: start;
+  color: color-mix(in srgb, var(--tone) 60%, var(--text));
+  background: color-mix(in srgb, var(--tone) 10%, var(--paper));
+  padding: 5px 10px;
+  border-radius: 9px;
+}
+.conclusion [data-state='accept'] {
+  --tone: #10b384;
 }
 @container studio (max-width: 590px) {
   .history time {

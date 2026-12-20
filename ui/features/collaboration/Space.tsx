@@ -113,7 +113,7 @@ function Stage({
                 detail: new Date(item.createdAt).toLocaleString(lang),
               }))}
             >
-              {short(title || '')}
+              {t(space.batch ? 'handBatch' : 'flow')}{title && ' · ' + short(title)}
             </Picker>
             <Button onClick={() => detail({ workflowId: space.workflowId })}>
               {t('detailTitle')} <Icon name="arrow" />
