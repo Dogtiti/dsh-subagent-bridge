@@ -139,7 +139,7 @@ function fixture() {
       arguments: JSON.stringify({ questions: batch }),
     })
     ui.job.pendingQuestion = { questions: batch }
-    return ui.agent.ask({ questions: batch })
+    return ui.agent.ask({ agent: ui.agent, questions: batch })
   }
   const first = ask(questions)
   const respond = () => {

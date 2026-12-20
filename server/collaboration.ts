@@ -10,6 +10,7 @@ import { tokenTotal } from './routing.js'
 // Never serialize a receipt, raw session history or future evidence into a cue.
 const status = (job: Job) => (job.pendingQuestion && job.status === 'running' ? 'waiting' : job.status)
 const short = (value?: string) => (typeof value === 'string' ? value.slice(0, 128) : undefined)
+const isReview = (role?: string) => role === 'independent' || role === 'review'
 
 function checks(items?: Check[]) {
   return items?.slice(-3).map(({ runner, status, counts }) => ({
@@ -140,16 +141,12 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
       attempt,
     })
     if (agent.role || current) {
-      // Keep superseded review attempts in replay only. Their checks cannot
-      // serve as evidence for a later revision of the same files.
-      const previousReview =
-        !current &&
-        op &&
-        (agent.role === 'independent' || agent.role === 'review') &&
-        !op.taskName.endsWith('_' + flow.revisions)
+      // Replay owns earlier reviews. Never let them populate the live
+      // node, even when restored after a more recent operation.
+      if (!current && op && isReview(agent.role) && !op.taskName.endsWith('_' + flow.revisions)) return
       if (current && ['queued', 'dispatching'].includes(job.status)) return
       agent.attempt = attempt
-      agent.activities = !previousReview && op && !op.handedOff ? op.activities?.slice(-12) : undefined
+      agent.activities = op && !op.handedOff ? op.activities?.slice(-12) : undefined
       agent.prompt = current && op ? panelQuestion(ctx, state, op) : undefined
       agent.attention = current ? attention(state, job, op) : undefined
       if (agent.prompt || agent.attention?.questions) agent.status = 'waiting'
@@ -166,7 +163,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
         }
         agent.activity = activities[op.logs?.at(-1)?.event ?? '']
       }
-      if (observed && !previousReview) agent.checks = observed
+      if (observed) agent.checks = observed
     }
   }
   flow.tasks.forEach((task, index) => {
@@ -180,7 +177,10 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
   function roleIndex(role: string) {
     if (!roles.has(role)) {
       roles.set(role, agents.length)
-      agents.push({ key: 'role:' + role, role, status: 'unknown' })
+      const awaitingReview =
+        isReview(role) && flow.revisions > 0 &&
+        !flow.reviews?.some(r => r.role === role && r.revision === flow.revisions)
+      agents.push({ key: 'role:' + role, role, status: awaitingReview ? 'pending' : 'unknown' })
     }
     return roles.get(role)!
   }

@@ -10,7 +10,7 @@ import { DEFAULTS } from '../lib/server/settings.js'
 import { affected } from '../lib/shared/dependencies.js'
 import { position, revisionImpact } from '../ui/features/collaboration/replay.ts'
 
-function fixture() {
+function fixture(continued) {
   let handler,
     delivered = 0
   const events = []
@@ -35,6 +35,7 @@ function fixture() {
         sessions: new Map([['s', session]]),
         agents: new Map([['s', agent]]),
         userQuestions: {
+          continued,
           answer() {
             delivered++
             return true
@@ -106,7 +107,7 @@ function fixture() {
     post,
     delivered: () => delivered,
     pending: () => pendingQuestion(ctx, 's', state),
-    ask: (questions, signal) => handler({ questions, signal }, () => assert.fail('unclaimed question')),
+    ask: (questions, signal) => handler({ agent, questions, signal }, () => assert.fail('unclaimed question')),
   }
 }
 
@@ -286,6 +287,30 @@ test('multi-select and custom answers submit as one batch. An MCP answer invalid
   await f.api.answer({ sessionId: 's', answers })
   assert.equal((await f.post(old)).status, 409)
   await pending
+})
+
+test('a logged question can only be answered when the host exposes that exact continued call', async () => {
+  const available = [{ callId: 'different' }]
+  const f = fixture(() => available)
+  f.emit('tool/call', { name: 'ask_user_question', callId: 'c', arguments: JSON.stringify({ questions }) })
+  assert.equal(f.pending().callId, 'c')
+  assert.equal(f.read().agents[0].prompt, undefined)
+  available.push({ callId: 'c' })
+  const data = input(f)
+  available.pop()
+  assert.equal((await f.post(data)).status, 409)
+  assert.equal(f.delivered(), 0)
+  available.push({ callId: 'c' })
+  assert.equal((await f.post(data)).status, 200)
+  assert.equal((await f.post(data)).status, 409)
+  assert.equal(f.delivered(), 1)
+})
+
+test('a disposed host projection leaves the logged question read-only', () => {
+  const f = fixture(() => { throw new Error('disposed') })
+  f.emit('tool/call', { name: 'ask_user_question', callId: 'c', arguments: JSON.stringify({ questions }) })
+  assert.equal(f.read().agents[0].prompt, undefined)
+  assert.equal(f.delivered(), 0)
 })
 
 test('legacy host accepts once before result arrives and tracks the call seq even when ids repeat', async () => {

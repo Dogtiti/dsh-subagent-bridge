@@ -6,7 +6,7 @@ import { observeCheck } from './checks.js'
 import { finishOperation, operationReport } from './operations.js'
 import { account, dayKey, estimate } from './routing.js'
 import { saveWorkers } from './registry.js'
-import { pendingQuestion, releaseQuestions } from './questions.js'
+import { attachQuestionAnswerer, pendingQuestion, releaseQuestions } from './questions.js'
 import { isHostContext, requestIdOf as rpcId } from './sessions.js'
 
 const activity = (event: HostEvent) =>
@@ -246,6 +246,10 @@ export function describe(ctx: Host, state: State, op: Operation) {
 export function onSessionEvent(ctx: Host, state: State, settings: Settings, session: Session, event: HostEvent) {
   if (state.disposed || !state.dispatched.has(session.id)) return
   state.panelEvents?.touch()
+  // Some hosts materialize the agent only after accepting the prompt.
+  // Register before the tool enters the request waterfall, not on a UI poll.
+  if (event.type === 'tool/call' && event.data?.name === 'ask_user_question' && !state.questionAnswerers?.has(session.id))
+    attachQuestionAnswerer(state, ctx.get('agents')?.get?.(session.id), ctx)
   if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type) || isHostContext(event)) return
   let changed = false
   for (const op of state.operations.values()) {
