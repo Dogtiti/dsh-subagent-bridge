@@ -47,9 +47,13 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
   const sessionId = String(agent.id)
   if (!questionOperation(state, sessionId) || state.questionAnswerers.has(sessionId)) return
   const handler = (request: QuestionRequest, next: () => unknown) => {
+    // Cordis also sends unscoped requests to scoped listeners. Leave other
+    // agents, approvals and plan reviews to the host.
+    if (request?.agent !== agent || ctx.get('agents')?.get(sessionId) !== agent) return next()
     const questions = Array.isArray(request?.questions) ? request.questions : []
+    if (!questions.length || questions.some(q => !q || q.intent !== undefined)) return next()
     const op = questionOperation(state, sessionId)
-    if (!questions.length || !op || state.openQuestions.has(sessionId)) return next()
+    if (!op || op.cancelRequested || op.handedOff || state.openQuestions.has(sessionId)) return next()
     return new Promise((resolve, reject) => {
       const retire = () => {
         if (state.openQuestions.get(sessionId) !== waiter) return false
@@ -91,7 +95,9 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
     })
   }
   try {
-    const off = agent.ctx.on('user-questions/request', handler)
+    // Desktop can consume this waterfall before a later listener runs.
+    // Only the listener that claims a foreground call can wake its tool.
+    const off = agent.ctx.on('user-questions/request', handler, { prepend: true })
     state.questionAnswerers.set(sessionId, typeof off === 'function' ? off : () => {})
   } catch {
     /* An older Host without the waterfall: the continued-state path still works. */
@@ -229,8 +235,20 @@ export function panelQuestion(ctx: Host, state: State, op: Operation): Prompt | 
   if (!pending) return
   const open = state.openQuestions.get(sessionId)
   const seq = sequence.get(pending)
-  if (open ? !open.instance : seq == null || !ctx.get('userQuestions') || !ctx.get('agents')?.get(sessionId))
-    return
+  if (open) {
+    if (!open.instance) return
+  } else {
+    const service = ctx.get('userQuestions')
+    const agent = ctx.get('agents')?.get(sessionId)
+    if (seq == null || !service || !agent) return
+    // A logged tool/call alone is not proof the host will accept an answer.
+    try {
+      if (service.continued && !service.continued(agent).some(q => q.callId === pending.callId)) return
+    } catch {
+      // A session projection may have been disposed while the panel refreshes.
+      return
+    }
+  }
   const { questions } = pending
   // Never truncate choices or map duplicate ids. An unsupported batch stays read-only.
   if (

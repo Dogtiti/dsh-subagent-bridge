@@ -12,7 +12,7 @@ const rootPath = resolve(process.env.BRIDGE_PACKAGE ?? '.')
 const manifest = JSON.parse(await readFile(join(rootPath, 'package.json'), 'utf8'))
 const modules = manifest.files.find(pattern => pattern.endsWith('/**/*.js')).split('/')[0]
 const plugin = file => import(pathToFileURL(join(rootPath, modules, 'server', file)))
-const { createApi, createBridgeServer } = await import(pathToFileURL(join(rootPath, manifest.exports['.'])))
+const { createApi, createBridgeServer, handleJsonRpc } = await import(pathToFileURL(join(rootPath, manifest.exports['.'])))
 const { resolveSettings } = await plugin('settings.js')
 const { codexHooks } = await plugin('codex-hooks.js')
 const { onSessionEvent } = await plugin('tracking.js')
@@ -251,6 +251,88 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   }))
   assert.notEqual(replies[0], replies[1])
   assert.equal(defaultWrites, 0)
+})
+
+if (version === '0.3.0-rc.4') test('Studio and MCP wake the real foreground ask tool ahead of a desktop listener', { timeout: 5000 }, async t => {
+  const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
+  const { createScope } = await load('scope')
+  const { UserQuestionService } = await load('user-questions')
+  const askTool = await load('tool-ask-user')
+  const { dashboardRoute } = await plugin('dashboard.js')
+  const root = new Context()
+  const s = createSession('session-question')
+  const worker = { id: s.id, session: s, status: 'running' }
+  const scope = createScope(root, worker)
+  t.after(() => scope.dispose())
+  worker.ctx = scope.ctx
+  const agents = new Map([[worker.id, worker]])
+  root.provide('agents')
+  root.set('agents', agents)
+  const userQuestions = new UserQuestionService(root)
+  let tool, desktopCalls = 0
+  askTool.apply({ tools: { register: definition => { tool = definition } }, userQuestions })
+  // On desktop this listener existed before the worker. It consumes a
+  // foreground request without calling next(). answer() only handles continued calls.
+  root.on('user-questions/request', () => {
+    desktopCalls++
+    return { answers: [{ id: 'mode', selected: ['B'] }] }
+  })
+  const services = {
+    agents, userQuestions, sessions: new Map([[s.id, s]]),
+    sessionController: {
+      create: () => ({ sessionId: s.id }),
+      prompt(req) {
+        s.append('turn/start', { turn: 1 })
+        s.append('user/message', { role: 'user', source: { kind: 'user', rpcId: req.requestId }, content: req.content }, { surfaceOp: 'append' })
+        return { accepted: true }
+      },
+    },
+  }
+  const ctx = { get: key => services[key] }
+  const settings = { ...resolveSettings({}), workersFile: '' }
+  const state = {}
+  const api = createApi(ctx, state, settings)
+  const route = dashboardRoute(ctx, api, undefined, state, settings)
+  const post = (action, args) => route.fetch(new Request('http://dsh.internal/api/subagent-bridge', {
+    method: 'POST', headers: { 'x-bridge-panel': '1' }, body: JSON.stringify({ action, args }),
+  }))
+  const flow = { id: 'flow', goal: 'test', createdAt: Date.now(), status: 'running', tasks: [], reviews: [], revisions: 0 }
+  state.workflows.set(flow.id, flow)
+  state.reconcile = undefined
+  const { operationId } = await api.spawn({ taskName: 'stats', message: 'choose', workflowId: flow.id })
+  flow.tasks.push({ worker: 'stats', name: 'stats', status: 'running', operationId })
+  const questions = [{ id: 'mode', question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }]
+  const answers = [{ id: 'mode', selected: ['A'] }]
+  const ask = callId => {
+    const event = s.append('tool/call', {
+      turn: 1, step: 1, name: 'ask_user_question', callId, arguments: JSON.stringify({ questions }),
+    })
+    onSessionEvent(ctx, state, settings, s, event)
+    return tool.execute({ questions }, { agent: worker, callId, signal: t.signal })
+  }
+  const result = ask('first')
+  assert.equal(desktopCalls, 0)
+  const { space } = await (await post('collaboration', { workflowId: flow.id })).json()
+  const prompt = space.agents[0].prompt
+  assert.equal(prompt.operationId, operationId)
+  assert.equal(userQuestions.answer(worker, 'first', { answers }), false)
+  const reply = { workflowId: flow.id, operationId, instance: prompt.instance, answers }
+  assert.equal((await post('answer', reply)).status, 200)
+  assert.deepEqual((await result).answers, answers)
+  const second = ask('second')
+  assert.equal((await post('answer', reply)).status, 409)
+  const response = await handleJsonRpc({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dsh_answer', arguments: { worker: 'stats', answers } },
+  }, api)
+  assert.equal(JSON.parse(response.result.content[0].text).answered, true)
+  assert.deepEqual((await second).answers, answers)
+  assert.equal(desktopCalls, 0)
+  assert.equal(state.openQuestions.size, 0)
+  await userQuestions.ask({ questions })
+  await userQuestions.ask({ agent: worker, questions: [{
+    ...questions[0], detail: 'Review', intent: { kind: 'approval', approve: 'A', reject: 'B' },
+  }] })
+  assert.equal(desktopCalls, 2)
 })
 
 test('Cordis requires explicit desktop authentication without blocking legacy routes', async t => {

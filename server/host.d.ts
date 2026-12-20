@@ -41,14 +41,18 @@ export type Session = { id: string; seq: number; snapshotEvents(): HostEvent[] }
 type SessionItem = { sessionId: string; title?: string; cwd?: string; running: boolean; blank?: boolean; updatedAt?: number }
 type Workspace = { id: string; title: string; path: string; attachSession?(id: string): Promise<void> }
 type LocalTools = { restrict(options: { allow: string[] }): () => void; getAll(agent: Agent): { name: string }[] }
-export type QuestionRequest = { questions: Question[]; signal?: AbortSignal }
+export type QuestionRequest = { agent?: Agent; questions: (Question & { intent?: unknown })[]; signal?: AbortSignal }
 export type Agent = {
   id: string
   status: string
   ctx?: {
     get?(key: 'tools'): LocalTools | undefined
     tools?: LocalTools
-    on(event: 'user-questions/request', listener: (request: QuestionRequest, next: () => unknown) => unknown): () => void
+    on(
+      event: 'user-questions/request',
+      listener: (request: QuestionRequest, next: () => unknown) => unknown,
+      options?: { prepend: boolean },
+    ): () => void
   }
   model?: { current?(): Model; select?(choice: Model): Promise<void> }
 }
@@ -57,7 +61,10 @@ export type Services = {
   sessions: { get(id: string): Session | undefined }
   sessionTitle: { get(session: Session): { title?: string } | undefined }
   agentTeams: { setEnabled(agent: Agent, enabled: boolean): Promise<void> }
-  userQuestions: { answer(agent: Agent, callId: string, response: object): boolean }
+  userQuestions: {
+    answer(agent: Agent, callId: string, response: object): boolean
+    continued?(agent: Agent): { callId: string }[]
+  }
   agentDefaultModel: { currentSelection?(): Model; saveSelection?: unknown }
   workspaceRegistry: {
     list?(): Workspace[]

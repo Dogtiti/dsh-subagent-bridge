@@ -56,11 +56,45 @@ test('ordinary sessions are excluded from MCP list, dispatch, fork, model change
   assert.deepEqual(changes, [])
 })
 
-test('question handling and assistant reads end with the dispatched turn', async () => {
-  const { api, send, state, handler, changes } = host()
+test('a priority listener only claims ordinary questions for its active worker', async () => {
+  const { api, handler, state, worker, normal } = host()
   const job = await api.spawn({ taskName: 'test', message: 'check', forkTurns: 'none' })
   const ask = handler()
-  const pending = ask({ questions: [{ id: 'q', question: 'ready?' }] })
+  const questions = [{ id: 'q', question: 'ready?' }]
+  for (const request of [
+    { questions },
+    { agent: normal, questions },
+    { agent: { ...worker }, questions },
+    { agent: worker, questions: [...questions, { id: 'plan', intent: { kind: 'plan-review' } }] },
+    { agent: worker, questions: [{ id: 'permission', intent: { kind: 'approval' } }] },
+  ]) assert.equal(ask(request, () => 'DSH'), 'DSH')
+  state.operations.get(job.operationId).cancelRequested = true
+  assert.equal(ask({ agent: worker, questions }, () => 'DSH'), 'DSH')
+  assert.equal(state.openQuestions.size, 0)
+})
+
+test('a worker registered after dispatch can still answer its first foreground question', async () => {
+  const { api, ctx, worker, handler, send } = host()
+  const agents = ctx.get('agents')
+  const lookup = agents.get
+  agents.get = () => undefined
+  await api.spawn({ taskName: 'late', message: 'check' })
+  assert.equal(handler(), undefined)
+  agents.get = lookup
+  const questions = [{ id: 'q', question: 'ready?' }]
+  send('tool/call', { name: 'ask_user_question', callId: 'first', arguments: JSON.stringify({ questions }) })
+  assert.equal(typeof handler(), 'function')
+  const pending = handler()({ agent: worker, questions })
+  const answers = [{ id: 'q', selected: ['yes'] }]
+  assert.equal((await api.answer({ worker: 'late', answers })).answered, true)
+  assert.deepEqual((await pending).answers, answers)
+})
+
+test('question handling and assistant reads end with the dispatched turn', async () => {
+  const { api, send, state, handler, changes, worker } = host()
+  const job = await api.spawn({ taskName: 'test', message: 'check', forkTurns: 'none' })
+  const ask = handler()
+  const pending = ask({ agent: worker, questions: [{ id: 'q', question: 'ready?' }] })
   await api.answer({ worker: 'test', answers: [{ id: 'q', selected: ['yes'] }] })
   assert.equal((await pending).answers[0].selected[0], 'yes')
   const reply = text => send('assistant/message', { message: { content: [{ type: 'text', text }] } })
@@ -71,7 +105,7 @@ test('question handling and assistant reads end with the dispatched turn', async
   send('user/message', { source: { rpcId: 'outside' } })
   reply('private continuation')
   send('tool/call', { name: 'ask_user_question', callId: 'private', arguments: '{"questions":[{"id":"secret"}]}' })
-  assert.equal(ask({ questions: [{ id: 'other' }] }, () => 'DSH'), 'DSH')
+  assert.equal(ask({ agent: worker, questions: [{ id: 'other' }] }, () => 'DSH'), 'DSH')
   assert.equal(state.openQuestions.size, 0)
   await assert.rejects(api.answer({ worker: 'test', answers: [] }), /outside/)
   await assert.rejects(api.followup({ worker: 'test', message: 'retry' }), /outside/)
@@ -190,9 +224,9 @@ test('offline history cannot authorize a fork or continued work', async () => {
 })
 
 test('a pending question keeps its original owner through attempted close or followup', async () => {
-  const { api, state, handler } = host()
+  const { api, state, handler, worker } = host()
   const first = await api.spawn({ taskName: 'hold', message: 'x' })
-  const pending = handler()({ questions: [{ id: 'q' }] })
+  const pending = handler()({ agent: worker, questions: [{ id: 'q' }] })
   await assert.rejects(api.close({ worker: 'hold' }), /dsh_answer/)
   await assert.rejects(api.followup({ worker: 'hold', message: 'oops' }), /dsh_answer/)
   assert.equal(state.workers.get('hold').operationId, first.operationId)
@@ -247,7 +281,7 @@ test('an uncertain queued followup remains visible unless the first turn needs a
 
 test('the board opens the actual question owner ahead of a queued followup', async () => {
   const {api,ctx,state,handler,job,worker}=await withQueue()
-  const pending = handler()({ questions: [{ id:'q', question:'Continue?' }] })
+  const pending = handler()({ agent: worker, questions: [{ id:'q', question:'Continue?' }] })
   const route=dashboardRoute(ctx,api,undefined,state,{workersFile:''})
   const post=async (action,args) => (await route.fetch(new Request('http://dsh.internal/api/subagent-bridge',{
     method:'POST', headers:{'x-bridge-panel':'1'}, body:JSON.stringify({action,args}),
@@ -266,7 +300,7 @@ test('the board opens the actual question owner ahead of a queued followup', asy
 
 test('a queued followup leaves the original active question answerable', async () => {
   const { api, handler, job, state, worker } = await withQueue()
-  const pending = handler()({ questions: [{ id: 'q' }] })
+  const pending = handler()({ agent: worker, questions: [{ id: 'q' }] })
   assert.equal(state.openQuestions.get(worker.id).operationId, job.operationId)
   await api.answer({ worker: 'first', answers: [{ id: 'q', selected: ['yes'] }] })
   assert.equal((await pending).answers[0].selected[0], 'yes')
