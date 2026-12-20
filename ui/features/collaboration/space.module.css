@@ -4,6 +4,7 @@
   width: 86px;
   height: 86px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--soft);
   box-shadow:
     0 0 0 12px var(--paper),
@@ -30,10 +31,33 @@
   font-size: 12px;
   color: var(--dim);
 }
+[data-studio] [data-stage] {
+  overflow: hidden;
+}
+.orbit,
+.stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.orbit {
+  --hud-height: 82px;
+  --rail: clamp(330px, 35%, 420px);
+  border-top: 1px solid var(--line);
+}
+.orbit:has([data-replay='true']) {
+  --hud-height: 108px;
+}
+.stage {
+  flex-direction: column;
+}
 .sky {
+  container: sky / size;
   flex: 1;
   position: relative;
-  min-height: 385px;
+  min-height: 0;
   isolation: isolate;
   overflow: hidden;
   background: radial-gradient(ellipse at 52% 45%, #7d9edb11, transparent 68%);
@@ -43,7 +67,8 @@
   align-items: stretch;
   justify-content: space-around;
   position: absolute;
-  inset: 0 3%;
+  inset: 0;
+  padding-inline: 3%;
   gap: 4%;
 }
 .cast > div {
@@ -53,9 +78,6 @@
   flex-direction: column;
   align-items: center;
   justify-content: space-around;
-}
-.sky:has([data-member]:nth-child(3)) {
-  min-height: 545px;
 }
 .cast [data-member][data-busy='false']:not([data-member='-1'], :has([data-alert='true'])) [data-badge] {
   background: radial-gradient(
@@ -74,7 +96,7 @@
 .transport {
   flex: none;
   height: var(--hud-height);
-  padding: 12px var(--gutter) 15px;
+  padding: 12px min(3%, 24px) 15px;
   background: linear-gradient(transparent, var(--soft));
 }
 .caption {
@@ -105,7 +127,8 @@
 }
 .tracks span {
   position: absolute;
-  border-radius: 10px;
+  border-radius: 50%;
+  corner-shape: round;
   width: 6px;
   height: 6px;
   background: var(--tone);
@@ -135,6 +158,7 @@
   width: 13px;
   height: 13px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--primary);
   box-shadow:
     0 0 0 2px var(--paper),
@@ -154,68 +178,135 @@
   [data-studio] .sceneBar [data-picker] {
     max-width: 100%;
   }
+}
+@container studio (max-width: 960px) {
+  .orbit {
+    --rail: min(330px, max(55%, 250px), 100% - 106px);
+  }
+  .orbit:has([data-inspect]) .cast {
+    right: var(--rail);
+  }
+}
+@container studio (max-width: 590px) {
   .cast {
-    inset: 2%;
+    flex-direction: column;
     gap: 8px;
   }
-  .cast:has(> div:nth-child(3)) {
-    flex-direction: column;
-  }
-  .cast:has(> div:nth-child(3)) > div {
+  .cast > div {
+    min-height: 0;
     flex-direction: row;
     align-items: center;
     justify-content: space-evenly;
-    gap: 10px;
+    gap: 8px;
   }
-  .sky:has(.cast > div:nth-child(3)) {
-    min-height: 495px;
+  .cast [data-member] {
+    flex: 1;
+  }
+  .orbit:has([data-inspect]) .cast [data-badge] {
+    width: min(40px, 70%);
+  }
+  .orbit:has([data-inspect]) .cast [data-badge] > svg {
+    width: 70%;
+  }
+  .orbit:has([data-inspect]) .cast [data-badge] b {
+    padding: 1px;
+  }
+  .orbit:has([data-inspect]) .cast [data-member] > span:not([data-badge]),
+  .orbit:has([data-inspect]) .cast small {
+    display: none;
+  }
+  .transport [data-row] {
+    gap: 3px;
+  }
+  .transport [data-row] button {
+    padding-inline: 6px;
+    font-size: 12px;
   }
 }
-[data-studio][data-theme=dark] .sky {
-  background:radial-gradient(ellipse at 45% 45%,#1a263a,#10151f 75%);
+@container sky (height < 520px) {
+  .cast [data-member] [data-badge] {
+    width: clamp(32px, 10cqh, 46px);
+    margin-bottom: 4px;
+  }
+  .cast [data-member] {
+    gap: 1px;
+  }
 }
-.cast [data-member][data-dim=true] {opacity:.32}
-.cast [data-member][data-changed=true] [data-badge] {box-shadow:0 0 40px var(--tone)}
-.cast [data-member][aria-pressed=true] [data-badge] {outline:none}
-.cast [data-member][aria-pressed=true] [data-badge]:before,
-.cast [data-member][aria-pressed=true] [data-badge]:after {
-  content:'';
-  position:absolute;
-  inset:-11px;
-  border:1px solid var(--tone);
-  pointer-events:none;
+@container sky (height < 414px) {
+  .cast [data-member] > span:not([data-badge]) {
+    display: none;
+  }
 }
-.cast [data-member][aria-pressed=true] [data-badge]:after {
-  inset:-14px;
-  border:0;
-  background:linear-gradient(var(--tone) 0 0) top left,linear-gradient(var(--tone) 0 0) top right,
-    linear-gradient(var(--tone) 0 0) bottom left,linear-gradient(var(--tone) 0 0) bottom right;
-  background-size:7px 7px;
-  background-repeat:no-repeat;
+@container sky (height < 330px) {
+  .cast small {
+    display: none;
+  }
 }
-[data-stage]:has(.sky) {
-  --hud-height: 108px;
-  scrollbar-gutter: stable;
+[data-studio][data-theme='dark'] .sky {
+  background: radial-gradient(ellipse at 45% 45%, #1a263a, #10151f 75%);
 }
-.transport[hidden] {display:none}
-.transport[data-replay=false]:not([hidden]) {
-  display:grid;
-  align-items:center;
-  grid-template-columns:min(100%,670px);
-  justify-content:center;
+.cast [data-member][data-dim='true'] {
+  opacity: 0.32;
 }
-.transport[data-replay=false] [data-row] {
-  padding:6px 12px 6px 6px;
-  border:1px solid var(--line);
-  border-radius:32px;
-  box-shadow:var(--shade);
+.cast [data-member][data-changed='true'] [data-badge] {
+  filter: drop-shadow(0 0 16px var(--tone));
 }
-.transport[data-replay=false] .caption {text-align:center}
-.transport[data-replay=false] .tracks,
-.transport button[hidden] {display:none}
-/* Reserve lanes between columns even with the inspector closed. */
-@container studio (width > 760px) {
-  .cast:has(> div:nth-child(3)) > :is(:first-child, :last-child) {flex:0 1 18%}
+.cast [data-member][aria-pressed='true'] [data-badge] {
+  outline: none;
 }
-/* Let a docked card scroll below the HUD without resizing the canvas. */
-.sky:has([data-docked]) {overflow:visible}
+.cast [data-member][aria-pressed='true'] [data-badge]::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border: 1.5px solid var(--tone);
+  border-radius: 50%;
+  corner-shape: round;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--tone) 14%, transparent);
+  pointer-events: none;
+}
+.transport[data-replay='false'] {
+  display: grid;
+  align-items: center;
+  grid-template-columns: min(100%, 670px);
+  justify-content: center;
+}
+.transport[data-replay='false'] [data-row] {
+  padding: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 32px;
+  box-shadow: var(--shade);
+}
+.transport [data-row] button {
+  flex: none;
+}
+.transport [aria-pressed] svg {
+  color: #10b384;
+}
+.transport [aria-pressed='true'] {
+  background: #10b38422;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 4px;
+}
+@container studio (width > 590px) {
+  .transport[data-replay='false'] [data-row] {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, auto) 1fr;
+    gap: 4px;
+  }
+  .transport [data-row] > button {
+    justify-self: start;
+  }
+}
+.transport[data-replay='false'] .caption {
+  text-align: center;
+  padding: 0;
+}
+.transport[data-replay='false'] .tracks,
+.transport button[hidden] {
+  display: none;
+}

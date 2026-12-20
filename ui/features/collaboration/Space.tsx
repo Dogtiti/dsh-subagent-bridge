@@ -85,11 +85,11 @@ function Stage({
   const { delta, returning, dismissNotice } = useReturn(space)
   const {
     view, setView, live,
-    canvas, columns, info, group, total, setPage,
+    canvas, cast, columns, info, group, total, setPage,
     selected, selectedAgent, inspect, clear, panel, preview, impact,
-    showReceipt, controls,
+    controls,
   } = useOrbit(space, returning)
-  const { agents, lead, summary, accepted, receipt, replay, ended, play, move } = controls
+  const { agents, lead, summary, receipt, replay, ended, play, move } = controls
   const actions = { scene: space, inspect }
   const title = items.find((x) => x.workflowId === space.workflowId)?.goal
   return (
@@ -169,73 +169,81 @@ function Stage({
         </div>
       )}
       {live ? (
-        <div className={c.stream}>
-          <Pulse agents={agents} lead={lead} open={() => setView('orbits')} />
+        <div key="streams" className={c.stream} data-stream="">
+          <Pulse inspect={inspect} agents={agents} lead={lead} open={() => setView('orbits')} />
           <Live {...actions} focus={focus} changed={delta?.keys ?? []} />
         </div>
       ) : (
-        <>
-          <div
-            className={styles.sky}
-            data-impact={preview}
-            onClick={(e) => {
-              if (!(e.target as Element).closest('button, article, [data-inspect]')) clear()
-            }}
-          >
-            <canvas ref={canvas} aria-hidden />
-            <div className={styles.cast}>
-              {columns.map((group) => (
-                <div key={group[0]}>
-                  {group.map((i) => {
-                    const { a, ink: color, state, alert, busy } = info(i)
-                    const icon = !a ? 'planning' : a.role ? 'review' : a.type || 'coding'
-                    return (
-                      <Button
-                        key={i}
-                        variant="plain"
-                        size="bare"
-                        className={nodeStyle.member}
-                        data-member={i}
-                        data-dim={!!impact && !impact.has(i)}
-                        data-changed={a?.key && delta?.keys.includes(a.key)}
-                        data-state={state}
-                        data-busy={busy}
-                        style={ink(color)}
-                        aria-pressed={selected === i}
-                        onClick={() => {
-                          if (i === hub)
-                            return space.sample ? move() : detail({ workflowId: space.workflowId })
-                          if (selected === i) clear()
-                          else inspect(i)
-                        }}
-                      >
-                        <span data-badge="" className={nodeStyle.badge}>
-                          <Icon name={icon} size={24} />
-                          {state === 'completed' && (
-                            <b>
-                              <Icon name="check" size={12} />
-                            </b>
-                          )}
-                        </span>
-                        <strong>{a ? label(a) : lead}</strong>
-                        <span>
-                          {a?.model ||
-                            (!a ? summary : a.role ? t('notStarted') : stageName(a.type || 'unknown'))}
-                        </span>
-                        <small data-alert={alert}>
-                          {alert ? (state === 'waiting' ? '?  ' : '!  ') : ''}
-                          {t(state)}
-                          {a && (a.activity || file(a)) ? ' · ' + (a.activity ? t(a.activity) : file(a)) : ''}
-                        </small>
-                      </Button>
-                    )
-                  })}
-                </div>
-              ))}
+        <div key="orbits" className={styles.orbit}>
+          <div className={styles.stage}>
+            <div
+              className={styles.sky}
+              data-impact={preview}
+              onClick={(e) => {
+                if (!(e.target as Element).closest('button')) clear()
+              }}
+            >
+              <canvas ref={canvas} aria-hidden />
+              <div ref={cast} className={styles.cast}>
+                {columns.map((group) => (
+                  <div key={group[0]}>
+                    {group.map((i) => {
+                      const { a, ink: color, state, alert, busy } = info(i)
+                      const icon = !a ? 'planning' : a.role ? 'review' : a.type || 'coding'
+                      return (
+                        <Button
+                          key={i}
+                          variant="plain"
+                          size="bare"
+                          className={nodeStyle.member}
+                          data-member={i}
+                          data-dim={!!impact && !impact.has(i)}
+                          data-changed={a?.key && delta?.keys.includes(a.key)}
+                          data-state={state}
+                          data-busy={busy}
+                          style={ink(color)}
+                          aria-pressed={selected === i}
+                          onClick={() => {
+                            if (i === hub)
+                              return space.sample ? move() : detail({ workflowId: space.workflowId })
+                            if (selected === i) clear()
+                            else inspect(i)
+                          }}
+                        >
+                          <span data-badge="" className={nodeStyle.badge}>
+                            <Icon name={icon} size={24} />
+                            {state === 'completed' && (
+                              <b>
+                                <Icon name="check" size={12} />
+                              </b>
+                            )}
+                          </span>
+                          <strong>{a ? label(a) : lead}</strong>
+                          <span>
+                            {a?.model ||
+                              (!a ? summary : a.role ? t('notStarted') : stageName(a.type || 'unknown'))}
+                          </span>
+                          <small data-alert={alert}>
+                            {alert ? (state === 'waiting' ? '?  ' : '!  ') : ''}
+                            {t(state)}
+                            {a && (a.activity || file(a)) ? ' · ' + (a.activity ? t(a.activity) : file(a)) : ''}
+                          </small>
+                        </Button>
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
-            {selectedAgent && selected != null && (
-              <div className={c.anchor} ref={panel} data-inspect="">
+            <ReplayControls {...controls} />
+          </div>
+          {(receipt || selectedAgent) && (
+            <div className={c.rail} ref={panel} data-inspect="">
+              {receipt ? (
+                <Delivery {...actions} close={clear} />
+              ) : selectedAgent && selected != null && (
                 <AgentCard
+                  key={selected}
                   {...actions}
                   agent={selectedAgent}
                   index={selected}
@@ -249,32 +257,10 @@ function Stage({
                       : undefined
                   }
                 />
-              </div>
-            )}
-            {accepted && (
-              <Button
-                className={c.diamond}
-                size="icon"
-                aria-label={t('delivery')}
-                onClick={() => {
-                  clear()
-                  showReceipt(!receipt)
-                }}
-              >
-                <Icon name="complex" size={19} />
-              </Button>
-            )}
-          </div>
-          {accepted && receipt && (
-            <div data-inspect="" className={c.dock} ref={panel}>
-              <Delivery {...actions} />
-              <Button aria-label={t('dismiss')} size="icon" onClick={clear}>
-                <Icon name="close" />
-              </Button>
+              )}
             </div>
           )}
-          <ReplayControls {...controls} />
-        </>
+        </div>
       )}
     </div>
   )

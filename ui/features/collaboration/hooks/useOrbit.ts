@@ -18,13 +18,14 @@ export function useOrbit(space: Scene, returning?: boolean) {
   const live = view === 'streams'
   const { dark, lang } = useStudio()
   const [preview, predict] = useState(false)
-  const [receipt, showReceipt] = useState(false)
+  const [requested, showReceipt] = useState(false)
   const [selected, select] = useState<number>()
   const [cursor, seek] = useState<number | undefined>(space.sample ? 0 : undefined)
   const [playing, play] = useState(!!space.sample)
   const [ended, end] = useState(false)
   const [page, setPage] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null),
+    cast = useRef<HTMLDivElement>(null),
     bar = useRef<HTMLInputElement>(null)
   const painter = useRef<ReturnType<typeof orbit> | null>(null)
   const draw = useRef<(time: number, reduced: boolean) => boolean>(() => false)
@@ -34,6 +35,9 @@ export function useOrbit(space: Scene, returning?: boolean) {
     seen = useRef(new Set(space.events.map(eventKey)))
   const liveCues = useRef<Cue[]>([])
   const replay = cursor != null
+  const delivery = space.delivery
+  const available = !replay && !!(delivery?.observed.length || delivery?.report || delivery?.decision)
+  const receipt = requested && available
   const track = useMemo(() => {
     const { cues, duration } = timeline(space)
     const styled: Cue[] = cues.map((c: Frame) => {
@@ -109,7 +113,7 @@ export function useOrbit(space: Scene, returning?: boolean) {
   // Keep the clock and browser listeners alive across cue and selection changes.
   useLayoutEffect(() => {
     if (live) return
-    const p = orbit(canvas.current!)
+    const p = orbit(canvas.current!, cast.current!)
     painter.current = p
     const reduce = matchMedia('(prefers-reduced-motion: reduce)')
     let frame = 0
@@ -175,7 +179,7 @@ export function useOrbit(space: Scene, returning?: boolean) {
     setPage(Math.floor(i / 6))
     predict(predicted)
   }
-  const panel = useInspector(selected, receipt, clear, members)
+  const panel = useInspector(selected, receipt, clear)
   useLayoutEffect(() => {
     const paint = painter.current
     for (const [i, member] of members) Object.assign(member, info(i))
@@ -248,15 +252,17 @@ export function useOrbit(space: Scene, returning?: boolean) {
     if (target != null) setPage(Math.floor(target / 6))
   }
   const revisions = track.cues.filter((c) => c.event.kind === 'revise')
-  const accepted = !replay && track.cues.at(-1)?.verdict === 'accept' && !!space.delivery?.decision
+  function toggleReceipt() {
+    clear()
+    showReceipt(!receipt)
+  }
 
   return {
     view, setView, live,
-    canvas, columns, info, group, total, setPage,
+    canvas, cast, columns, info, group, total, setPage,
     selected, selectedAgent, inspect, clear, panel, preview, impact,
-    showReceipt,
     controls: {
-      receipt, accepted, replay, playing, play, move, ended, elapsed, event,
+      receipt, available, toggleReceipt, replay, playing, play, move, ended, elapsed, event,
       agents, lead, headline, summary, revisions, track, bar,
     },
   }

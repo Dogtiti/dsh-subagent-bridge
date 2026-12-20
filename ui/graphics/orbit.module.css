@@ -26,6 +26,7 @@
   background: var(--tone);
   color: #101620;
   border-radius: 50%;
+  corner-shape: round;
   width: clamp(46px, 5cqw, 68px);
   aspect-ratio: 1;
   flex: none;
@@ -47,6 +48,7 @@
   padding: 3px;
   color: var(--text);
   border-radius: 50%;
+  corner-shape: round;
 }
 [data-studio] .member:focus-visible {
   outline: 0;

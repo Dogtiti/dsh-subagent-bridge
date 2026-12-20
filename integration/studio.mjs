@@ -27,7 +27,7 @@ try {
     if (STUDIO_SHOTS) await page.screenshot({ path: join(STUDIO_SHOTS, name + '.png') })
   }
   await page.setContent(
-    '<style>body{margin:0}main{height:100vh;display:flex}aside{position:fixed;left:-400px}</style><aside><button class="flex hidden">Host control</button></aside><main></main>',
+    '<style>*{corner-shape:squircle}body{margin:0}main{height:100vh;display:flex}aside{position:fixed;left:-400px}</style><aside><button class="flex hidden">Host control</button></aside><main></main>',
   )
   await page.evaluate(() => {
     window.modules = {}
@@ -511,7 +511,7 @@ try {
     }
   })
   await nav('space')
-  await locate('button[aria-label="Orbit"]').click()
+  await locate('button[aria-label="Orbit"]').click({ position: { x: 6, y: 6 } })
   await locate('[data-member="0"][data-state="pending"]').waitFor()
   await page.evaluate(async () => {
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
@@ -551,12 +551,25 @@ try {
   const canvasSize = () => locate('main canvas').evaluate((el) => [el.clientWidth, el.clientHeight])
   const sizeBeforeInspection = await canvasSize()
   await locate('[data-member="0"]').click()
-  await locate('[data-inspect][data-docked]').waitFor()
-  assert.deepEqual(await canvasSize(), sizeBeforeInspection, 'docking preserves the canvas dimensions')
+  await locate('[data-inspect]').waitFor()
+  const [width, height] = await canvasSize()
+  assert.ok(width < sizeBeforeInspection[0] && width > 620 && width < 680)
+  assert.equal(height, sizeBeforeInspection[1])
+  assert.equal(await button('Open conversation').count(), 0)
+  await locate('[data-inspect]').getByText('Completed on first round').waitFor()
+  await locate('[data-member="1"]').click()
+  await locate('[data-inspect]').getByText('Revisions · 1').waitFor()
+  await shot('02-history-en')
   assert.equal(await dialog.count(), 0)
   await escape()
+  await page.waitForFunction((w) => document.querySelector('main canvas').clientWidth === w, sizeBeforeInspection[0])
+  // Opening and closing the rail resizes the canvas. Playback itself must not remeasure per cue.
   await button('Replay').click()
   await button('Pause').click()
+  await page.evaluate(async () => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    window.fixture.counts.measures = 0
+  })
   const slider = locate('main input[type=range]')
   const seek = (ms) => slider.evaluate((el, ms) => {
     el.valueAsNumber = ms < 0 ? Number(el.max) + ms : ms

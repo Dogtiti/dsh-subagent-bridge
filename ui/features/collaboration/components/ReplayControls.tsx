@@ -8,12 +8,12 @@ import s from '@/styles/studio.module.css'
 import styles from '../space.module.css'
 
 export function ReplayControls({
-  receipt, accepted, replay, playing, play, move, ended, elapsed, event,
+  receipt, available, toggleReceipt, replay, playing, play, move, ended, elapsed, event,
   agents, lead, headline, summary, revisions, track, bar,
 }: Playback) {
   const started = new Map<number, number>()
   return (
-    <div className={styles.transport} hidden={receipt && accepted} data-replay={replay}>
+    <div className={styles.transport} data-transport="" data-replay={replay}>
       <div data-row="" className={s.line}>
         <Button
           variant="default"
@@ -24,26 +24,34 @@ export function ReplayControls({
           {t(playing ? 'pauseSpace' : ended ? 'restartSpace' : replay ? 'resumeSpace' : 'playSpace')}
         </Button>
         <div className={styles.caption}>
-          {event?.index != null && agents[event.index] ? label(agents[event.index]) : lead}{' '}
+          {replay && event?.index != null && agents[event.index] ? label(agents[event.index]) : lead}{' '}
           <span>{replay ? headline : summary}</span>
         </div>
-        {revisions.length > 0 && (
-          <Button
-            className={styles.revise}
-            title={t('jumpBack')}
-            onClick={() =>
-              move(
-                (revisions.find((c) => !replay || c.time > elapsed.current) ?? revisions[0]).time + 520,
-              )
-            }
-          >
-            <Icon name="back" />
-            {t('handoffBack')} {revisions.length}
+        <div className={styles.actions}>
+          {revisions.length > 0 && (
+            <Button
+              className={styles.revise}
+              title={t('jumpBack')}
+              onClick={() =>
+                move(
+                  (revisions.find((c) => !replay || c.time > elapsed.current) ?? revisions[0]).time + 520,
+                )
+              }
+            >
+              <Icon name="back" />
+              {t('handoffBack')} {revisions.length}
+            </Button>
+          )}
+          {available && (
+            <Button aria-pressed={receipt} onClick={toggleReceipt}>
+              <Icon name="complex" size={15} />
+              {t('delivery')}
+            </Button>
+          )}
+          <Button hidden={!replay} disabled={!replay} onClick={() => move()}>
+            {t('jumpLive')}
           </Button>
-        )}
-        <Button hidden={!replay} disabled={!replay} onClick={() => move()}>
-          {t('jumpLive')}
-        </Button>
+        </div>
       </div>
       <div className={styles.tracks}>
         {track.cues.map(({ time, event, color }, i) => {
