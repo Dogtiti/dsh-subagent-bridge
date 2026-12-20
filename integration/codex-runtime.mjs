@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { resolveSettings } from '../lib/server/settings.js'
 import { codexHooks } from '../lib/server/codex-hooks.js'
+import { install110 } from '../test/fixtures/codex-1.1.0.mjs'
 
 async function listHooks(home) {
   const child = spawn('codex', ['app-server', '--stdio'], {
@@ -67,4 +68,17 @@ test('Codex app-server discovers both hooks in an isolated home without approvin
   assert.ok(entries.every((h) => h.enabled && h.trustStatus === 'untrusted'))
   await hooks('remove')
   assert.deepEqual(await listHooks(home), [])
+})
+
+test('Codex sees the same 1.1.0 hook definitions before and after a compatible upgrade', async t => {
+  const home = await mkdtemp(join(process.cwd(), '.hook-validation-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const settings = resolveSettings({ workersFile: join(home, 'workers.json'), endpointFile: join(home, 'endpoint.json') })
+  await install110(home, settings)
+  const before = await listHooks(home)
+  assert.deepEqual(before.map(h => h.eventName).sort(), ['preToolUse', 'userPromptSubmit'])
+  const hooks = codexHooks(settings, {}, home)
+  assert.equal((await hooks('status')).needsUpdate, false)
+  assert.equal((await hooks('install')).changed, undefined)
+  assert.deepEqual(await listHooks(home), before)
 })

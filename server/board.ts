@@ -146,6 +146,7 @@ export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
     total: flow.tasks.length,
     done: flow.tasks.filter((job) => job.status === 'completed').length,
     canResume: flow.canResume,
+    reparseOperationId: flow.canReparse ? flow.control?.operationId : undefined,
     budgetExceeded: !settled && flow.budgetExceeded,
     unpriced: flow.unpriced,
     questions: settled ? [] : questions(jobs),

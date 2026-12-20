@@ -139,6 +139,8 @@ export const messages: Record<string, [string, string]> = {
   needsReview: ['等待主会话验收', 'Ready for review in the main conversation'],
   reviewPassed: ['独立审查通过', 'Independent review passed'],
   reviewChanges: ['独立审查建议返工', 'Changes requested by reviewer'],
+  reviewBlocked: ['独立审查受阻', 'Independent review blocked'],
+  reparseReview: ['重新解析审查回执', 'Reparse review receipt'],
   reviseHint: [
     '请在发起任务的主会话中核对意见，决定是否返工。',
     'Check the feedback in the original conversation and decide whether to request changes.',
@@ -419,6 +421,8 @@ export const translations = {
   dispatchPending: '派发状态未知，请等待确认。',
   dispatchRetry: '派发状态未知，重试前请检查执行者。',
   resumeDispatched: '恢复前请检查已派发的任务，并处理已结束的任务。',
+  reviewFormat: '审查回执中没有唯一有效的结论，请核对原始回复。',
+  cannotReparse: '没有可重新解析的匹配回执，请刷新任务并核对原始回复。',
   cannotCancel: '无法取消排队中、已被替代或状态未知的派发。',
   cancelUnsupported: '宿主不支持取消任务。',
   noActiveTurn: '当前没有可取消的运行任务。',
@@ -450,6 +454,10 @@ export function t(key: string, ...args: unknown[]) {
 
 function format(template: string, args: unknown[]) {
   return template.replace(/\{(\d+)\}/g, (_, i) => String(args[i]))
+}
+
+export function reviewLabel(verdict?: string) {
+  return t(verdict === 'accept' ? 'reviewPassed' : verdict === 'revise' ? 'reviewChanges' : 'reviewBlocked')
 }
 
 export function diagnostic({ issue, diagnostic: detail }: Issue) {

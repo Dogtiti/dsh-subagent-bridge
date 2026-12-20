@@ -11,7 +11,7 @@ export type Activity = {
 }
 export type Delivery = {
   observed: { agent: string; checks?: Agent['checks']; changes?: string[]; count?: number }[]
-  report?: { verdict: string; task?: string; text: string }
+  report?: { verdict: string; task?: string; text: string; diagnostic?: Diagnostic }
   decision?: { verdict: string; task?: string; text: string }
 }
 export type Agent = {

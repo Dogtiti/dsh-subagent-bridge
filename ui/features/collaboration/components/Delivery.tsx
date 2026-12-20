@@ -1,4 +1,4 @@
-import { t } from '@/i18n'
+import { diagnostic, reviewLabel, t } from '@/i18n'
 import { Button } from '@/components/ui/Controls'
 import { Icon } from '@/components/ui/Icon'
 import { Markdown } from '@/components/common/Markdown'
@@ -51,8 +51,10 @@ export function Delivery({ scene, inspect }: Pick<Actions, 'scene' | 'inspect'>)
               <small>{t('reporting')}</small>
               {report ? (
                 <>
-                  <b>{t(report.verdict === 'accept' ? 'reviewPassed' : 'reviewChanges')}</b>
-                  <Markdown text={report.text} />
+                  <b>{reviewLabel(report.verdict)}</b>
+                  {report.verdict === 'blocked'
+                    ? <p>{diagnostic({ issue: report.text, diagnostic: report.diagnostic })}</p>
+                    : <Markdown text={report.text} />}
                 </>
               ) : (
                 t('waitingReport')

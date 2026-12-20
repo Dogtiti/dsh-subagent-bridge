@@ -2,6 +2,7 @@ import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
 import { workflowInstructions } from './policy.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
+import { recoverableReview, readReview } from './review-receipt.js'
 import { affected } from '../shared/dependencies.js'
 import type { Workflow, Job, TaskSpec, RouteOptions, State, Settings, Choice, Profile } from './types.js'
 import type { WorkerApi } from './api.js'
@@ -25,6 +26,7 @@ type Submission = WaitOptions & {
 type WorkflowRequest = WaitOptions & {
   action?: string
   workflowId?: string
+  operationId?: string
   task?: string
   feedback?: string
   confirm?: boolean
@@ -179,6 +181,7 @@ function summary(flow: Workflow, state: State) {
     rerunOf: flow.rerunOf,
     rerunId: flow.rerunId,
     ...(canRerun(flow, state) && { canRerun: true }),
+    ...(recoverableReview(flow, state) && { canReparse: true }),
     status,
     stage,
     goal,
@@ -540,34 +543,45 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     const { stage } = flow
     const plan = stage === 'plan'
     const replan = stage === 'replan'
-    const independent = stage === 'independent'
-    const value = parseReport(job.text)
     if (plan) {
+      const value = parseReport(job.text)
       flow.tasks = tasksFor(value.tasks, true, true)
       checkCapacity(flow)
       flow.stage = 'execute'
       flow.control = undefined
     } else if (replan) {
+      const value = parseReport(job.text)
       if (value.task !== flow.blocker) throw new Error('Replan must preserve the blocked task and its ownership')
       revise(flow, value.task, value.reason, 'replan')
-    } else if (value.accept === true) {
-      flow.review = requireString(value.evidence, 'review evidence')
-      recordReview(flow, flow.stage, 'accept', flow.review, undefined, job.operationId)
-      if (independent && flow.planner !== 'caller') {
-        flow.stage = 'review'
-        flow.control = undefined
-      } else flow.status = flow.planner === 'caller' ? 'awaiting_review' : 'completed'
-    } else if (value.accept === false && independent) {
-      flow.review = requireString(value.reason, 'review feedback')
-      recordReview(flow, flow.stage, 'revise', flow.review, value.task, job.operationId)
-      if (flow.planner === 'caller') flow.status = 'awaiting_review'
-      else {
-        flow.stage = 'review'
-        flow.control = undefined
-      }
-    } else if (value.accept === false) revise(flow, value.task, value.reason, 'review')
-    else throw new Error('Review did not include a verdict')
+    } else finishReview(flow, readReview(flow, job))
     await persist()
+  }
+
+  // Recovery can consume a receipt but cannot dispatch a follow-up turn.
+  // Only an explicit resume may start a planner review or a new revision.
+  function finishReview(flow: Workflow, value: ReturnType<typeof readReview>) {
+    const independent = flow.stage === 'independent'
+    if (!independent && !value.accept) {
+      if (flow.status === 'running') revise(flow, value.task, value.reason, 'review')
+      else flow.status = 'paused'
+      return
+    }
+    flow.review = value.accept ? value.evidence : value.reason
+    recordReview(flow, flow.stage, value.accept ? 'accept' : 'revise', flow.review,
+      value.accept ? undefined : value.task, flow.control?.operationId)
+    if (flow.planner === 'caller') flow.status = 'awaiting_review'
+    else if (independent) {
+      flow.stage = 'review'
+      flow.control = undefined
+      if (flow.status !== 'running') flow.status = 'paused'
+    } else flow.status = 'completed'
+  }
+
+  function blockControl(flow: Workflow, error: unknown) {
+    flow.status = 'blocked'
+    recordFailure(flow, error)
+    if (flow.control)
+      recordReview(flow, flow.stage, 'blocked', errorMessage(error), flow.blocker, flow.control.operationId)
   }
 
   async function blockUncertain(flow: Workflow) {
@@ -621,12 +635,13 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         } else if (((flow.stage === 'independent' && flow.planner === 'caller') || flow.stage === 'review') &&
             flow.control?.status === 'completed' && flow.control.operationId && state.operations.get(flow.control.operationId)?.endedAt) {
           try {
-            // A negative planner verdict would start a new revision. Keep that
-            // paused for explicit resume, even if the review receipt is complete.
-            if (flow.stage !== 'review' || parseReport(flow.control.text ?? '').accept === true) await finishControl(flow)
+            const value = readReview(flow, flow.control)
+            if (flow.stage !== 'review' || value.accept) {
+              finishReview(flow, value)
+              await persist()
+            }
           } catch (error) {
-            flow.status = 'blocked'
-            recordFailure(flow, error)
+            blockControl(flow, error)
             await persist()
           }
         }
@@ -718,10 +733,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         }
       } catch (error) {
         if (flow.status !== 'running') return
-        flow.status = 'blocked'
-        recordFailure(flow, error)
-        if (flow.control)
-          recordReview(flow, flow.stage, 'blocked', errorMessage(error), flow.blocker, flow.control.operationId)
+        blockControl(flow, error)
         await persist()
       } finally {
         runners.delete(flow.id)
@@ -887,7 +899,13 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       if (stopped(flow) && ['revise', 'resume'].includes(action))
         throw new BridgeError('cancelledWorkflow')
-      if (action === 'accept') {
+      if (action === 'reparse') {
+        const receipt = recoverableReview(flow, state)
+        if (!receipt || receipt.operationId !== args.operationId) throw new BridgeError('cannotReparse')
+        finishReview(flow, receipt.verdict)
+        flow.error = undefined
+        flow.diagnostic = undefined
+      } else if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
         flow.review = requireString(args.feedback, 'verification evidence')
         recordReview(flow, 'caller', 'accept', flow.review)

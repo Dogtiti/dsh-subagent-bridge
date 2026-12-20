@@ -40,7 +40,7 @@
 
 **离线与限制** 命令 Hook 在 DSH 离线时尝试读取上次保存的项目模式，使用安装时的默认配置作为后备。强制模式届时仍会拦截受支持的直接执行，自动模式要求模型说明阻塞。Hook 只能约束 Codex 提供的事件，未受信任、禁用、执行器故障、超时以及未覆盖的工具都可能导致限制无法生效。不要将强制模式当成文件权限或安全沙箱。
 
-**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。更换脚本、Node 路径、端点文件位置或插件默认模式后，检查是否显示「待更新」，更新后重新审查。通过面板修改模式无需重新安装。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
+**配置文件** 插件只在点击安装或更新时合并 `$CODEX_HOME/hooks.json`（通常为 `~/.codex/hooks.json`），保留其他条目，已有文件会在同目录生成 `.dsh-*.bak` 备份。独立辅助脚本位于 `$CODEX_HOME/dsh-subagent-bridge/`。安装命令中不含 MCP 令牌。常规升级和面板内切换模式会保留兼容的脚本及命令，包括 1.1.0 安装的版本，无需重新授权。若 Node 路径、端点文件、历史文件位置或离线默认模式改变，或脚本不再兼容，面板会提示「待更新」。核对原因后再更新，并在 Codex 中审查变更的命令。卸载 DSH 插件前先点「移除」，它保留个人配置、备份和模型分工。
 
 ### 负责人如何调度
 
@@ -69,6 +69,8 @@
 例如，实现与测试并行时，实现者通过自己的语法检查即可交付。仅供后续联测使用的测试文件尚未生成，无需等待或报告阻塞。如果当前任务本身需要另一个任务的产物，请用 `dependsOn` 声明依赖。必需输入缺失或权限不足时仍应报告阻塞。
 
 插件通过提示词分配检查，不拦截 DSH 工具。单次编排派发中，若同一条可识别的前台检查命令连续两次失败，插件会请求停止该执行者，等宿主确认结束后标记阻塞。管道、后台命令和复合命令不计入。检查记录不保存命令参数和输出。
+
+**重新解析审查回执**　旧版遇到 JSON 之后的补充说明时可能把已完成的审查标为阻塞。当 `canReparse` 为真，在任务详情中选择「重新解析审查回执」，或调用 `dsh_workflow({ workflowId, action: "reparse", operationId: control.operationId })`。只读取本轮已保存的原文，不重跑任务或调用模型。调用方负责验收时，审查意见仍需主 Agent 核实。若下一步需要派发模型，编排会暂停等待显式恢复。回执缺失、截断、结论冲突或明确报阻塞时请检查原始回复。
 
 **重新执行**　取消后不能恢复或返工。等 `canRerun` 为真，用户确认后调用 `dsh_workflow({ workflowId, action: "rerun", confirm: true })`。新任务从头执行，可能再次改动文件并产生费用。原记录的 `rerunId` 与新记录的 `rerunOf` 相互关联。重复确认返回同一新任务。
 
@@ -199,6 +201,8 @@ The local installer requires standalone Node.js (22+ recommended). It backs up a
 
 After trusting both hooks, send a request in a new Codex conversation. Return to **Team topology** and select **Check status** under **Codex Hook**. A timestamp confirms that the bridge has received a policy lookup since DSH started. Saving the configuration alone does not confirm that the hooks ran.
 
+Routine upgrades preserve compatible helpers and commands, including the ones installed by 1.1.0. Switching modes in Studio also leaves them unchanged. If the Node executable, endpoint or registry path, offline default, or supported helper changes, check **Update needed** before updating. Review changed commands in Codex. The bridge never grants trust.
+
 Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
 ### Orchestration modes
@@ -210,6 +214,7 @@ Mode defaults to `auto`. The hook queries policy for the working directory on pr
 The bridge's [original prompts](server/prompts.ts) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 
 - `dsh_orchestrate` returns a workflow ID. Follow with `dsh_workflow` to inspect, resume after restart, cancel, revise a named task with feedback, or accept after verification. Independent review precedes planner acceptance. The caller must actively check the work and provide evidence. Workers never invoke native subagents via the bridge.
+- Older versions could block on notes following a valid JSON review. When `canReparse` is true, choose **Reparse review receipt** in task details or call `dsh_workflow({ workflowId, action: "reparse", operationId: control.operationId })`. This reads the current saved receipt without calling a model. Caller-led runs still require verification. Any further dispatch waits for explicit resume. Inspect the original response if the receipt is missing, truncated, contradictory or explicitly blocked.
 - With `independentReview` in a shared checkout, put joint checks and expected evidence in the goal. Workers check local changes. The reviewer checks affected areas first on revision and verifies the full suite before approval. Keep explicit requests, cross-service tests, isolated environments and test matrices separate. With review disabled, assign each check to a worker or the caller.
 - A worker can finish local verification while a parallel worker is still writing tests for the reviewer. Declare required upstream artifacts with `dependsOn`. Report missing inputs or permissions that block the worker's own assignment.
 - Prompts assign checks without intercepting DSH tools. When the same recognized foreground check fails twice in succession in one orchestrated turn, the bridge requests cancellation of that turn and waits for confirmation before blocking it. Pipes, background jobs and compound commands are excluded. Check records omit arguments and output.

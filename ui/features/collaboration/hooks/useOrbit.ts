@@ -52,7 +52,7 @@ export function useOrbit(space: Scene, returning?: boolean) {
               ? t('reviewChanges')
               : c.verdict
                 ? t(c.verdict === 'recommend' ? 'handRecommend' : 'handAccept')
-                : t(e.status || 'unknown')
+                : t(e.kind === 'blocked' ? 'blocked' : e.status || 'unknown')
       return { ...c, color, label: text }
     })
     return { cues: styled, duration }

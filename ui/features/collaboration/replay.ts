@@ -29,6 +29,10 @@ function apply(agents: Agent[], event: Event, batch?: boolean) {
     }
   }
   const job = agents[event.index ?? hub]
+  if (job && review(job)) {
+    if (event.kind === 'blocked') job.status = 'blocked'
+    if (event.kind === 'accept' || event.kind === 'suggest') job.status = 'completed'
+  }
   if (job && ['start', 'finish'].includes(event.kind)) {
     job.status = event.kind === 'start' ? 'running' : event.status!
     job.model = event.model
@@ -106,7 +110,8 @@ export function timeline(space: Scene) {
     apply(agents, event, space.batch)
     const verdict = approval(space, event, i)
     const awaiting = space.caller && event.role === 'independent' && (verdict === 'recommend' || event.kind === 'suggest')
-    const hubState = verdict === 'accept' ? 'completed' : awaiting ? 'awaiting_review' : 'running'
+    const hubState = verdict === 'accept' ? 'completed' : awaiting ? 'awaiting_review' :
+      event.kind === 'blocked' ? 'blocked' : 'running'
     return { time, event, paths, verdict, hubState }
   })
   return { cues, duration: time + 1700 }

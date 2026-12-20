@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { type Target, useStudio } from '@/app/context'
 import { call, asIssue } from '@/services/runtime'
 import { useFailure } from '@/i18n/hooks/useFailure'
-import { diagnostic, t } from '@/i18n'
+import { diagnostic, reviewLabel, t } from '@/i18n'
 import { folder, stageName } from '@/lib/format'
 import { Button } from '@/components/ui/Controls'
 import { Confirm, Modal } from '@/components/ui/Dialog'
@@ -43,7 +43,8 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
     try {
       const next = await call<Detail>(
         flow ? 'workflow' : 'cancel',
-        flow ? { ...target, action, confirm: action === 'rerun' } : target,
+        action === 'reparse' ? { workflowId: flow, action, operationId: info?.reparseOperationId } :
+          flow ? { ...target, action, confirm: action === 'rerun' } : target,
       )
       if (action === 'rerun' && next.workflowId) go(next.workflowId)
       host.refresh()
@@ -83,7 +84,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           {info.issue && <p className={s.error}>{diagnostic(info)}</p>}
           {info.review && (
             <div className={styles.conclusion} data-result="review">
-              <strong>{t(info.review.verdict === 'revise' ? 'reviewChanges' : 'reviewPassed')}</strong>
+              <strong>{reviewLabel(info.review.verdict)}</strong>
               {info.review.feedback && <Markdown text={info.review.feedback} />}
             </div>
           )}
@@ -115,6 +116,9 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               <Button variant="default" onClick={() => go(flow)}>
                 {t('viewSpace')} <Icon name="arrow" />
               </Button>
+            )}
+            {flow && info.reparseOperationId && (
+              <Button disabled={busy} onClick={() => change('reparse')}>{t('reparseReview')}</Button>
             )}
             {info.canResume && (
               <Button disabled={busy} onClick={() => ask('resume')}>

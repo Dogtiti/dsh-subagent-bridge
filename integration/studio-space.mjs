@@ -298,6 +298,18 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   assert.deepEqual((await second).answers, [{ id: 'checks', selected: ['键盘', '鼠标'], custom: '触控' }])
   f.respond()
   f.review()
+  const accepted = f.flow.reviews.pop()
+  f.flow.status = 'blocked'
+  f.flow.reviews.push({ ...accepted, verdict: 'blocked', feedback: 'Invalid JSON',
+    operationId: f.flow.control.operationId })
+  await refresh()
+  const delivery = locate('[data-delivery]')
+  await delivery.getByText('独立审查受阻').waitFor()
+  assert.equal(await delivery.getByText('独立审查建议返工').count(), 0)
+  assert.equal(await delivery.getByText('独立审查通过').count(), 0)
+  f.flow.reviews.pop()
+  f.flow.reviews.push(accepted)
+  f.flow.status = 'awaiting_review'
   await refresh()
   await locate('[data-delivery] [data-markdown]').waitFor()
   await locate('[data-delivery] button').click()

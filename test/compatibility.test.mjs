@@ -28,7 +28,7 @@ const contract = {
   dsh_policy: 'cwd hook',
   dsh_orchestrate:
     'autoClose budget compactTools concurrency cwd! goal! independentReview isolation maxRevisions planner retries tasks timeoutMs waitFor workspace',
-  dsh_workflow: 'action confirm feedback task timeoutMs waitFor workflowId',
+  dsh_workflow: 'action confirm feedback operationId task timeoutMs waitFor workflowId',
 }
 const rpc = (method, params) => handleJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, {})
 test('the public bridge tool inputs and supported MCP revisions remain compatible', async () => {
@@ -57,7 +57,8 @@ test('the public bridge tool inputs and supported MCP revisions remain compatibl
   }
   const props = (name) => tools.find((t) => t.name === name).inputSchema.properties
   assert.deepEqual(props('dsh_batch').waitFor.enum, ['all', 'any', 'first_success'])
-  assert.deepEqual(props('dsh_workflow').action.enum, ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun'])
+  assert.deepEqual(props('dsh_workflow').action.enum, ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse'])
+  assert.equal(props('dsh_workflow').operationId.type, 'string')
   assert.equal(props('dsh_workflow').confirm.type, 'boolean')
   assert.deepEqual(props('dsh_batch').tasks.items.required, ['name', 'message'])
   assert.equal((await rpc('prompts/list')).result.prompts[0].name, 'orchestrate')
