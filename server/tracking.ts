@@ -6,7 +6,7 @@ import { observeCheck } from './checks.js'
 import { finishOperation, operationReport } from './operations.js'
 import { account, dayKey, estimate } from './routing.js'
 import { saveWorkers } from './registry.js'
-import { attachQuestionAnswerer, pendingQuestion, releaseQuestions } from './questions.js'
+import { attachQuestionAnswerer, pendingQuestion, releaseQuestions, workflowQuestion } from './questions.js'
 import { isHostContext, requestIdOf as rpcId } from './sessions.js'
 
 const activity = (event: HostEvent) =>
@@ -207,7 +207,9 @@ export async function refreshStored(ctx: Host, state: State, settings: Settings,
 
 export function describe(ctx: Host, state: State, op: Operation) {
   const session = ctx.get('sessions')?.get?.(op.sessionId)
-  const pending = !op.endedAt && !op.queued && session ? pendingQuestion(ctx, op.sessionId, state) : undefined
+  const pending = !op.endedAt && !op.queued && session
+    ? op.workflowId ? workflowQuestion(ctx, state, op) : pendingQuestion(ctx, op.sessionId, state)
+    : undefined
   let status = op.status
   if (!op.endedAt && status === 'accepted') {
     status = !session

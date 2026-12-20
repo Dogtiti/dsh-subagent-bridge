@@ -253,7 +253,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(defaultWrites, 0)
 })
 
-if (version === '0.3.0-rc.4') test('Studio and MCP wake the real foreground ask tool ahead of a desktop listener', { timeout: 5000 }, async t => {
+if (version === '0.3.0-rc.4') test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
   const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
   const { createScope } = await load('scope')
   const { UserQuestionService } = await load('user-questions')
@@ -313,18 +313,34 @@ if (version === '0.3.0-rc.4') test('Studio and MCP wake the real foreground ask 
   const result = ask('first')
   assert.equal(desktopCalls, 0)
   const { space } = await (await post('collaboration', { workflowId: flow.id })).json()
-  const prompt = space.agents[0].prompt
-  assert.equal(prompt.operationId, operationId)
+  assert.deepEqual(space.agents[0].attention.questions, ['Choose'])
+  assert.doesNotMatch(JSON.stringify(space), /"options"|"instance"|"prompt"/)
   assert.equal(userQuestions.answer(worker, 'first', { answers }), false)
-  const reply = { workflowId: flow.id, operationId, instance: prompt.instance, answers }
-  assert.equal((await post('answer', reply)).status, 200)
+  const call = async (name, args, fail = false) => {
+    const { result } = await handleJsonRpc({
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
+    }, api)
+    assert.equal(!!result.isError, fail, result.content[0].text)
+    if (!fail) return JSON.parse(result.content[0].text)
+  }
+  const decision = async () => {
+    const snapshot = await call('dsh_workflow', { workflowId: flow.id, timeoutMs: 1000 })
+    const q = snapshot.tasks[0].pendingQuestion
+    assert.match(snapshot.next, /current conversation/)
+    assert.equal(q.operationId, operationId)
+    assert.ok(q.instance)
+    return { worker: q.worker, workflowId: q.workflowId, operationId, instance: q.instance, answers }
+  }
+  const reply = await decision()
+  assert.equal((await post('answer', reply)).status, 400)
+  await call('dsh_answer', { worker: 'stats', answers }, true)
+  assert.equal((await call('dsh_answer', reply)).answered, true)
   assert.deepEqual((await result).answers, answers)
   const second = ask('second')
-  assert.equal((await post('answer', reply)).status, 409)
-  const response = await handleJsonRpc({
-    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dsh_answer', arguments: { worker: 'stats', answers } },
-  }, api)
-  assert.equal(JSON.parse(response.result.content[0].text).answered, true)
+  await call('dsh_answer', reply, true)
+  const current = await decision()
+  assert.notEqual(current.instance, reply.instance)
+  assert.equal((await call('dsh_answer', current)).answered, true)
   assert.deepEqual((await second).answers, answers)
   assert.equal(desktopCalls, 0)
   assert.equal(state.openQuestions.size, 0)

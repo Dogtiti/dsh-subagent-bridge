@@ -25,7 +25,7 @@
 
 点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
 
-**v1.2 开发版**默认打开实时流。每张卡片列出任务约定、最近的读取、编辑、搜索和检查。点**去回答**可以从任务流定位待答成员，答案只提交给仍在等待的那一次提问。点击顶部连线切到**完整星轨**，选中成员可查看详情或预览返工影响。调整团队拓扑只影响后续任务。
+**v1.2 开发版**默认打开实时流。每张卡片列出任务约定、最近的读取、编辑、搜索和检查。点**查看问题**可定位等待中的成员。协作空间只展示问题，需要你决定时，主 Agent 会在发起任务的对话里询问。点击顶部连线切到**完整星轨**，选中成员可查看详情或预览返工影响。调整团队拓扑只影响后续任务。
 
 交付摘要分开显示检查结果、独立审查意见和规划者的决定。只有隔离工作树的变更才归属到成员，编辑工具返回不代表文件已改动。珊瑚色虚线表示预计影响范围。实际返工和最终验收仍由原规划者决定。验收通过后点连线上的菱形查看交付摘要。
 
@@ -45,7 +45,7 @@
 - **并行 worker。** `dsh_spawn` 立即返回；`dsh_wait` 阻塞到其中任意一个到达终态。
 - **按次指定模型与项目。** 把 worker 钉在 `provider/model` 上、归入指定项目，且不改动 profile 默认值。
 - **排队或插话。** 由调用方决定后续消息是等当前回合，还是插进当前回合。
-- **默认无人值守。** worker 被告知采用合理默认继续，而不是停下来提问。
+- **三级决策。** 执行者自行处理可逆的实现细节，主 Agent 协调跨任务技术选择，需要你决定时回到原对话询问。
 - **会话隔离。** 派发、问答和结果读取限定在本桥管理的 Worker 内。
 
 ## 环境要求
@@ -119,7 +119,7 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_followup` | 在已有 worker 上再派一轮，复用其上下文 |
 | `dsh_wait` | 一次等多个 worker，任一到达终态即返回 |
 | `dsh_close` | 关闭 worker 并释放名额（会话保留） |
-| `dsh_answer` | 回答 worker 提出的问题（有已知限制，见下） |
+| `dsh_answer` | 向等待中的执行者返回决策（见下文） |
 | `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
 | `dsh_dispatch` | 向本桥创建的会话投递一条消息，返回 `requestId` 与 `seqAtDispatch` |
 | `dsh_read_result` | 长轮询读取 `seqAtDispatch` 之后产生的助手文本 |
@@ -177,41 +177,21 @@ dsh_followup({ worker: "w1", message: "接下来只改 src 下的文件", mode: 
 
 `dsh_task` 对运行中的会话默认拒绝，除非传 `mode: "steer"`，错误信息里也这么写。插话的回复与原任务同一回合，所以桥以**自己那条用户消息**为锚点取回答，而不是这一轮最后一条助手文本。
 
-### 无人值守
+### v1.2 三级决策
 
-执行模型调用 `ask_user_question` 后会等待人工回复。为避免无人值守时任务停在这一步，插件会在派发时追加一条英文指令。其含义如下。
+1. 范围内可逆的实现细节由执行者自行选择，并简要说明假设。可用 `assumeDefaults: false` 关闭这条指令，或用 `assumptionPolicy` 自定义。
+2. 跨任务技术选择由主 Agent 根据已确认的需求和项目证据决定。
+3. 涉及未定的产品规则、新授权、范围变化或不可逆操作，主 Agent 在发起任务的对话里询问，等待你明确答复。DSH 原生审批仍由宿主处理。
 
-> 如果缺少信息或需要在多个选项中做决定，请采用最合理的默认方案，完成任务，并用一行说明你的假设。请自行做决定，不要调用 `ask_user_question`。
+执行者调用 `ask_user_question` 时，等待中的 `dsh_workflow` 提前返回。主 Agent 从任务或控制步骤的 `pendingQuestion` 读取当前问题，一次提交整组答案，随后继续等待同一个工作流。
 
-普通派发默认开启（`assumeDefaults: false` 可关闭）。编排、批量工作流及已提到 `ask_user_question` 的消息不追加这条指令。
-
-想换成中文——或者任何自己的措辞——用 `assumptionPolicy`：
-
-```yaml
-config:
-  assumptionPolicy: "如果缺少必要信息，直接采用最合理的默认做法做完，并在结果里用一行说明你的假设。"
+```js
+const { worker, workflowId, operationId, instance } = pendingQuestion
+await dsh_answer({ worker, workflowId, operationId, instance, answers: [{ id: "mode", selected: ["快速"] }] })
+await dsh_workflow({ workflowId, timeoutMs: 240000 })
 ```
 
-> 指令正文是中文时，桥用全角括号包裹；英文等其他语言用半角括号。
-
-### 问题上报
-
-worker 真的提问时，`dsh_wait` 会把问题带出来：
-
-```jsonc
-{
-  "status": { "w1": "running" },
-  "pendingQuestion": {
-    "callId": "call_abc",
-    "questions": [{ "id": "mode", "question": "用哪种模式？", "options": [{ "label": "快速" }] }]
-  },
-  "next": "blocked on a question: answer it with dsh_answer, or call dsh_wait again"
-}
-```
-
-`dsh_answer({ worker, answers: [{ id: "mode", selected: ["快速"] }] })` 提交答案。
-
-**宿主兼容性**  宿主将问题交给桥的监听器时，可以在阻塞期间直接回答。其他情况下尝试 `userQuestions.answer()`，返回 `answered: false` 时请在 DSH 中处理。
+问题撤回或已过期时，重新获取当前问题，禁止将旧答案套用到新问题。独立派发的执行者仍支持 `dsh_wait` 和 `dsh_answer({ worker, answers })`。桥无法唤醒已结束的主对话，此时请回到原对话继续查询。仅宿主可处理的问题仍由 DSH 接管。
 
 ## 升级说明
 

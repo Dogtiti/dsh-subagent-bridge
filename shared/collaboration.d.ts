@@ -9,16 +9,6 @@ export type Activity = {
   file?: string
   runner?: string
 }
-export type Prompt = {
-  instance: string
-  operationId: string
-  questions: {
-    id: string
-    question: string
-    multiSelect?: boolean
-    options?: { label: string; description?: string }[]
-  }[]
-}
 export type Delivery = {
   observed: { agent: string; checks?: Agent['checks']; changes?: string[]; count?: number }[]
   report?: { verdict: string; task?: string; text: string }
@@ -27,7 +17,6 @@ export type Delivery = {
 export type Agent = {
   key?: string
   activities?: Activity[]
-  prompt?: Prompt
   route?: string
   name?: string
   type?: string

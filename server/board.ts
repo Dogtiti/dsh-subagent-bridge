@@ -20,7 +20,7 @@ type WorkerCard = {
   budgetExceeded?: boolean
 }
 import { MAX_PERSISTED_WORKERS } from './constants.js'
-import { panelQuestion, questionOperation } from './questions.js'
+import { workflowQuestion, questionOperation } from './questions.js'
 import { saveWorkers } from './registry.js'
 import { safeTitle } from './sessions.js'
 import { describe, refresh } from './tracking.js'
@@ -50,13 +50,13 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
   const tasks = flow.tasks
   const jobs = [flow.control, ...tasks].filter(job => job != null)
   // The session can open a waiter before the scheduler updates the job.
-  // Only offer the answer shortcut for an instance this panel can submit.
-  const answerable = flow.status === 'running' && jobs.find(job => {
+  // Link to the current waiting worker without sending choices to Studio.
+  const waiting = flow.status === 'running' && jobs.find(job => {
     if (!job.operationId || job.status !== 'running') return false
     const op = state.operations.get(job.operationId)
-    return op?.workflowId === flow.id && op.taskName === job.worker && panelQuestion(ctx, state, op)
+    return op?.workflowId === flow.id && op.taskName === job.worker && workflowQuestion(ctx, state, op)
   })
-  const pending = answerable || jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
+  const pending = waiting || jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
   const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
   const current = pending ?? jobs.find((job) => ['running', 'dispatching', 'accepted'].includes(job.status))
   const status = flow.status === 'running' && pending ? 'waiting' : flow.status
@@ -88,9 +88,9 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
     focus: focus === flow.control ? undefined : focus?.name,
     issue: lane === 'blocked' ? excerpt(question || failure?.error) : undefined,
     diagnostic: lane === 'blocked' && !question ? failure?.diagnostic : undefined,
-    waitingKey: answerable ? (answerable === flow.control
-      ? 'role:' + (/^bridge_(plan|replan|independent|review)_/.exec(answerable.name)?.[1] ?? flow.stage)
-      : 'task:' + answerable.name) : undefined,
+    waitingKey: waiting ? (waiting === flow.control
+      ? 'role:' + (/^bridge_(plan|replan|independent|review)_/.exec(waiting.name)?.[1] ?? flow.stage)
+      : 'task:' + waiting.name) : undefined,
     budgetExceeded: flow.budgetExceeded,
     review: currentReview(flow),
   }
@@ -119,7 +119,7 @@ function conversations(ctx: Host, state: State, jobs: Link[]) {
   })
 }
 
-const questions = (jobs: Pick<Job, "pendingQuestion">[]) => jobs.flatMap((job) => job.pendingQuestion?.questions?.map((q) => q.question) ?? [])
+const questions = (jobs: Pick<Result, "pendingQuestion">[]) => jobs.flatMap((job) => job.pendingQuestion?.questions?.map((q) => q.question) ?? [])
 const brief = (text?: string) => (text && text.length > 420 ? text.slice(0, 420) + '…' : text)
 
 // The drawer needs the decision and outstanding questions, not the event log.

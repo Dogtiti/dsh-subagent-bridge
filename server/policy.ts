@@ -11,12 +11,13 @@ export function withAssumptionPolicy(settings: Settings, message: string) {
   return `${message}\n\n${brackets[0]}${policy}${brackets[1]}`
 }
 
-/**
- * Take over the questions a worker asks, so the calling agent can answer them.
- *
- * `ask_user_question` pauses the tool call until something answers on the
- * `user-questions/request` waterfall. The Web UI answers from the browser; for a worker
- * nobody is watching, the bridge answers instead and forwards the question to its caller.
- * @param state - bridge state.
- * @param agent - live agent of the worker session.
- */
+// A workflow has a live caller. Escalate uncertainties before a turn ends so
+// that the caller can supply the answer without spending a revision.
+export function workflowInstructions(settings: Settings, message: string) {
+  const custom = typeof settings.assumptionPolicy === 'string' ? settings.assumptionPolicy.trim() : ''
+  return [
+    message,
+    settings.assumeDefaults && (custom || ASSUMPTION_POLICY),
+    'For unresolved cross-task decisions or user choices, use ask_user_question with concise options for the calling agent. Never use it to bypass host approvals. If unavailable, report BLOCKED: with the missing decision. Do not repeat a resolved question.',
+  ].filter(Boolean).join('\n')
+}

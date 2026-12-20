@@ -138,11 +138,14 @@ export const TOOLS: Tool[] = [
   {
     name: 'dsh_answer',
     description:
-      'Answer a question a worker is blocked on (ask_user_question) on the user behalf. dsh_wait reports such a question as pendingQuestion; every question id in it must appear exactly once in answers.',
+      'Answer a pendingQuestion once. For workflows copy worker, workflowId, operationId and instance from the latest dsh_workflow response. Resolve technical issues from evidence. Ask the user in the current conversation before making product, authority or scope decisions.',
     inputSchema: {
       type: 'object',
       properties: {
         worker: { type: 'string', description: 'task_name or session id of the blocked worker.' },
+        workflowId: { type: 'string', description: 'Required for workflow questions.' },
+        operationId: { type: 'string', description: 'Current workflow attempt.' },
+        instance: { type: 'string', description: 'Current question instance. Never reuse it.' },
         answers: {
           type: 'array',
           description: 'One entry per pending question.',
@@ -153,7 +156,7 @@ export const TOOLS: Tool[] = [
               selected: {
                 type: 'array',
                 items: { type: 'string' },
-                description: 'Chosen option labels; empty when the question is being skipped.',
+                description: 'Chosen option labels; use an empty array with a custom answer.',
               },
               custom: { type: 'string', description: 'Free-form answer when no option fits.' },
             },
@@ -275,7 +278,7 @@ add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules
 add('dsh_orchestrate', 'Use when the project policy or user requests orchestration. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
   ...batch, compactTools: { type: 'boolean', description: 'Limit coding and review turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
-add('dsh_workflow', 'Inspect runs. Supply feedback for acceptance or revision. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID.', {
+add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID.', {
   workflowId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
   action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun'] },
 })

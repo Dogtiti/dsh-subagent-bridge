@@ -41,7 +41,7 @@ export const MAX_RESULT_CHARS = 20000
 export const MAX_WAIT_SECONDS = 55
 
 export const ASSUMPTION_POLICY =
-  'If information is missing or a choice between options is required, pick the most reasonable default, finish the task, and state the assumption in one line. Do not hand the decision back to the user and do not call ask_user_question.'
+  'For reversible implementation details within scope, pick the most reasonable default, note the assumption briefly and do not call ask_user_question. Never guess a product rule, change a shared contract, assume permission or take irreversible action. Raise such decisions with the calling agent before proceeding.'
 
 /**
  * Attach the standing instruction when the deployment wants it.

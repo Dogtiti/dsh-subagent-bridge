@@ -40,7 +40,7 @@ export function useReturn(space: Scene) {
         a.status,
         a.attempt?.startedAt,
         a.attempt?.durationMs,
-        a.prompt?.instance,
+        a.attention?.questions?.join('\n'),
         lastSeq,
         a.attempt?.tokens,
         a.activity,

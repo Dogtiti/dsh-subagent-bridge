@@ -12,8 +12,9 @@ import { randomUUID } from 'node:crypto'
 import { MAX_BLOCKING_SECONDS, MAX_WAIT_SECONDS } from './constants.js'
 import { takeDispatchSlot } from './guards.js'
 import { beginOperation, finishOperation, operationReport } from './operations.js'
+import { CALLER_DECISIONS, DECISION_GUIDE } from './prompts.js'
 import { withAssumptionPolicy } from './policy.js'
-import { panelQuestion, consumeQuestion, validAnswers, askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
+import { workflowQuestion, consumeQuestion, validAnswers, askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
 import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, isHostContext, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
 import { scopeTools, releaseTools } from './context.js'
@@ -88,7 +89,7 @@ export function createState(state: Partial<State> = {}): State {
 export function createBridge(ctx: Host, initial: Partial<State>, settings: Settings) {
   const state = createState(initial)
   const worker = workerApi(ctx, state, settings)
-  const api = Object.assign(worker, workflows(worker, state, settings))
+  const api = Object.assign(worker, workflows(worker, state, settings, ctx))
   return { state, api }
 }
 
@@ -561,7 +562,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
       return {
         sessionId: targetId, created, status,
-        ...(status === 'waiting' ? { running: true, pendingQuestion: asked, next: 'Use dsh_answer then dsh_wait.' } : status === 'timeout' ? {
+        ...(status === 'waiting' ? { running: true, pendingQuestion: asked, next: CALLER_DECISIONS + ' Use dsh_answer then dsh_wait.' } : status === 'timeout' ? {
           running: true,
           next: `the worker is still running; do not end the turn. Call dsh_wait({targets:["${targetId}"],timeoutMs:${String(MAX_BLOCKING_SECONDS * 1000)}}) and repeat until it is not "running".`,
         } : status === 'cancelled' ? {
@@ -625,7 +626,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
             status,
             timedOut: false,
             waitedMs,
-            ...(asked === undefined ? {} : { pendingQuestion: asked, next: 'Answer with dsh_answer, then call dsh_wait.' }),
+            ...(asked === undefined ? {} : { pendingQuestion: asked, next: 'workflowId' in asked ? DECISION_GUIDE : CALLER_DECISIONS + ' Use dsh_answer then dsh_wait.' }),
             ...(reports === undefined ? {} : { report: reports }),
           }
         }
@@ -651,20 +652,22 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
     },
 
-    async answer({ worker, sessionId, answers, panel }: {
+    async answer({ worker, sessionId, answers, workflowId, operationId, instance }: {
       worker?: string; sessionId?: string; answers: Answer[]
-      panel?: { workflowId: string; operationId: string; instance: string }
+      workflowId?: string; operationId?: string; instance?: string
     }) {
       const target = worker === undefined ? sessionId : (resolveWorker(state, worker)?.sessionId ?? worker)
       if (typeof target !== 'string' || target === '') throw new Error('name a worker or a sessionId')
       requireOwned(target)
       const op = questionOperation(state, target)
       if (!op || refresh(ctx, state, settings, op) || op.queued) throw new Error('No active Bridge question for this worker')
-      // Keep this compare-and-set synchronous with both MCP and panel submissions.
-      if (panel) {
-        const prompt = panelQuestion(ctx, state, op)
-        if (!prompt || op.workflowId !== panel.workflowId || op.operationId !== panel.operationId ||
-            panel.instance !== prompt.instance || !validAnswers(prompt, answers)) throw new Error('Question changed')
+      // A workflow answer is bound to the exact request, even when the same
+      // worker immediately asks another question using the same option IDs.
+      if (op.workflowId || workflowId != null || operationId != null || instance != null) {
+        const prompt = workflowQuestion(ctx, state, op)
+        if (!prompt || workflowId !== prompt.workflowId || operationId !== prompt.operationId ||
+            instance !== prompt.instance || !validAnswers(prompt, answers))
+          throw new Error('Question changed or invalid answer. Refresh dsh_workflow before answering.')
         answers = answers.map(({ id, selected, custom }) => ({ id, selected, ...(custom && { custom }) }))
       }
       const open = state.openQuestions?.get(target)
@@ -686,7 +689,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
       const accepted = service.answer(agent, asked.callId, { answers })
       if (accepted === true) {
-        consumeQuestion(op, asked)
+        consumeQuestion(state, op, asked)
         state.panelEvents?.touch()
       }
       return { answered: accepted === true, callId: asked.callId, sessionId: target }

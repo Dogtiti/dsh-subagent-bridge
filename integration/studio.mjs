@@ -162,7 +162,7 @@ try {
       state.requests.push(action)
       if (action === 'codexHooks' && state.hookError)
         return Response.json(state.hookError, { status: 400 })
-      const data = state.realProjection && ['board', 'collaboration', 'answer'].includes(action)
+      const data = state.realProjection && ['board', 'collaboration'].includes(action)
         ? { [action]: await window.spaceRequest(action, args) }
         : {
         projects: { projects },

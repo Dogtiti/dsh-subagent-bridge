@@ -120,7 +120,6 @@
 .tile footer,
 .log div,
 .scope div,
-.choices,
 .checks,
 .checks > span,
 .delivery > div:first-child strong {
@@ -235,12 +234,10 @@
 .log span {
   color: var(--dim);
 }
-.log small[data-failed='true'],
-.reply p {
+.log small[data-failed='true'] {
   color: var(--red);
 }
-.checks,
-.choices {
+.checks {
   flex-wrap: wrap;
   gap: 6px;
 }
@@ -250,7 +247,7 @@
   padding: 4px 8px;
   border-radius: 7px;
 }
-.reply,
+.decision,
 .preview {
   border-radius: 12px;
   background: color-mix(in srgb, #e9a632 10%, var(--paper));
@@ -264,29 +261,9 @@
   background: #fa827513;
   border-color: #fa827550;
 }
-.reply button {
-  white-space: normal;
-}
-.reply > button {
-  justify-self: end;
-  padding-inline: 13px;
-}
-.choices:not(:empty) {
-  margin: 10px 0 0;
-}
-.choices button,
-.reply input {
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 10px;
-}
-.reply input {
-  margin-top: 8px;
-  font-size: 12px;
-}
-.choices button[aria-pressed='true'] {
-  border-color: var(--text);
+.decision {
+  overflow-wrap: anywhere;
+  gap: 5px;
 }
 .delivery {
   padding: 18px 21px 22px;

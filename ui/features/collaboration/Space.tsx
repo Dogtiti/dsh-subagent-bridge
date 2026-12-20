@@ -8,7 +8,6 @@ import { Picker } from '@/components/ui/Combobox'
 import { Icon } from '@/components/ui/Icon'
 import { Status } from '@/components/common/Status'
 import { useOrbit } from './hooks/useOrbit'
-import { useReplies } from './hooks/useReplies'
 import { AgentCard } from './components/AgentCard'
 import { Delivery } from './components/Delivery'
 import { Pulse } from './components/Pulse'
@@ -83,7 +82,6 @@ function Stage({
   exit: () => void
 }) {
   const { lang, detail } = useStudio()
-  const reply = useReplies(space)
   const { delta, returning, dismissNotice } = useReturn(space)
   const {
     view, setView, live,
@@ -92,7 +90,7 @@ function Stage({
     showReceipt, controls,
   } = useOrbit(space, returning)
   const { agents, lead, summary, accepted, receipt, replay, ended, play, move } = controls
-  const actions = { scene: space, inspect, reply }
+  const actions = { scene: space, inspect }
   const title = items.find((x) => x.workflowId === space.workflowId)?.goal
   return (
     <div data-stage="" className={s.workspace} onClickCapture={dismissNotice} onKeyDownCapture={dismissNotice}>

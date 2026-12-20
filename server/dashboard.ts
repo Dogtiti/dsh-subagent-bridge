@@ -86,8 +86,6 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
             action?: string
             confirm?: boolean
             workflowId?: string
-            instance?: string
-            answers?: import('./api.js').Answer[]
             checkBuild?: boolean
             cwd?: string
             operationId?: string
@@ -114,17 +112,6 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
           }
           if (args.action !== 'status' && args.confirm !== true) return failure(new BridgeError('hookConfirmation'), 400)
           return json(await api.codexHooks(args.action ?? ''))
-        }
-        if (action === 'answer') {
-          const { workflowId, operationId, instance, answers } = args
-          const op = operationId && state.operations.get(operationId)
-          if (!workflowId || !operationId || !instance || !answers || !op || op.workflowId !== workflowId)
-            return json({ error: 'Question unavailable' }, 409)
-          try {
-            const result = await api.answer({ sessionId: op.sessionId, answers, panel: { workflowId, operationId, instance } })
-            if (result.answered) return json({ answered: true })
-          } catch { /* The caller may have answered it or the worker may be gone. */ }
-          return json({ error: 'Question unavailable' }, 409)
         }
         if (action === 'collaboration') {
           await state.reconcile?.()

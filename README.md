@@ -25,7 +25,7 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 
 Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
 
-**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **Answer now** in Task flow to jump to a waiting worker. An answer applies only to that specific question. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
+**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **View question** in Task flow to find a waiting worker. Questions are read-only in Studio. The lead agent asks you in the original conversation when your decision is needed. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
 
 Delivery separates observed checks, the independent review and the planner’s decision. Only changes from isolated worktrees are attributed to a worker. An edit call alone cannot establish a file change. Dashed coral lines preview downstream impact. The original planner retains control of revisions and final approval. After approval, select the diamond on the path to see delivery details.
 
@@ -45,7 +45,7 @@ With trusted hooks and the default `auto` mode, describe the work in plain langu
 - **Parallel workers.** `dsh_spawn` returns immediately; `dsh_wait` blocks until any of them settles.
 - **Per-call model and project.** Pin a worker to `provider/model` and file it under a named workspace without touching profile defaults.
 - **Queue or steer.** Choose whether a follow-up waits for the running turn or is inserted into it.
-- **Unattended by default.** Workers are told to assume a reasonable default instead of stopping to ask.
+- **Three levels of decisions.** Workers handle reversible details. The lead agent resolves technical questions and asks you for decisions that need your authority.
 - **Session isolation.** Dispatch, questions and results stay within Bridge-managed worker sessions.
 
 ## Requirements
@@ -119,7 +119,7 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 | `dsh_followup` | Another round on an existing worker, reusing its context |
 | `dsh_wait` | Wait on several workers at once; returns when any reaches a terminal state |
 | `dsh_close` | Close a worker and free its slot (the session stays) |
-| `dsh_answer` | Answer a worker's question (limited — see below) |
+| `dsh_answer` | Return a decision to a waiting worker (see below) |
 | `dsh_list_workers` | List workers started by this bridge and their live status |
 | `dsh_dispatch` | Deliver one message to a Bridge-created session and return `requestId` and `seqAtDispatch` |
 | `dsh_read_result` | Long-poll the assistant text produced after `seqAtDispatch` |
@@ -177,43 +177,21 @@ Two measured facts:
 
 `dsh_task` refuses a running session unless `mode: "steer"` is given, and the error message says so. A steered reply shares the turn with the original task, so the bridge anchors the answer on its own user message rather than the turn's last assistant text.
 
-### Unattended workers
+### Worker decisions in v1.2
 
-A worker that calls `ask_user_question` waits for a human. When the caller is another agent, nobody is there. So the bridge appends a standing instruction to every delegated task:
+1. Workers choose reasonable defaults for reversible details within scope and briefly record assumptions. Set `assumeDefaults: false` to disable that instruction or customize it with `assumptionPolicy`.
+2. For unresolved questions across tasks, the lead agent uses the agreed requirements and project evidence to decide.
+3. If the choice needs product input, new permissions, a scope change or an irreversible action, the lead agent asks in the original conversation and waits for your reply. DSH still handles its native approvals.
 
-```
-(If information is missing, or a choice between options is required, pick the most
- reasonable default, finish the task, and state the assumption in one line. Do not
- hand the decision back to the user and do not call ask_user_question.)
-```
+When a worker calls `ask_user_question`, an active `dsh_workflow` wait returns early with `pendingQuestion` on a task or control step. Use the latest question for that workflow and attempt. Send all answers together, then continue waiting on the same workflow.
 
-On by default (`assumeDefaults: false` disables it). Batch and orchestration workflows skip this instruction, as do prompts that already mention `ask_user_question`.
-
-Use `assumptionPolicy` to customize the instruction.
-
-```yaml
-config:
-  assumptionPolicy: "If information is missing, choose a reasonable default, finish the task, and state your assumption in one line."
+```js
+const { worker, workflowId, operationId, instance } = pendingQuestion
+await dsh_answer({ worker, workflowId, operationId, instance, answers: [{ id: "mode", selected: ["Fast"] }] })
+await dsh_workflow({ workflowId, timeoutMs: 240000 })
 ```
 
-### Questions (`pendingQuestion`)
-
-If a worker does ask, `dsh_wait` reports it:
-
-```jsonc
-{
-  "status": { "w1": "running" },
-  "pendingQuestion": {
-    "callId": "call_abc",
-    "questions": [{ "id": "mode", "question": "Which mode?", "options": [{ "label": "Fast" }] }]
-  },
-  "next": "blocked on a question: answer it with dsh_answer, or call dsh_wait again"
-}
-```
-
-`dsh_answer({ worker, answers: [{ id: "mode", selected: ["Fast"] }] })` submits a batch.
-
-**Host compatibility**  The bridge can answer an open question when the host sends it to the bridge listener. Otherwise it tries the continued-question API. Use DSH if it returns `answered: false`.
+Refresh after a withdrawal or a stale answer. Never replay an old choice against a new question. Standalone workers still support `dsh_wait` and `dsh_answer({ worker, answers })`. If the caller has stopped, resume the original conversation to check the workflow. The bridge cannot wake an ended chat. Host-only questions stay with DSH.
 
 ## Upgrade notes
 

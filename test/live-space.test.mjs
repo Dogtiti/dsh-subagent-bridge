@@ -43,7 +43,7 @@ function fixture(continued) {
         },
       })[key],
   }
-  const { state, api } = createBridge(ctx, {}, DEFAULTS)
+  const { state, api } = createBridge(ctx, {}, { ...DEFAULTS, workersFile: '' })
   state.reconcile = undefined
   const op = {
     workflowId: 'work',
@@ -107,7 +107,7 @@ function fixture(continued) {
     post,
     delivered: () => delivered,
     pending: () => pendingQuestion(ctx, 's', state),
-    ask: (questions, signal) => handler({ agent, questions, signal }, () => assert.fail('unclaimed question')),
+    ask: (questions, signal, next = () => assert.fail('unclaimed question')) => handler({ agent, questions, signal }, next),
   }
 }
 
@@ -202,41 +202,86 @@ test('unsafe or foreign tool paths cannot become labels', () => {
 
 const questions = [{ id: 'q', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
 const answers = [{ id: 'q', selected: ['A'] }]
-const input = (f) => {
-  const { instance, operationId } = f.read().agents[0].prompt
-  return { workflowId: 'work', operationId, instance, answers }
+const input = async f => {
+  const result = await f.api.workflow({ workflowId: 'work' })
+  const prompt = result.tasks[0].pendingQuestion
+  assert.equal(prompt.operationId, 'one')
+  assert.equal(prompt.workflowId, 'work')
+  assert.equal(prompt.worker, 'worker')
+  assert.ok(prompt.instance)
+  assert.match(result.next, /current conversation/)
+  const { worker, workflowId, operationId, instance } = prompt
+  return { worker, workflowId, operationId, instance, answers }
 }
-test('same worker and ids, new instance. Withdrawal, stale tabs, invalid choices and duplicates fail closed', async () => {
+
+test('host approvals and unsupported forms never become hidden Bridge waiters', () => {
+  const f = fixture()
+  for (const batch of [
+    [{ ...questions[0], intent: { kind: 'approval' } }],
+    [...questions, ...questions],
+    [{ ...questions[0], question: 'x'.repeat(2049) }],
+    [{ ...questions[0], options: [{ label: 'A' }, { label: 'A' }] }],
+  ]) {
+    assert.equal(f.ask(batch, undefined, () => 'host'), 'host')
+    assert.equal(f.state.openQuestions.size, 0)
+  }
+})
+
+test('control questions resume the same workflow without dispatching another job', async () => {
+  const f = fixture()
+  f.flow.control = f.flow.tasks.pop()
+  const pending = f.ask(questions)
+  const snapshot = await f.api.workflow({ workflowId: f.flow.id })
+  const { worker, workflowId, operationId, instance } = snapshot.control.pendingQuestion
+  assert.match(snapshot.next, /current conversation/)
+  await f.api.answer({ worker, workflowId, operationId, instance, answers })
+  assert.deepEqual(await pending, { answers })
+  assert.equal(f.flow.control.pendingQuestion, undefined)
+})
+
+test('workflow wakes the caller, keeps Studio read-only and rejects stale or duplicate answers', async () => {
   const f = fixture()
   const controller = new AbortController()
+  const wait = f.api.workflow({ workflowId: 'work', timeoutMs: 5000 })
+  await new Promise(resolve => setTimeout(resolve, 20))
   const first = f.ask(questions, controller.signal)
-  const stale = input(f)
+  const initial = await wait
+  assert.deepEqual(initial.tasks[0].pendingQuestion.questions, questions)
+  const stale = await input(f)
+  assert.equal(stale.instance, initial.tasks[0].pendingQuestion.instance)
   controller.abort()
   await assert.rejects(first, /withdrawn/)
   const second = f.ask(questions)
-  const good = input(f)
+  const good = await input(f)
   assert.notEqual(stale.instance, good.instance)
-  assert.equal(position(f.read(), 0)[0].prompt, undefined)
+  const scene = f.read()
+  assert.equal(scene.agents[0].status, 'waiting')
+  assert.deepEqual(scene.agents[0].attention.questions, ['Which?'])
+  assert.doesNotMatch(JSON.stringify(scene), /options|instance|prompt/)
+  assert.equal(position(scene, 0)[0].attention, undefined)
+  assert.equal((await f.post(good, { 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.equal((await f.post(good)).status, 400)
   for (const wrong of [
-    stale,
+    stale, { worker: 'worker', answers },
     { ...good, workflowId: 'other' },
     { ...good, operationId: 'other' },
     ...[
-      [],
-      [...answers, ...answers],
+      [], [...answers, ...answers],
       [{ id: 'q', selected: ['A', 'B'] }],
       [{ id: 'q', selected: ['C'] }],
       [{ id: 'q', selected: [], custom: ' ' }],
     ].map((answers) => ({ ...good, answers })),
-  ])
-    assert.equal((await f.post(wrong)).status, 409)
-  assert.equal((await f.post(good, { 'sec-fetch-site': 'cross-site' })).status, 403)
-  assert.deepEqual((await Promise.all([f.post(good), f.post(good)])).map((r) => r.status).sort(), [200, 409])
+  ]) await assert.rejects(f.api.answer(wrong), /Question changed/)
+  const results = await Promise.allSettled([f.api.answer(good), f.api.answer(good)])
+  assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected'])
   assert.deepEqual(await second, { answers })
-  assert.equal(f.read().agents[0].prompt, undefined)
+  const after = await f.api.workflow({ workflowId: 'work' })
+  assert.equal(after.tasks[0].pendingQuestion, undefined)
+  assert.equal(after.next, undefined)
+  assert.equal(f.read().agents[0].attention, undefined)
 })
 
-test('task flow offers a direct jump only for a currently answerable instance', async () => {
+test('task flow links to the waiting agent, and drops the link after the caller responds', async () => {
   const f = fixture()
   const board = async () => {
     const res = await f.route.fetch(
@@ -250,7 +295,7 @@ test('task flow offers a direct jump only for a currently answerable instance', 
   }
   const answer = f.ask(questions)
   assert.equal((await board()).waitingKey, 'task:code')
-  assert.equal((await f.post(input(f))).status, 200)
+  await f.api.answer(await input(f))
   await answer
   assert.equal((await board()).waitingKey, undefined)
 })
@@ -267,26 +312,22 @@ test('closing the host session cannot strand a withdrawn question', async () => 
   assert.equal(f.state.openQuestions.size, 0)
 })
 
-test('multi-select and custom answers submit as one batch. An MCP answer invalidates the pending panel', async () => {
+test('MCP returns a whole batch with multiple selections and a custom answer', async () => {
   const f = fixture()
   const batch = f.ask([
     { ...questions[0], multiSelect: true },
     { id: 'name', question: 'Name' },
   ])
   const data = {
-    ...input(f),
+    ...await input(f),
     answers: [
       { id: 'q', selected: ['A', 'B'] },
       { id: 'name', selected: [], custom: 'Kit' },
     ],
   }
-  assert.equal((await f.post(data)).status, 200)
+  assert.equal((await f.api.answer(data)).answered, true)
   assert.deepEqual((await batch).answers, data.answers)
-  const pending = f.ask(questions)
-  const old = input(f)
-  await f.api.answer({ sessionId: 's', answers })
-  assert.equal((await f.post(old)).status, 409)
-  await pending
+  await assert.rejects(f.api.answer(data))
 })
 
 test('a logged question can only be answered when the host exposes that exact continued call', async () => {
@@ -294,22 +335,22 @@ test('a logged question can only be answered when the host exposes that exact co
   const f = fixture(() => available)
   f.emit('tool/call', { name: 'ask_user_question', callId: 'c', arguments: JSON.stringify({ questions }) })
   assert.equal(f.pending().callId, 'c')
-  assert.equal(f.read().agents[0].prompt, undefined)
+  assert.equal(f.read().agents[0].attention, undefined)
   available.push({ callId: 'c' })
-  const data = input(f)
+  const data = await input(f)
   available.pop()
-  assert.equal((await f.post(data)).status, 409)
+  await assert.rejects(f.api.answer(data))
   assert.equal(f.delivered(), 0)
   available.push({ callId: 'c' })
-  assert.equal((await f.post(data)).status, 200)
-  assert.equal((await f.post(data)).status, 409)
+  assert.equal((await f.api.answer(data)).answered, true)
+  await assert.rejects(f.api.answer(data))
   assert.equal(f.delivered(), 1)
 })
 
 test('a disposed host projection leaves the logged question read-only', () => {
   const f = fixture(() => { throw new Error('disposed') })
   f.emit('tool/call', { name: 'ask_user_question', callId: 'c', arguments: JSON.stringify({ questions }) })
-  assert.equal(f.read().agents[0].prompt, undefined)
+  assert.equal(f.read().agents[0].attention, undefined)
   assert.equal(f.delivered(), 0)
 })
 
@@ -318,21 +359,21 @@ test('legacy host accepts once before result arrives and tracks the call seq eve
   const ask = () =>
     f.emit('tool/call', { name: 'ask_user_question', callId: 'c', arguments: JSON.stringify({ questions }) })
   ask()
-  const data = input(f)
+  const data = await input(f)
   f.emit('step/start', {})
-  assert.equal((await f.post(data)).status, 200)
-  assert.equal((await f.post(data)).status, 409)
+  assert.equal((await f.api.answer(data)).answered, true)
+  await assert.rejects(f.api.answer(data))
   assert.equal(f.pending(), undefined)
   f.emit('tool/result', { message: { toolCallId: 'c' } })
   ask()
-  assert.notEqual(input(f).instance, data.instance)
-  assert.equal((await f.post(data)).status, 409)
+  assert.notEqual((await input(f)).instance, data.instance)
+  await assert.rejects(f.api.answer(data))
   f.emit('tool/result', { message: { toolCallId: 'c' } })
   assert.equal(f.pending(), undefined)
   assert.equal(f.delivered(), 1)
 })
 
-test('a stale panel cannot answer after ownership, active workflow or agent assignment changes', async () => {
+test('the caller cannot answer after ownership, active workflow or agent assignment changes', async () => {
   for (const change of [
     (f) => f.state.owned.clear(),
     (f) => (f.job.worker = 'another'),
@@ -346,9 +387,9 @@ test('a stale panel cannot answer after ownership, active workflow or agent assi
     const f = fixture()
     const controller = new AbortController()
     const answer = f.ask(questions, controller.signal)
-    const data = input(f)
+    const data = await input(f)
     change(f)
-    assert.equal((await f.post(data)).status, 409)
+    await assert.rejects(f.api.answer(data))
     controller.abort()
     await assert.rejects(answer, /withdrawn/)
   }
