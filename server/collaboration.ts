@@ -76,7 +76,9 @@ function delivery(flow: Workflow, agents: Agent[]): Delivery {
     const r = reviews.findLast((item) => item.role === role)
     if (!r) return
     const text = r.feedback ?? ''
-    return { verdict: r.verdict, task: r.task, text: text.length > 2400 ? text.slice(0, 2400) + '…' : text }
+    const diagnostic = r.verdict === 'blocked' && r.operationId === flow.control?.operationId ? flow.diagnostic : undefined
+    return { verdict: r.verdict, task: r.task, text: text.length > 2400 ? text.slice(0, 2400) + '…' : text,
+      ...(diagnostic && { diagnostic }) }
   }
   const decision = summary(flow.planner === 'caller' ? 'caller' : 'review')
   return {
@@ -197,6 +199,13 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
     const agent = agents[index]
     agent.route = routing(job, 'planning')
     agent.status = agent.prompt || agent.attention?.questions ? 'waiting' : status(job)
+    // The turn can finish successfully while its verdict is unusable.
+    const latest = flow.reviews?.at(-1)
+    if (flow.status === 'blocked' && job.status === 'completed' && latest?.verdict === 'blocked' &&
+        latest.role === role && latest.revision === flow.revisions && latest.operationId === job.operationId) {
+      agent.status = 'blocked'
+      agent.attention = { issue: latest.feedback.slice(0, 420), diagnostic: flow.diagnostic }
+    }
     if (!job.operationId || ['queued', 'dispatching'].includes(job.status)) {
       agent.checks = agent.attempt = agent.activity = agent.activities = agent.prompt = undefined
       agent.attention = attention(state, job)

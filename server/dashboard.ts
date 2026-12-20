@@ -164,7 +164,7 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
           )
           return json(routes.flat().sort())
         }
-        if (action === 'workflow' && !['status', 'cancel', 'resume', 'rerun'].includes(args.action ?? 'status'))
+        if (action === 'workflow' && !['status', 'cancel', 'resume', 'rerun', 'reparse'].includes(args.action ?? 'status'))
           return failure(new BridgeError('unsupportedAction'), 400)
         if (!['policy', 'configure', 'result', 'cancel', 'workflow'].includes(action))
           return failure(new BridgeError('unknownAction'), 400)

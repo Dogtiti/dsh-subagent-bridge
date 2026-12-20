@@ -25,6 +25,8 @@ export const descriptions = {
   disabled: 'Orchestration is disabled for this project',
   unknownWorker: 'Unknown operation or worker',
   cannotResume: 'Only paused or blocked runs may resume',
+  reviewFormat: 'The review receipt has no single valid verdict. Inspect the original response.',
+  cannotReparse: 'No matching review receipt can be reparsed. Refresh the workflow and check the original response.',
   budgetReached: 'Workflow budget reached',
   repeatedCheck: 'The same check failed twice. Inspect the evidence before revising.',
   dispatchPending: 'Uncertain dispatch, wait for a confirmed outcome',
