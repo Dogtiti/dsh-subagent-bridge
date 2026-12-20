@@ -25,6 +25,7 @@ export type Detail = Task & {
   result?: string
   canCancel?: boolean
   canResume?: boolean
+  reparseOperationId?: string
   canRerun?: boolean
   rerunOf?: string
   rerunId?: string

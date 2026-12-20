@@ -153,6 +153,10 @@ try {
       if (url.startsWith('api/usage-panel?'))
         return Response.json({ configured: true, windows: [{ id: 'weekly', usedPercent: 25 }] })
       const { action, args = {} } = JSON.parse(options.body)
+      if (action === 'workflow' && args.action === 'reparse') {
+        state.reparse = args
+        state.detail = { status: 'awaiting_review', review: { verdict: 'accept', feedback: '14/14' } }
+      }
       if (action === 'workflow' && args.action === 'rerun') {
         state.rerun = args
         return Response.json({ workflowId: 'id1' })
@@ -373,6 +377,17 @@ try {
     await escape()
     await dialog.waitFor({ state: 'hidden' })
   }
+  await page.evaluate(() => {
+    window.fixture.detail = { status: 'blocked', issue: 'Invalid JSON', reparseOperationId: 'review-1' }
+  })
+  await locate('article button').first().click()
+  await button('重新解析审查回执').click()
+  await dialog.getByText('独立审查通过').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.fixture.reparse),
+    { workflowId: 'id0', action: 'reparse', operationId: 'review-1' })
+  assert.equal(await button('重新解析审查回执').count(), 0)
+  await escape()
+  await dialog.waitFor({ state: 'hidden' })
   // A rerun is a newly confirmed dispatch. Escape must leave the old run intact.
   await page.evaluate(() => { window.fixture.detail = { status: 'cancelled', canRerun: true } })
   await locate('article button').first().click()

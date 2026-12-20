@@ -840,11 +840,10 @@ test('revision reruns direct and transitive checks once and leaves unrelated wor
   let reviews = 0
   h.service.reply = (req) =>
     req.content[0].text.startsWith('Review only')
-      ? JSON.stringify(
-          ++reviews === 1
-            ? { accept: false, task: 'server', reason: 'missing assertion' }
-            : { accept: true, evidence: 'independent verification' },
-        )
+      ? ++reviews === 1
+        ? JSON.stringify({ accept: false, task: 'server', reason: 'missing assertion' })
+        : ['```json', '{"accept":true,"evidence":"independent verification"}', '```', '',
+            'Review notes (outside the JSON): 14/14 passed.'].join('\n')
       : 'ok'
   const run = await h.api.orchestrate({
     cwd: h.dir,
@@ -857,6 +856,10 @@ test('revision reruns direct and transitive checks once and leaves unrelated wor
   const opts = { workflowId: run.workflowId, timeoutMs: 6000 }
   const again = await h.api.workflow({ ...opts, action: 'revise', task: 'server', feedback: 'add check' })
   assert.equal(again.status, 'awaiting_review')
+  assert.equal(reviews, 2)
+  assert.equal(again.reviews.at(-1).revision, 1)
+  assert.equal(again.review, 'independent verification')
+  assert.equal(again.canReparse, undefined)
   assert.deepEqual(
     again.tasks.map((j) => j.attempts),
     [2, 2, 2, 1],

@@ -70,6 +70,8 @@
 
 插件通过提示词分配检查，不拦截 DSH 工具。单次编排派发中，若同一条可识别的前台检查命令连续两次失败，插件会请求停止该执行者，等宿主确认结束后标记阻塞。管道、后台命令和复合命令不计入。检查记录不保存命令参数和输出。
 
+**重新解析审查回执**　旧版遇到 JSON 之后的补充说明时可能把已完成的审查标为阻塞。当 `canReparse` 为真，在任务详情中选择「重新解析审查回执」，或调用 `dsh_workflow({ workflowId, action: "reparse", operationId: control.operationId })`。只读取本轮已保存的原文，不重跑任务或调用模型。调用方负责验收时，审查意见仍需主 Agent 核实。若下一步需要派发模型，编排会暂停等待显式恢复。回执缺失、截断、结论冲突或明确报阻塞时请检查原始回复。
+
 **重新执行**　取消后不能恢复或返工。等 `canRerun` 为真，用户确认后调用 `dsh_workflow({ workflowId, action: "rerun", confirm: true })`。新任务从头执行，可能再次改动文件并产生费用。原记录的 `rerunId` 与新记录的 `rerunOf` 相互关联。重复确认返回同一新任务。
 
 升级后如果 MCP 客户端看不到 `rerun` 或 `confirm`，先运行 `npm run verify:install` 核对安装与运行版本。版本一致时，重新连接客户端以刷新工具列表。请勿用历史任务试跑来检查参数。
@@ -212,6 +214,7 @@ Mode defaults to `auto`. The hook queries policy for the working directory on pr
 The bridge's [original prompts](server/prompts.ts) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
 
 - `dsh_orchestrate` returns a workflow ID. Follow with `dsh_workflow` to inspect, resume after restart, cancel, revise a named task with feedback, or accept after verification. Independent review precedes planner acceptance. The caller must actively check the work and provide evidence. Workers never invoke native subagents via the bridge.
+- Older versions could block on notes following a valid JSON review. When `canReparse` is true, choose **Reparse review receipt** in task details or call `dsh_workflow({ workflowId, action: "reparse", operationId: control.operationId })`. This reads the current saved receipt without calling a model. Caller-led runs still require verification. Any further dispatch waits for explicit resume. Inspect the original response if the receipt is missing, truncated, contradictory or explicitly blocked.
 - With `independentReview` in a shared checkout, put joint checks and expected evidence in the goal. Workers check local changes. The reviewer checks affected areas first on revision and verifies the full suite before approval. Keep explicit requests, cross-service tests, isolated environments and test matrices separate. With review disabled, assign each check to a worker or the caller.
 - A worker can finish local verification while a parallel worker is still writing tests for the reviewer. Declare required upstream artifacts with `dependsOn`. Report missing inputs or permissions that block the worker's own assignment.
 - Prompts assign checks without intercepting DSH tools. When the same recognized foreground check fails twice in succession in one orchestrated turn, the bridge requests cancellation of that turn and waits for confirmation before blocking it. Pipes, background jobs and compound commands are excluded. Check records omit arguments and output.
