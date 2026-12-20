@@ -14,6 +14,13 @@ import { isDeepStrictEqual } from 'node:util'
 const minimumNode = 22
 const events = ['UserPromptSubmit', 'PreToolUse']
 const marker = ' --dsh-bridge-hook-v1'
+// Pin the standalone adapter independently of the plugin version. Add a digest
+// only after reviewing its online and offline policy behavior. Retire unsafe
+// revisions even if the protocol stays at v1. Never trust a self-reported ID.
+const v1Sources = new Set([
+  '0d61cc3ae8e87a76499995615a73a480cda8a82f51f39bd18b85b04d5cb1c55b', // 1.1.0
+  'b47da9693e8726751650b45212fff1978398e2a239dd52b5a27eafe7baad74fa', // 1.2.0-rc.1
+])
 const matcher =
   '^(Bash|apply_patch|Edit|Write|spawn_agent|Agent|mcp__.+__dsh_(spawn|task|dispatch|batch|followup))$'
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -55,15 +62,20 @@ async function nodeBinary() {
   throw new BridgeError('hookNode', minimumNode)
 }
 
-async function regular(path: string) {
+async function inspect(path: string) {
   try {
-    const stat = await lstat(path)
-    if (!stat.isFile() || stat.nlink !== 1) throw new BridgeError('hookFile')
-    return await readFile(path, 'utf8')
+    return await lstat(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
+}
+
+async function regular(path: string) {
+  const stat = await inspect(path)
+  if (!stat) return null
+  if (!stat.isFile() || stat.nlink !== 1) throw new BridgeError('hookFile')
+  return readFile(path, 'utf8')
 }
 
 async function ensureDir(path: string) {
@@ -128,6 +140,25 @@ function owned(handler: Handler, folder: string) {
   if (handler.command.endsWith(' ' + quote(path) + marker)) return { hash, path }
 }
 
+type Entry = { event: string; g: HookGroup; path: string; hash: string }
+
+async function compatible(entries: Entry[], node: string, invocation: string) {
+  if (entries.length !== events.length) return false
+  const { path, hash } = entries[0]
+  const command = node + ' ' + quote(path) + marker
+  for (const event of events) {
+    const entry = entries.find(item => item.event === event)
+    if (!entry || entry.path !== path) return false
+    // Only the translated status label may differ. Both commands must still
+    // reference the same helper, with the exact executable, matcher and timeout.
+    const label = entry.g.hooks[0]?.statusMessage
+    if (typeof label !== 'string' || !isDeepStrictEqual(entry.g, group(event, command, label))) return false
+  }
+  const script = await regular(path)
+  if (!script || digest(script) !== hash || !script.endsWith(invocation)) return false
+  return v1Sources.has(digest(script.slice(0, -invocation.length)))
+}
+
 // Only called by the owner panel. Paths, executable and command templates never come from HTTP.
 export function codexHooks(settings: Settings, state: State, home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
   const folder = join(home, 'dsh-subagent-bridge')
@@ -137,14 +168,14 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
     const raw = await regular(file)
     const data = parse(raw)
     const old = new Map<string, string>()
-    const current: { event: string; g: HookGroup }[] = []
+    const current: Entry[] = []
     for (const event of events) {
       for (const g of data.hooks[event] ?? []) {
         for (const h of g.hooks) {
           const item = owned(h, folder)
           if (item) {
             old.set(item.path, item.hash)
-            current.push({ event, g })
+            current.push({ event, g, ...item })
           }
         }
       }
@@ -154,34 +185,18 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
       workersFile: resolve(settings.workersFile),
       defaultMode: settings.orchestrator?.mode ?? 'auto',
     }
-    const script =
-      (await readFile(new URL('./codex-hook.js', import.meta.url), 'utf8')) +
-      '\nawait main(' +
-      JSON.stringify(config) +
-      ')\n'
-    const runtime = join(folder, 'bridge-' + digest(script) + '.mjs')
+    const invocation = '\nawait main(' + JSON.stringify(config) + ')\n'
     const installed = current.length > 0
-    let command: string | undefined, issue: unknown
+    let node: string | undefined, issue: unknown
     if (action !== 'remove') {
       try {
-        command = quote(await nodeBinary()) + ' ' + quote(runtime) + marker
+        node = quote(await nodeBinary())
       } catch (error) {
         issue = error
       }
     }
-    const active =
-      installed &&
-      !!command &&
-      current.length === 2 &&
-      events.every((event) =>
-        current.some(({ event: installedEvent, g }) => {
-          // A previous version may have installed a localized status label.
-          // Never invalidate trust or rewrite hooks solely for display copy.
-          const label = g.hooks[0]?.statusMessage
-          return installedEvent === event && typeof label === 'string' && isDeepStrictEqual(g, group(event, command!, label))
-        }),
-      ) &&
-      (await regular(runtime)) === script
+    if (installed && (await inspect(folder))?.isDirectory() === false) throw new BridgeError('hookDirectory')
+    const active = !!node && (await compatible(current, node, invocation))
     if (action === 'status' || (action === 'install' && active) || (action === 'remove' && !installed)) {
       return {
         installed,
@@ -194,7 +209,13 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
     if (issue) throw issue
     await ensureDir(home)
     await ensureDir(folder)
+    let runtime: string | undefined, command: string | undefined
     if (action === 'install') {
+      const source = await readFile(new URL('./codex-hook.js', import.meta.url), 'utf8')
+      if (!v1Sources.has(digest(source))) throw new BridgeError('hookScript')
+      const script = source + invocation
+      runtime = join(folder, 'bridge-' + digest(script) + '.mjs')
+      command = node + ' ' + quote(runtime) + marker
       const previous = await regular(runtime)
       if (previous == null) await writeFile(runtime, script, { flag: 'wx', mode: 0o600 })
       else if (previous !== script) throw new BridgeError('hookScript')
@@ -206,7 +227,7 @@ export function codexHooks(settings: Settings, state: State, home = process.env.
         if (hooks.length === g.hooks.length) return [g]
         return hooks.length ? [{ ...g, hooks }] : []
       })
-      if (action === 'install') groups.push(group(event, command!))
+      if (command) groups.push(group(event, command))
       if (groups.length) data.hooks[event] = groups
       else delete data.hooks[event]
     }

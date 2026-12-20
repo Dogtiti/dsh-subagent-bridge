@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { link, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { createApi, createBridgeServer, handleJsonRpc, loadWorkers } from '../lib/server/index.js'
 import { resolveSettings } from '../lib/server/settings.js'
 import { dashboardRoute } from '../lib/server/dashboard.js'
 import { codexHooks } from '../lib/server/codex-hooks.js'
+import { install110 } from './fixtures/codex-1.1.0.mjs'
 import { runHook } from '../lib/server/codex-hook.js'
 
 const original = {
@@ -102,6 +103,108 @@ test('Codex user configuration merges, backs up, repairs and removes only its ow
   assert.equal((await h.manage('remove')).installed, false)
 })
 
+test('a 1.1.0 install survives a routine upgrade without rewriting either hook or its script', async t => {
+  const h = await fixture(t)
+  const { path, script, folder } = await install110(h.home, h.settings)
+  const raw = await readFile(h.file, 'utf8')
+  const before = await Promise.all([stat(path), stat(h.file)])
+  h.state.lastCodexHookAt = 123
+  for (const action of ['status', 'install', 'status']) {
+    const result = await h.manage(action)
+    assert.equal(result.installed, true)
+    assert.equal(result.needsUpdate, false)
+    assert.equal(result.changed, undefined)
+    assert.equal(result.lastSeenAt, 123)
+  }
+  assert.equal(await readFile(path, 'utf8'), script)
+  assert.equal(await readFile(h.file, 'utf8'), raw)
+  assert.deepEqual(await readdir(folder), [basename(path)])
+  assert.ok(!(await readdir(h.home)).some(f => f.endsWith('.bak')))
+  const after = await Promise.all([stat(path), stat(h.file)])
+  for (const key of ['ino', 'mtimeMs']) assert.deepEqual(after.map(s => s[key]), before.map(s => s[key]))
+  await h.manage('remove')
+  assert.deepEqual((await h.read()).hooks, {})
+  assert.deepEqual(await readdir(folder), [])
+})
+
+test('a self-consistent filename is insufficient for an unknown or altered helper', async t => {
+  const h = await fixture(t)
+  const { path, script } = await install110(h.home, h.settings, source => source + '\n// unreviewed change\n')
+  assert.equal((await h.manage('status')).needsUpdate, true)
+  assert.equal(await readFile(path, 'utf8'), script)
+  const valid = await install110(h.home, h.settings)
+  // Both bytes and configuration are approved, but the name no longer matches.
+  await writeFile(path, valid.script)
+  const raw = await readFile(h.file, 'utf8')
+  await writeFile(h.file, raw.replaceAll(basename(valid.path), basename(path)))
+  assert.equal((await h.manage('status')).needsUpdate, true)
+  await writeFile(h.file, raw)
+  await writeFile(valid.path, valid.script + '\n')
+  assert.equal((await h.manage('status')).needsUpdate, true)
+  await rm(valid.path)
+  assert.equal((await h.manage('status')).needsUpdate, true)
+  await symlink(path, valid.path)
+  await assert.rejects(h.manage('status'), { diagnostic: { code: 'hookFile' } })
+  await rm(valid.path)
+  await link(path, valid.path)
+  await assert.rejects(h.manage('install'), { diagnostic: { code: 'hookFile' } })
+})
+
+test('two individually supported helpers cannot be mixed in one installation', async t => {
+  const h = await fixture(t)
+  await h.manage('install')
+  const current = await h.read()
+  await install110(h.home, h.settings)
+  const previous = await h.read()
+  current.hooks.PreToolUse = previous.hooks.PreToolUse
+  await writeFile(h.file, JSON.stringify(current))
+  assert.equal((await h.manage('status')).needsUpdate, true)
+})
+
+test('neither status nor repair follows a linked helper directory', async t => {
+  const h = await fixture(t)
+  const { folder, path, script } = await install110(h.home, h.settings)
+  const moved = join(h.home, 'other')
+  await rename(folder, moved)
+  await symlink(moved, folder)
+  for (const action of ['status', 'install', 'remove'])
+    await assert.rejects(h.manage(action), { diagnostic: { code: 'hookDirectory' } })
+  assert.equal(await readFile(path, 'utf8'), script)
+})
+
+test('compatibility pins both events, the exact command and the full local configuration', async t => {
+  const h = await fixture(t)
+  const legacy = await install110(h.home, h.settings)
+  const { hooks } = await h.read()
+  for (const change of [
+    x => x.PreToolUse.pop(),
+    x => x.PreToolUse.push(x.PreToolUse[0]),
+    x => { x.PreToolUse[0].matcher = 'Bash' },
+    x => { x.UserPromptSubmit[0].hooks[0].timeout++ },
+    x => { x.UserPromptSubmit[0].hooks[0].command = 'other ' + legacy.command },
+    x => { x.UserPromptSubmit[0].hooks[0].command = legacy.command.replace(process.execPath, '/different/node') },
+  ]) {
+    const copy = structuredClone(hooks)
+    change(copy)
+    await writeFile(h.file, JSON.stringify({ hooks: copy }))
+    assert.equal((await h.manage('status')).needsUpdate, true)
+  }
+  await writeFile(h.file, JSON.stringify({ hooks }))
+  for (const changed of [
+    { endpointFile: join(h.home, 'another-endpoint') },
+    { workersFile: join(h.home, 'another-registry') },
+    { orchestrator: { mode: 'strict' } },
+  ]) {
+    const manage = codexHooks({ ...h.settings, ...changed }, h.state, h.home)
+    assert.equal((await manage('status')).needsUpdate, true)
+  }
+  assert.equal((await h.manage('status')).needsUpdate, false)
+  const changed = codexHooks({ ...h.settings, orchestrator: { mode: 'strict' } }, h.state, h.home)
+  assert.equal((await changed('install')).changed, true)
+  assert.equal((await changed('status')).needsUpdate, false)
+  assert.equal((await h.manage('status')).needsUpdate, true)
+})
+
 test('corrupt or linked hook files are left alone', async (t) => {
   const h = await fixture(t)
   for (const raw of ['bad json', 'null', '{"hooks":{"PreToolUse":{}}}']) {
@@ -153,7 +256,12 @@ test('only same-origin local owner panel actions can install a fixed hook, not M
   assert.deepEqual((await h.read()).hooks, {})
 })
 
-test('installed commands query real loopback MCP, omit prompts and honor project modes, even offline', async (t) => {
+for (const version of ['current', '1.1.0']) {
+  test(version + ' hooks query loopback MCP, omit prompts and honor project modes, even offline', t =>
+    exerciseHooks(t, version))
+}
+
+async function exerciseHooks(t, version) {
   const h = await fixture(t)
   const token = randomBytes(24).toString('base64url')
   const calls = []
@@ -170,7 +278,9 @@ test('installed commands query real loopback MCP, omit prompts and honor project
   await bridge.listen()
   t.after(() => bridge.close())
   await writeFile(h.settings.endpointFile, JSON.stringify({ port: bridge.port, token }))
-  await h.manage('install')
+  if (version === '1.1.0') await install110(h.home, h.settings)
+  else await h.manage('install')
+  assert.equal((await h.manage('status')).needsUpdate, false)
   const json = await h.read()
   assert.ok(!JSON.stringify(json).includes(token))
   const run = (event, env) =>
@@ -207,7 +317,7 @@ test('installed commands query real loopback MCP, omit prompts and honor project
     /unavailable/,
   )
   assert.deepEqual(await run({ ...tool, cwd: process.cwd() }), {})
-})
+}
 
 test('strict offline policy guards supported shortcuts while allowing inspection and workflows', async (t) => {
   const h = await fixture(t)

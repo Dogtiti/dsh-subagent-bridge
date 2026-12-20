@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { install110 } from './fixtures/codex-1.1.0.mjs'
 
 const root = resolve(process.env.BRIDGE_PACKAGE ?? '.')
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -12,6 +13,23 @@ const { apply, ...plugin } = await import(pathToFileURL(join(root, manifest.expo
 const buildId = manifest.bridgeBuildId ?? 'bridge-source'
 
 if (process.env.BRIDGE_PACKAGE) {
+  test('the packaged installer preserves both released 1.1.0 hooks', async t => {
+    const home = await mkdtemp(join(process.cwd(), '.hook-upgrade-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const dir = manifest.files.find(path => path.endsWith('/**/*.js')).split('/')[0]
+    const load = file => import(pathToFileURL(join(root, dir, 'server', file)))
+    const { resolveSettings } = await load('settings.js')
+    const { codexHooks } = await load('codex-hooks.js')
+    const settings = resolveSettings({ workersFile: join(home, 'workers.json'), endpointFile: join(home, 'endpoint.json') })
+    const { script, path } = await install110(home, settings)
+    const config = await readFile(join(home, 'hooks.json'), 'utf8')
+    const manage = codexHooks(settings, {}, home)
+    assert.equal((await manage('status')).needsUpdate, false)
+    assert.equal((await manage('install')).changed, undefined)
+    assert.equal(await readFile(path, 'utf8'), script)
+    assert.equal(await readFile(join(home, 'hooks.json'), 'utf8'), config)
+  })
+
   test('the extracted release matches the source package and versioned modules', async () => {
     const source = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
     assert.equal(manifest.name, source.name)
