@@ -33,7 +33,10 @@ export function Delivery({ scene, inspect, close }: Actions & { close?: () => vo
           <Icon name="complex" size={15} />
           {t('delivery')}
         </strong>
-        <span className={c.pill} data-state={decision?.verdict ?? scene.status}>
+        <span
+          className={c.pill}
+          data-state={decision?.verdict ?? (report && report.verdict !== 'accept' ? report.verdict : scene.status)}
+        >
           {status}
         </span>
         {close && (
@@ -50,13 +53,13 @@ export function Delivery({ scene, inspect, close }: Actions & { close?: () => vo
       <div className={c.sources}>
         <div>
           <small>{t('evidence')}</small>
-          {observed.map(({ agent, checks, count }, i) => (
+          {observed.map(({ agent, checks, count, changes }, i) => (
             <div className={c.evidence} key={i}>
               <b>
                 {label(scene.agents.find((a) => (a.name ?? a.role) === agent) ?? { name: agent, status: '' })}
               </b>
               <Checks checks={checks} />
-              {!!count && <code>{t('changedFiles', count)}</code>}
+              {!!count && <code title={changes?.join(', ')}>{t('changedFiles', count)}</code>}
             </div>
           ))}
           {!observed.length && t('waitingEvidence')}
