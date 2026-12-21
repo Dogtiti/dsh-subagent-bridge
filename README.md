@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-**v1.2.0** lets you follow parallel tasks in Live feed, inspect a worker in Orbit and check delivery evidence before approval. [Release notes](docs/releases/v1.2.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.2.1** adds searchable DSH conversations for each workflow, a direct link to the review chat and clearer formatting for long Agent reports. [Release notes](docs/releases/v1.2.1.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-en.webp" width="100%" alt="Search feature demo. Locate a worker waiting for input, preview the impact of a revision in Orbit, then compare the independent review with the planner’s decision.">
 
