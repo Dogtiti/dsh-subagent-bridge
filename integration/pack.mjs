@@ -7,7 +7,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
-const { name, version } = JSON.parse(await readFile('package.json', 'utf8'))
+const { name, version, repository } = JSON.parse(await readFile('package.json', 'utf8'))
 assert.match(version, /^\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?$/, 'Use X.Y.Z or X.Y.Z-rc.N')
 if (process.env.RELEASE_TAG) {
   assert.equal(process.env.RELEASE_TAG, 'v' + version, 'Release tag must match package.json')
@@ -63,6 +63,13 @@ try {
       await writeFile(target, stamped)
     } else if (path === 'LICENSE') {
       await writeFile(target, await readFile(path, 'utf8') + await clientNotices())
+    } else if (path === 'README.md' || path === 'README.zh-CN.md') {
+      // Preview branch assets on GitHub, but pin external docs to the release on npm.
+      const raw = repository.url.replace('github.com', 'raw.githubusercontent.com')
+      const readme = await readFile(path, 'utf8')
+      await writeFile(target, readme
+        .replaceAll('src="docs/media/', `src="${raw}/v${version}/docs/media/`)
+        .replaceAll('](docs/', `](${repository.url}/blob/v${version}/docs/`))
     } else if (path === 'ORCHESTRATION.md') {
       const guide = await readFile(path, 'utf8')
       await writeFile(target, guide.replaceAll('](server/prompts.ts)', '](' + internal + '/server/prompts.js)'))
