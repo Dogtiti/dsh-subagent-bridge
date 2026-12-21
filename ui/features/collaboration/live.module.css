@@ -355,6 +355,15 @@
   min-width: 5em;
   flex: none;
 }
+.reportTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.sources details > div > button {
+  margin-bottom: 8px;
+}
 .sources summary {
   cursor: pointer;
   padding-block: 10px;

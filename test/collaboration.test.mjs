@@ -310,3 +310,33 @@ test('the built-in sample starts two agents within one second and replays a real
   assert.ok(position(sample, sample.events.length - 1).every(a => a.status === 'completed'))
   assert.doesNotMatch(JSON.stringify(sample), /workflowId|operationId|sessionId/)
 })
+
+test('a report opens only its verified DSH review session from the same workflow and revision', () => {
+  const state = fixture()
+  const { flow, operations } = state
+  const review = flow.reviews[0]
+  const op = operations.get('review')
+  flow.revisions = 0
+  flow.status = 'awaiting_review'
+  op.endCursor = 12
+  state.owned = new Set([op.sessionId])
+  state.workers = new Map([[op.taskName, { sessionId: op.sessionId, status: 'closed' }]])
+  const sessions = new Map([[op.sessionId, { seq: 12 }]])
+  const ctx = { get: key => key === 'sessions' && sessions }
+  const report = () => collaboration(state, flow.id, ctx).space.delivery.report
+  assert.equal(report().sessionId, op.sessionId)
+  review.operationId = undefined
+  assert.equal(report().sessionId, undefined)
+  review.operationId = 'review'
+  op.workflowId = 'another-flow'
+  assert.equal(report().sessionId, undefined)
+  op.workflowId = flow.id
+  op.handedOff = true
+  assert.equal(report().sessionId, undefined)
+  op.handedOff = false
+  sessions.get(op.sessionId).seq++
+  assert.equal(report().sessionId, undefined)
+  sessions.get(op.sessionId).seq--
+  flow.revisions = review.revision = 1
+  assert.equal(report().sessionId, undefined)
+})

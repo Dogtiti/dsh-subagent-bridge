@@ -3,8 +3,6 @@
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-[data-studio] dialog .md {
   color: var(--text);
   font-size: 13px;
   line-height: 1.8;
@@ -70,7 +68,7 @@
   white-space: inherit;
   tab-size: 2;
 }
-[data-studio] dialog .md :not(pre) > code {
+[data-studio] .md :not(pre) > code {
   display: inline-block;
   max-width: 100%;
   white-space: pre-wrap;

@@ -173,6 +173,7 @@ function fixture() {
     flow.status = 'awaiting_review'
     flow.reviews.push({
       role: 'independent',
+      operationId: reviewer.op.operationId,
       revision: 0,
       verdict: 'accept',
       at: start + 114000,
@@ -220,7 +221,7 @@ async function checkInspector(page) {
   assert.deepEqual(issues, [], 'inspector at width ' + page.viewportSize().width + ': ' + issues.join(', '))
 }
 
-export async function liveSuite({ page, nav, shot, appearance, button, locate, escape }) {
+export async function liveSuite({ page, nav, shot, appearance, button, locate, escape, feedback }) {
   const f = fixture()
   await page.exposeFunction('spaceRequest', f.post)
   await page.setViewportSize({ width: 1232, height: 860 })
@@ -264,6 +265,15 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await shot('01-stream-dark')
   await appearance('zh', false)
   await shot('01-stream-light')
+  const group = button('组内对话')
+  await group.click()
+  const chats = page.getByRole('option')
+  await chats.first().waitFor()
+  assert.equal(await chats.count(), 3)
+  await shot('01-group-chats')
+  await page.getByRole('combobox', { name: '组内对话' }).fill('highlight')
+  await chats.filter({ hasText: 'highlight' }).click()
+  assert.equal(await page.evaluate(() => window.fixture.opened), 's1')
   await appearance('en', false)
   await ask.getByText(/lead agent will ask/).waitFor()
   await page.setViewportSize({ width: 420, height: 740 })
@@ -340,14 +350,39 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await button('交付摘要').click()
   await delivery.getByText('独立审查受阻').waitFor()
   await checkInspector(page)
+  // The same long receipt should read like the task drawer in either view.
+  f.flow.status = 'awaiting_review'
+  f.flow.reviews.pop()
+  f.flow.reviews.push({ ...accepted, verdict: 'revise', feedback })
+  await refresh()
+  const checkReview = async () => {
+    await delivery.getByText('独立审查建议返工').waitFor()
+    const body = delivery.locator('[data-markdown]')
+    assert.equal(await body.textContent(), feedback.replaceAll('`', ''))
+    assert.ok(await body.locator('p').count() >= 5)
+    assert.ok(await body.evaluate(el => {
+      const style = getComputedStyle(el)
+      return el.scrollWidth <= el.clientWidth + 1 && parseFloat(style.lineHeight) >= 1.7 * parseFloat(style.fontSize)
+        && [...el.querySelectorAll('code')].every(code => code.getClientRects().length === 1)
+    }))
+  }
+  for (const [width, dark] of [[1000, false], [420, true]]) {
+    await page.setViewportSize({ width, height: 820 })
+    await appearance('zh', dark)
+    await checkReview()
+    await checkInspector(page)
+    await shot('03-revise-' + (dark ? 'dark' : 'light'))
+  }
+  await page.setViewportSize({ width: 1232, height: 860 })
   await button('实时流').click()
+  await checkReview()
   f.flow.reviews.pop()
   accepted.feedback += '\n\n' + 'Reviewed keyboard navigation, empty queries and repeated matches in the highlighted results. '.repeat(23)
   f.flow.reviews.push(accepted)
   f.flow.status = 'awaiting_review'
   await refresh()
   await locate('[data-delivery] [data-markdown]').waitFor()
-  await locate('[data-delivery] button').click()
+  await delivery.getByRole('button', { name: /查看返工影响范围/ }).click()
   await locate('[data-impact=true]').waitFor()
   const inspector = locate('[data-inspect]')
   await inspector.getByText('highlight · shortcuts · 独立审查', { exact: true }).waitFor()
@@ -372,6 +407,13 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   assert.equal(await delivery.locator('details').count(), 0)
   assert.equal(await button('交付摘要').getAttribute('aria-pressed'), 'true')
   await shot('03-review-light')
+  await group.click()
+  await chats.filter({ hasText: '独立审查' }).waitFor()
+  assert.equal(await chats.count(), 4)
+  await chats.filter({ hasText: 'search-core' }).click()
+  assert.equal(await page.evaluate(() => window.fixture.opened), 's0')
+  await button('打开审查对话').click()
+  assert.equal(await page.evaluate(() => window.fixture.opened), 's3')
   await member(1).click()
   await button('查看返工影响范围').click()
   await inspector.getByText('独立审查', { exact: true }).waitFor()
@@ -394,6 +436,7 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   assert.equal(await report.evaluate((el) => el.open), false)
   await report.locator('summary').click()
   assert.ok(await report.locator('div').first().evaluate((el) => el.scrollHeight > el.clientHeight))
+  await report.getByRole('button', { name: '打开审查对话' }).waitFor()
   await shot('04-delivery-light')
   await appearance('zh', true)
   await shot('04-delivery-dark')
@@ -438,6 +481,8 @@ export async function liveSuite({ page, nav, shot, appearance, button, locate, e
   await locate('[data-agent="task:highlight"]').waitFor({ state: 'detached' })
   assert.equal(await button('打开对话').count(), 0)
   await appearance('zh', false)
+  assert.equal(await group.count(), 0)
+  assert.equal(await button('打开审查对话').count(), 0)
   await shot('06-archived-stream')
   await button('星轨定位 · shortcuts').click()
   await inspector.getByText('search-core → shortcuts → 独立审查').waitFor()

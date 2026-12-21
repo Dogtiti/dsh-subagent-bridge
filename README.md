@@ -36,7 +36,7 @@ In Manual, new workflows, batches and MCP reruns need a single-use grant for the
 
 **Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see Markdown outcomes and reviews, pending questions and related conversations. After cancellation is confirmed, **Run again** starts the original plan under a new ID and links both runs. Accept work in the conversation that started it.
 
-Choose **Open collaboration** on a task card. The top selector switches entire workflows. To visit one worker’s DSH session, choose **Open conversation** on its card when a session is available.
+Choose **Open collaboration** on a task card. The top selector switches entire workflows. Use **Group conversations** to search this workflow’s DSH sessions by member or model. You can also choose **Open conversation** on a worker card or **Open review chat** beside the Agent report in Delivery. Only verified, available sessions appear.
 
 **Live feed** opens with the entire workflow. Cards show file scope, dependencies and recent reads, edits, searches and checks. Choose **View question** to locate a waiting worker. Studio displays questions read-only. The lead asks for your input in the original conversation.
 
