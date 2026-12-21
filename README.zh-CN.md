@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**v1.2.0** 在实时流中跟踪并行任务，点成员查看执行记录，验收前就能核对交付摘要。[更新说明](docs/releases/v1.2.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.2.1** 支持按成员或模型搜索组内 DSH 对话，从 Agent 报告直达对应的审查会话，并改善长报告排版。[更新说明](docs/releases/v1.2.1.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-zh.webp" width="100%" alt="搜索功能示例。从实时流定位等待答复的高亮任务，在完整星轨预览返工影响，再对照独立审查报告与编排决策。">
 
