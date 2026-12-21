@@ -1,6 +1,7 @@
 import { diagnostic, reviewLabel, t } from '@/i18n'
 import { Button } from '@/components/ui/Controls'
 import { Icon } from '@/components/ui/Icon'
+import { useStudio } from '@/app/context'
 import { Markdown } from '@/components/common/Markdown'
 import { Checks } from './Checks'
 import { type Actions, label } from '../agents'
@@ -8,6 +9,13 @@ import c from '../live.module.css'
 
 export function Delivery({ scene, inspect, close }: Actions & { close?: () => void }) {
   const { observed, report, decision } = scene.delivery ?? { observed: [] }
+  const { host } = useStudio()
+  const session = !scene.sample && report?.sessionId
+  const reviewChat = session && host.session(session) && (
+    <Button size="compact" variant="secondary" onClick={() => host.session(session, true)}>
+      {t('reviewChat')} <Icon name="arrow" size={13} />
+    </Button>
+  )
   const candidate =
     report?.task ??
     scene.agents.find((a) => a.status === 'blocked')?.name ??
@@ -24,7 +32,7 @@ export function Delivery({ scene, inspect, close }: Actions & { close?: () => vo
     (report.verdict === 'blocked' ? (
       <p>{diagnostic({ issue: report.text, diagnostic: report.diagnostic })}</p>
     ) : (
-      <Markdown text={report.text} />
+      <Markdown review text={report.text} />
     ))
   return (
     <section className={c.delivery} data-delivery="">
@@ -72,10 +80,10 @@ export function Delivery({ scene, inspect, close }: Actions & { close?: () => vo
         ) : (
           report && (
             <div>
-              <small>
-                {t('reporting')}
-                {status !== verdict && ' · ' + verdict}
-              </small>
+              <div className={c.reportTitle}>
+                <small>{t('reporting')}{status !== verdict && ' · ' + verdict}</small>
+                {reviewChat}
+              </div>
               {prose}
             </div>
           )
@@ -87,7 +95,7 @@ export function Delivery({ scene, inspect, close }: Actions & { close?: () => vo
               <span>{t('showReport')}</span>
               <span>{t('hideReport')}</span>
             </summary>
-            <div>{prose}</div>
+            <div>{reviewChat}{prose}</div>
           </details>
         )}
       </div>

@@ -68,6 +68,32 @@ export function Space({
   )
 }
 
+function GroupChats({ space }: { space: Scene }) {
+  const { host, lang } = useStudio()
+  const seen = new Set<string>()
+  // A session can appear in both start and finish events, or several attempts.
+  const items = space.events.flatMap((event) => {
+    const id = event.sessionId ?? event.attempt?.sessionId
+    const agent = space.agents[event.index ?? hub]
+    if (!id || !agent || seen.has(id) || !host.session(id)) return []
+    seen.add(id)
+    const detail = [event.model, new Date(event.at).toLocaleString(lang)].filter(Boolean).join(' · ')
+    return [{ value: id, label: label(agent), detail }]
+  })
+  if (!items.length) return null
+  return (
+    <Picker
+      label={t('groupChats')}
+      placeholder={t('searchChats')}
+      value=""
+      items={items}
+      onPick={(id) => host.session(id, true)}
+    >
+      {t('groupChats')} · {items.length}
+    </Picker>
+  )
+}
+
 function Stage({
   space,
   focus,
@@ -118,6 +144,7 @@ function Stage({
             <Button onClick={() => detail({ workflowId: space.workflowId })}>
               {t('detailTitle')} <Icon name="arrow" />
             </Button>
+            <GroupChats space={space} />
           </>
         )}
         <span data-spacer="" className={s.spacer} />

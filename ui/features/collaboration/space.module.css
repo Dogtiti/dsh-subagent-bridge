@@ -21,8 +21,8 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-[data-studio] .sceneBar [data-picker] {
-  max-width: 60%;
+[data-studio] .sceneBar [data-picker]:first-child {
+  max-width: min(60%, max(160px, 100cqw - 650px));
   font-weight: 600;
   font-size: 14px;
   padding-left: 0;
@@ -175,7 +175,7 @@
   .caption {
     display: none;
   }
-  [data-studio] .sceneBar [data-picker] {
+  [data-studio] .sceneBar [data-picker]:first-child {
     max-width: 100%;
   }
 }

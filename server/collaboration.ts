@@ -57,7 +57,7 @@ function routing(job: Job, fallback = 'execution') {
 
 // Keep runner observations, untrusted reviewer prose and planner decisions
 // separate. Never carry a superseded review into the next revision.
-function delivery(flow: Workflow, agents: Agent[]): Delivery {
+function delivery(ctx: Host, state: State, flow: Workflow, agents: Agent[]): Delivery {
   const observed: Delivery['observed'] = []
   for (const [i, a] of agents.entries()) {
     const task = flow.tasks[i]
@@ -75,10 +75,15 @@ function delivery(flow: Workflow, agents: Agent[]): Delivery {
   const summary = (role: string) => {
     const r = reviews.findLast((item) => item.role === role)
     if (!r) return
+    // Bind the report to its own review operation, never the latest role node.
+    const op = role === 'independent' && r.operationId ? state.operations.get(r.operationId) : undefined
+    const sessionId = op && op.workflowId === flow.id &&
+      op.taskName === 'run_' + flow.id.slice(0, 12) + '_bridge_independent_' + r.revision &&
+      linkedSession(ctx, state, op) ? op.sessionId : undefined
     const text = r.feedback ?? ''
     const diagnostic = r.verdict === 'blocked' && r.operationId === flow.control?.operationId ? flow.diagnostic : undefined
     return { verdict: r.verdict, task: r.task, text: text.length > 2400 ? text.slice(0, 2400) + '…' : text,
-      ...(diagnostic && { diagnostic }) }
+      ...(sessionId && { sessionId }), ...(diagnostic && { diagnostic }) }
   }
   const decision = summary(flow.planner === 'caller' ? 'caller' : 'review')
   return {
@@ -224,7 +229,7 @@ function project(ctx: Host, state: State, flow: Workflow): Scene {
   return {
     workflowId: flow.id,
     project: agents.some((a) => a.route) ? flow.cwd : undefined,
-    delivery: delivery(flow, agents),
+    delivery: delivery(ctx, state, flow, agents),
     status: flow.status === 'running' && agents.some((a) => a.status === 'waiting') ? 'waiting' : flow.status,
     stage: flow.stage,
     batch: flow.orchestrated === false,

@@ -650,7 +650,7 @@ try {
   await button('Pause').waitFor()
   assert.ok(await slider.evaluate((el) => el.valueAsNumber < Number(el.max) / 2))
   assert.deepEqual(await page.evaluate(() => window.fixture.counts), { measures: 0, listeners: 0 })
-  await liveSuite({page, nav, shot, appearance, button, locate, escape})
+  await liveSuite({ page, nav, shot, appearance, button, locate, escape, feedback })
   await appearance('en',true)
   await page.evaluate(() => (window.fixture.empty = true))
   await nav('tasks')
