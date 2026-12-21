@@ -7,11 +7,11 @@
 
 [中文说明](README.zh-CN.md)
 
-<img src="https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v1.1.0/docs/media/collaboration-en.webp" width="100%" alt="Two agents build search in parallel. An independent reviewer requests a UI revision and approves the updated work.">
+**v1.2.0** lets you follow parallel tasks in Live feed, inspect a worker in Orbit and check delivery evidence before approval. [Release notes](docs/releases/v1.2.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
-**[Version 1.1.0](https://www.npmjs.com/package/dsh-subagent-bridge/v/1.1.0)** adds **Collaboration** to the DSH sidebar. Replay handoffs, review task results, assign models and track usage. [Upgrade notes](#upgrade-notes)
+<img src="docs/media/collaboration-en.webp" width="100%" alt="Search feature demo. Locate a worker waiting for input, preview the impact of a revision in Orbit, then compare the independent review with the planner’s decision.">
 
-The plugin runs inside the Harness host and exposes a loopback MCP endpoint. It uses the host’s session, model and workspace services without reading DSH credentials.
+The demo uses offline sample data. The plugin runs inside DSH and exposes a loopback MCP endpoint. It uses the host’s sessions, models and workspaces without reading DSH credentials.
 
 ## Orchestration mode
 
@@ -21,23 +21,34 @@ Codex plans the work and reviews the results. DSH runs the tasks on the models y
 2. Open **Team topology**. Keep the current Codex conversation as the planner. Select **Default execution models**, search by provider or model, select one or more models and click **Apply**. To override a task type such as review, select its node. Click **Save model roles**.
 3. For manual grants or automatic delegation, choose **Set up hooks** under **Codex Hook**. Review and trust both hooks in **Settings → Hooks** in Codex or run `/hooks` in the CLI.
 
-In manual mode, try “Use DSH to review the code”. Generic agent requests, questions, planning and withdrawn requests should stay outside DSH. New workflows, batches and MCP reruns require a current grant. Manual and strict modes block direct worker dispatch. Off blocks new workflows, batches and reruns while retaining explicitly requested standalone MCP operations. Existing status and cancellation remain available. See [orchestration policy](ORCHESTRATION.md#english).
+### Choose when to delegate
+
+| Mode | When DSH runs |
+| --- | --- |
+| Manual | Start with “Use DSH to review the code”. Asking for three subagents leaves native Codex delegation available and grants no DSH access. |
+| Auto (default) | The lead decides when to delegate. Without hooks, request orchestration explicitly or select the `orchestrate` MCP prompt. |
+| Strict | Requires orchestration. Hooks restrict direct edits, native subagents and most shell commands. |
+| Off | Blocks new workflows, batches and reruns. Standalone MCP operations remain available. |
+
+In Manual, new workflows, batches and MCP reruns need a single-use grant for the current directory. Questions, planning alone and withdrawals grant no access. Manual and Strict block direct dispatch. Status and cancellation remain available in all modes. [Orchestration policy](ORCHESTRATION.md#english)
+
+### Follow a task through review
 
 **Task flow** puts running, blocked and review-ready work first. Completed and cancelled tasks appear in a timeline. Filter by project or status, or search for a task or model. Open a task to see Markdown outcomes and reviews, pending questions and related conversations. After cancellation is confirmed, **Run again** starts the original plan under a new ID and links both runs. Accept work in the conversation that started it.
 
-Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
+Choose **Open collaboration** on a task card. The top selector switches entire workflows. To visit one worker’s DSH session, choose **Open conversation** on its card when a session is available.
 
-**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **View question** in Task flow to find a waiting worker. Questions are read-only in Studio. The lead agent asks you in the original conversation when your decision is needed. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
+**Live feed** opens with the entire workflow. Cards show file scope, dependencies and recent reads, edits, searches and checks. Choose **View question** to locate a waiting worker. Studio displays questions read-only. The lead asks for your input in the original conversation.
 
-Delivery separates observed checks, the independent review and the planner’s decision. Only changes from isolated worktrees are attributed to a worker. An edit call alone cannot establish a file change. Dashed coral lines preview downstream impact. The original planner retains control of revisions and final approval. After approval, select the diamond on the path to see delivery details.
+Select a worker in the mini diagram or choose **Locate** on its card to open the **Orbit** inspector on the right. When you preview a revision, dashed coral lines identify downstream tasks it could affect. Routing changes apply to future work.
+
+**Delivery** appears as soon as there are observed results, a report or a decision. Read it inline in Live feed or open it from the bottom of Orbit outside replay. The same inspector shows the Agent report before approval. Once a planner decision arrives, expand the report to compare them. Only isolated worktree changes are attributed to workers. The original planner controls revision and approval.
 
 **Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 
 **Replay** follows recorded handoffs. Drag the timeline or use the arrow keys to step through them. **Revision** jumps to the next request for changes. Paths show dependencies and reviews. Before your first workflow or batch, **Play sample workflow** demonstrates parallel work, review and revision entirely in memory, without making requests or saving records.
 
 The native view follows the DSH theme and language. Chinese locales use Simplified Chinese. Other languages use English. Switching languages keeps filters and unsaved edits intact.
-
-With trusted hooks and the default `auto` mode, describe the work in plain language. In `manual` mode, start with “Use DSH” and trust both hooks. A generic subagent request stays outside DSH. In `auto` mode without hooks, ask Codex to use orchestration or select the `orchestrate` MCP prompt. Neither option requires a personal skill.
 
 [Routing, workflows, task panel, budgets and Git isolation](ORCHESTRATION.md#english)
 
@@ -57,10 +68,11 @@ With trusted hooks and the default `auto` mode, describe the work in plain langu
 ## Install
 
 ```bash
-git clone https://github.com/Dogtiti/dsh-subagent-bridge
+archive=$(npm pack dsh-subagent-bridge@latest --silent)
+tar -xzf "$archive"
 ```
 
-Open **Plugins → Add** in DSH and pick that directory. On start the plugin listens on `127.0.0.1:47821` and writes the endpoint file:
+Open **Plugins → Add** in DSH and select the extracted `package/` directory. On start the plugin listens on `127.0.0.1:47821` and writes the endpoint file:
 
 ```json
 {
@@ -95,9 +107,11 @@ claude mcp add --transport http dsh-bridge "$(node -p "require(process.env.HOME+
 
 ## Usage
 
+The standalone dispatch examples below apply in Auto or Off.
+
 ```js
 // Synchronous: wait for the turn, get the answer
-dsh_task({ prompt: "Review the error handling in src/bridge.ts", cwd: "/repo" })
+dsh_task({ prompt: "Review the error handling in server/http.ts", cwd: "/repo" })
 
 // Dispatch in parallel. Handle the first result or question, then wait for remaining workers.
 dsh_spawn({ task_name: "audit_api", message: "…", cwd: "/repo" })
@@ -127,7 +141,7 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 | `dsh_read_result` | Long-poll the assistant text produced after `seqAtDispatch` |
 | `dsh_list_sessions` | List session metadata only (id, title, cwd, running, last activity) |
 
-Starting in RC6, MCP lists, continues, targets and forks only sessions created by this Bridge. Earlier records without proof of creation retain their saved receipts. Start a new worker if the session is offline or a user has continued it in DSH. Answer a pending question before closing a worker or dispatching another task to it. `dsh_read_result` returns text within retained dispatch windows. Workflows reuse matching DSH projects by default. Pass `workspace: true` to create one.
+MCP lists, continues, targets and forks only sessions created by this Bridge. Earlier records without proof of creation retain their saved receipts. Start a new worker if the session is offline or a user has continued it in DSH. Answer a pending question before closing a worker or dispatching another task to it. `dsh_read_result` returns text within retained dispatch windows. Workflows reuse matching DSH projects by default. Pass `workspace: true` to create one.
 
 Startup claims exclusive access to the endpoint and worker files and binds the port before restoring jobs. Conflicts leave the running endpoint intact. Back up and inspect the worker file if the plugin reports an unreadable or unsupported format.
 
@@ -197,14 +211,9 @@ Refresh after a withdrawal or a stale answer. Never replay an old choice against
 
 ## Upgrade notes
 
-When upgrading from `0.24.x` or an earlier release candidate, let active tasks finish and back up `workers.json`. Back it up again before a rollback because older versions can overwrite workflow history.
-
-RC6 and RC7 could report `interrupted` when DSH added workspace instructions, runtime context, a skill catalog or time information. This was fixed in RC8. Check the DSH session and file changes before retrying an affected task. The worker may have continued.
-
-- **Dispatch direction.** When standalone dispatch is allowed, Codex and Claude Code can send work to DSH over MCP with `dsh_dispatch`. RC7 removes the reverse tools `codex_dispatch` and `claude_dispatch` that launched local CLIs. The plugin ignores their settings. You can remove any manually copied `delegate-to-external-agent` skill.
-- **Connections and history.** Keep the port and endpoint file to reuse your existing MCP connection. Use `dsh_wait` to read saved results. Start a new worker if the bridge cannot verify that it created an older session.
-- **Task panel.** New installations enable the panel by default. If **Collaboration** is missing from both the sidebar and **More** after upgrading, add `dashboard: true` to the plugin's `config` and reload the plugin.
-- **Automatic orchestration.** Routine upgrades keep compatible Codex hooks. If **Team topology → Codex Hook** shows **Update needed**, check the configuration before updating and review the changed commands in Codex.
+1. Before upgrading from v1.1.0, let active tasks finish and back up `workers.json`. Back it up again before rollback to protect newer history.
+2. Update the plugin and restart DSH. Keep the port and endpoint file to reuse your MCP connection. If Collaboration is missing from both the sidebar and **More**, check for `dashboard: true` in the plugin configuration.
+3. If you use Codex hooks, check **Team topology → Codex Hook**. If an update is indicated, review the configuration, apply the update and review and trust both hooks again in Codex. Verify the project's orchestration mode.
 
 ## Configuration
 

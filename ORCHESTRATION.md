@@ -10,9 +10,11 @@
 
 点任务流中编排卡片的**进入协作**，或在**协作空间**选择任务。点成员可查看本轮耗时、Token、文件范围和检查结果。问号表示等待回答，感叹号表示已阻塞。点**打开对话 ↗**可进入仍可用的 DSH 执行会话。未上报的数据用「—」表示。
 
-**v1.2 开发版**默认打开实时流。每张卡片列出任务约定、最近的读取、编辑、搜索和检查。点**查看问题**可定位等待中的成员。协作空间只展示问题，需要你决定时，主 Agent 会在发起任务的对话里询问。点击顶部连线切到**完整星轨**，选中成员可查看详情或预览返工影响。调整团队拓扑只影响后续任务。
+**实时流**默认展示整组任务。卡片列出文件范围、依赖和最近的读取、编辑、搜索与检查。点 **查看问题** 可定位等待答复的成员。Studio 只展示问题，需要你决定时，主 Agent 会在发起任务的对话中询问。
 
-交付摘要分开显示检查结果、独立审查意见和规划者的决定。只有隔离工作树的变更才归属到成员，编辑工具返回不代表文件已改动。珊瑚色虚线表示预计影响范围。实际返工和最终验收仍由原规划者决定。验收通过后点连线上的菱形查看交付摘要。
+点顶部小图中的成员或卡片上的 **星轨定位**，即可在 **完整星轨** 右侧查看该成员的执行记录。预览返工影响时，珊瑚色虚线标出可能受影响的下游任务。调整团队分工只影响后续任务。
+
+**交付摘要** 在有实际回执、审查报告或编排决策时即可查看。实时流直接展示摘要，完整星轨在非回放时可从底部打开同一右栏。验收前可直接阅读 Agent 报告，决策生成后可展开报告对照。只有隔离工作树中的变更才归属到成员。返工和验收由发起任务的主会话决定。
 
 **效能洞察**按模型和项目展示 Token、缓存命中率、执行次数与耗时。配置模型单价后才显示费用和预算。支持的供应商可通过 `dsh-quota-meter` 查询额度。
 
@@ -185,9 +187,11 @@ Follow the [setup steps](README.md#orchestration-mode) to connect Codex, select 
 
 Use **Open collaboration** on a workflow card or choose a workflow in **Collaboration**. Select a worker to see the duration, tokens, file scope and checks for that attempt. A question mark indicates a pending question. An exclamation mark indicates a blocker. Choose **Open conversation ↗** to visit an available DSH session. A dash indicates missing data.
 
-**In the v1.2 development build**, Collaboration opens on **Live feed**. Each card shows the assigned scope, dependencies and recent reads, edits, searches and checks. Choose **View question** in Task flow to find a waiting worker. Questions are read-only in Studio. The lead agent asks you in the original conversation when your decision is needed. Select the pulse strip to switch to **Orbit**, then select a worker to inspect its activity or preview the impact of a revision. Routing changes apply to future work.
+**Live feed** opens with the entire workflow. Cards show file scope, dependencies and recent reads, edits, searches and checks. Choose **View question** to locate a waiting worker. Studio displays questions read-only. The lead asks for your input in the original conversation.
 
-Delivery separates observed checks, the independent review and the planner’s decision. Only changes from isolated worktrees are attributed to a worker. An edit call alone cannot establish a file change. Dashed coral lines preview downstream impact. The original planner retains control of revisions and final approval. After approval, select the diamond on the path to see delivery details.
+Select a worker in the mini diagram or choose **Locate** on its card to open the **Orbit** inspector on the right. When you preview a revision, dashed coral lines identify downstream tasks it could affect. Routing changes apply to future work.
+
+**Delivery** appears as soon as there are observed results, a report or a decision. Read it inline in Live feed or open it from the bottom of Orbit outside replay. The same inspector shows the Agent report before approval. Once a planner decision arrives, expand the report to compare them. Only isolated worktree changes are attributed to workers. The original planner controls revision and approval.
 
 **Insights** breaks down tokens, cache hits, runs and time by model and project. Costs and budgets appear only when model prices are configured. Use `dsh-quota-meter` to check quotas for supported providers.
 

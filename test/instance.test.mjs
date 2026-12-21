@@ -13,6 +13,15 @@ const { apply, ...plugin } = await import(pathToFileURL(join(root, manifest.expo
 const buildId = manifest.bridgeBuildId ?? 'bridge-source'
 
 if (process.env.BRIDGE_PACKAGE) {
+  test('packaged READMEs link to their own release without bundling demos', async () => {
+    for (const [file, lang] of [['README.md', 'en'], ['README.zh-CN.md', 'zh']]) {
+      const readme = await readFile(join(root, file), 'utf8')
+      assert.ok(readme.includes(`https://raw.githubusercontent.com/Dogtiti/dsh-subagent-bridge/v${manifest.version}/docs/media/collaboration-${lang}.webp`))
+      assert.ok(readme.includes(`${manifest.repository.url}/blob/v${manifest.version}/docs/releases/`))
+    }
+    assert.ok(!(await readdir(root)).includes('docs'))
+  })
+
   test('the packaged installer retires the 1.1.0 manual policy', async t => {
     const home = await mkdtemp(join(process.cwd(), '.hook-upgrade-'))
     t.after(() => rm(home, { recursive: true, force: true }))
