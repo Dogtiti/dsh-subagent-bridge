@@ -3,7 +3,7 @@
 > 从 Codex、Claude Code 或其他 MCP 客户端向 DeepSeek Harness 派发任务，跟踪进度并验收结果。
 
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1%20%7C%7C%20%5E0.4.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
 
 [English](README.md)
 
@@ -63,7 +63,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1`。
+- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1`。
 
 ## 安装
 
@@ -289,9 +289,9 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## 兼容性
 
-- DSH `^0.2.1-0 || ^0.3.0-rc.1`（`engines.dsh`）。
+- DSH `^0.2.1-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1`（`engines.dsh`）。
 - MCP 协议版本 `2025-06-18`、`2025-03-26`、`2024-11-05`；未知版本回落到最新。
-- 选模使用当前 worker 的会话接口。DSH 0.2 系列依赖宿主的 `selectForNextRequest` 适配，0.3 系列使用 `agent.model.select`。宿主只允许保存全局默认值时会停止选模。
+- 选模使用当前 worker 的会话接口。DSH 0.2 系列依赖宿主的 `selectForNextRequest` 适配，0.3 和 0.4 系列使用 `agent.model.select`。宿主只允许保存全局默认值时会停止选模。
 
 ## 可靠性与恢复
 
@@ -330,7 +330,7 @@ npm run test:codex
 
 `npm test` 检查桥的行为和 MCP 工具契约。回归测试模拟 50 个带简短结果和用量统计的任务，要求 `dsh_list_workers` 默认返回的文本不超过 42 KiB。测试用 UTF-8 字节数衡量响应体积，实际 Token 数取决于模型。
 
-`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5 和 0.3.0-rc.1 至 rc.3 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
+`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5、0.3.0-rc.1 至 rc.5 和 0.4.0-rc.1 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
 
 GitHub Actions 在 PR、推送到 `main` 和推送 `v*` 标签时运行 `tests (22)` 与 `tests (24)`。两组检查都测试解压后的安装包，Node 24 还会运行 DSH 兼容性测试。发布前可将 `vX.Y.Z` 换成计划使用的标签，执行 `RELEASE_TAG=vX.Y.Z npm run pack:release`，核对标签与 `package.json` 的版本。CI 校验标签和安装包，npm 仍需手动发布。
 

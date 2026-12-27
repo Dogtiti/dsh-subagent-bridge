@@ -1,5 +1,5 @@
 import type { State, Settings, Model } from './types.js'
-import type { Host, HostEvent, Session, Services } from './host.js'
+import type { Host, HostEvent, Session, Services, Workspace } from './host.js'
 import { mkdir, realpath } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { errorMessage } from './utils.js'
@@ -266,13 +266,21 @@ async function canonicalPath(path: string) {
   try { return await realpath(path) } catch { return String(path) }
 }
 
+/** The directory of a project. DSH 0.4 stores it on the default environment. */
+function workspacePath(registry: Services['workspaceRegistry'], workspace: Workspace) {
+  if (workspace.path !== undefined) return workspace.path
+  const id = workspace.defaultEnvironmentId
+  return id === undefined ? undefined : registry.environments?.mainDirectory(id)
+}
+
 /** Find a project that already owns this display title at a different directory. */
 async function titleOwner(registry: Services['workspaceRegistry'], title: string, cwd: string) {
   if (typeof registry.list !== 'function') return undefined
   const target = await canonicalPath(cwd)
   for (const workspace of registry.list() ?? []) {
     if (workspace === undefined || workspace === null || workspace.title !== title) continue
-    if ((await canonicalPath(workspace.path)) !== target) return workspace
+    const path = workspacePath(registry, workspace)
+    if (path === undefined || (await canonicalPath(path)) !== target) return { path }
   }
   return undefined
 }
@@ -324,7 +332,7 @@ async function place(ctx: Host, sessionId: string, cwd: string | undefined, opti
     await workspace?.attachSession?.(sessionId)
     return workspace === undefined || workspace === null
       ? undefined
-      : { id: workspace.id, title: workspace.title, path: workspace.path }
+      : { id: workspace.id, title: workspace.title, path: workspacePath(registry, workspace) }
   } catch {
     /* Grouping is cosmetic: a failure here must not fail the dispatch. */
     return undefined

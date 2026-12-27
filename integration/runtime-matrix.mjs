@@ -11,6 +11,8 @@ for (const [version, cordis, extra] of [
   ['0.3.0-rc.2', '~4.2.0', sessionModules],
   ['0.3.0-rc.3', '~4.2.0', sessionModules],
   ['0.3.0-rc.4', '~4.2.1', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
+  ['0.3.0-rc.5', '~4.2.1', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
+  ['0.4.0-rc.1', '~4.3.0', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
 ]) {
   const modules = ['agent', 'session', 'llm', 'scope', ...extra]
   execFileSync(

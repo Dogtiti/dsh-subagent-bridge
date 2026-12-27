@@ -3,7 +3,7 @@
 > Delegate tasks to DeepSeek Harness from Codex, Claude Code or another MCP client. Track progress and review the results.
 
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
+[![dsh](https://img.shields.io/badge/DSH-%5E0.2.1--0%20%7C%7C%20%5E0.3.0--rc.1%20%7C%7C%20%5E0.4.0--rc.1-2f6fed)](https://github.com/deepseek-ai/deepseek-harness)
 
 [中文说明](README.zh-CN.md)
 
@@ -63,7 +63,7 @@ The native view follows the DSH theme and language. Chinese locales use Simplifi
 
 ## Requirements
 
-- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1`.
+- DeepSeek Harness `^0.2.1-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1`.
 
 ## Install
 
@@ -289,9 +289,9 @@ mkdir -p ~/.codex/skills && cp -R skills/deepseek-worker ~/.codex/skills/
 
 ## Compatibility
 
-- DSH `^0.2.1-0 || ^0.3.0-rc.1` (`engines.dsh`).
+- DSH `^0.2.1-0 || ^0.3.0-rc.1 || ^0.4.0-rc.1` (`engines.dsh`).
 - MCP protocol versions `2025-06-18`, `2025-03-26`, `2024-11-05`; unknown versions fall back to the newest.
-- Model selection is scoped to a worker. The 0.2 adapter depends on the host’s `selectForNextRequest` method. The 0.3 adapter uses `agent.model.select`. If the only available selector saves profile defaults, routing stops.
+- Model selection is scoped to a worker. The 0.2 adapter depends on the host’s `selectForNextRequest` method. The 0.3 and 0.4 adapter uses `agent.model.select`. If the only available selector saves profile defaults, routing stops.
 
 ## Reliability and recovery
 
@@ -330,7 +330,7 @@ Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) 
 
 `npm test` exercises the bridge and the MCP tool contract. A regression test limits the default `dsh_list_workers` response to 42 KiB for 50 simulated workers with short replies and usage counters. It measures UTF-8 bytes as a proxy for token cost.
 
-`npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5, 0.2.2-rc.5 and 0.3.0-rc.1 through rc.3. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
+`npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5, 0.2.2-rc.5, 0.3.0-rc.1 through rc.5 and 0.4.0-rc.1. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
 
 GitHub Actions runs `tests (22)` and `tests (24)` on pull requests, pushes to `main` and `v*` tags. Both jobs test the extracted package. Node 24 also runs the DSH compatibility suite. To check a proposed tag locally, run `RELEASE_TAG=vX.Y.Z npm run pack:release` with the version in `package.json`. CI checks the tag and archive before manual publication. It never publishes to npm.
 
