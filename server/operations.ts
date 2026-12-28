@@ -111,7 +111,7 @@ export function operationReport(operation?: Operation) {
   if (operation === undefined) return undefined
   return {
     operationId: operation.operationId,
-    requestId: operation.requestId,
+    requestId: operation.client?.key ?? operation.requestId,
     seqStart: operation.seqStart,
     ...(operation.workflowId && { workflowId: operation.workflowId }),
     ...(operation.failedChecks && { failedChecks: true }),
@@ -128,6 +128,9 @@ export function operationReport(operation?: Operation) {
     ...(operation.seqEnd === undefined ? {} : { seqEnd: operation.seqEnd }),
     ...(operation.durationMs === undefined ? {} : { durationMs: operation.durationMs }),
     ...(operation.model === undefined ? {} : { model: operation.model }),
-    ...(operation.usage === undefined ? {} : { usage: operation.usage }),
+    usage: {
+      ...operation.usage, usageSource: operation.usage ? 'dsh' : 'unavailable',
+      toolCalls: operation.toolCalls, turns: operation.turns,
+    },
   }
 }

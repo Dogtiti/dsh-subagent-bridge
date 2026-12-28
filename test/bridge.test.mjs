@@ -104,7 +104,7 @@ test('lists the bridge tools', async () => {
     'dsh_wait',
     'dsh_read_result',
     'dsh_list_sessions',
-    'dsh_status', 'dsh_result', 'dsh_logs', 'dsh_cancel', 'dsh_usage', 'dsh_worktree',
+    'dsh_status', 'dsh_result', 'dsh_logs', 'dsh_cancel', 'dsh_abort', 'dsh_usage', 'dsh_worktree',
     'dsh_batch', 'dsh_policy', 'dsh_orchestrate', 'dsh_workflow',
   ])
   assert.deepEqual(reply.result.tools[0].inputSchema.required, ['prompt'])
@@ -214,7 +214,7 @@ test('serves JSON-RPC over HTTP with the capability token', async () => {
     })
     assert.equal(listed.status, 200)
     const reply = await listed.json()
-    assert.equal(reply.result.tools.length, 20)
+    assert.equal(reply.result.tools.length, 21)
 
     const notification = await fetch(bridge.url, {
       method: 'POST',
@@ -1404,7 +1404,7 @@ test('a task reports the model and usage the session actually produced', async (
   assert.ok(report.report?.u !== undefined, 'the wait result carries a per-worker report')
   assert.equal(report.report.u.model.provider, 'zai-coding-cn')
   assert.equal(report.report.u.model.model, 'glm-5.3')
-  assert.deepEqual(report.report.u.usage, { inputTokens: 10, outputTokens: 4, totalTokens: 14 })
+  assert.deepEqual(report.report.u.usage, { inputTokens: 10, outputTokens: 4, totalTokens: 14, usageSource: 'dsh', turns: 1, toolCalls: 0 })
 })
 
 test('usage sums only inside the operation window', async () => {

@@ -95,7 +95,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
       )?.seq
     : op.chargeUntil
   const checks = new Map<string, Check>()
-  let producedWork = false
+  let producedWork = false, toolCalls = 0, turns = 0
   const usage: Usage = {}
   let text = '',
     cost = 0,
@@ -115,6 +115,8 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     const label = activity(e)
     if (label) logs.push({ seq: e.seq, event: e.type, label: String(label).slice(0, 120), step: e.data?.step })
     if (boundary != null && e.seq > boundary) continue
+    if (e.type === 'tool/call') toolCalls++
+    if (e.type === 'turn/end') turns++
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
     if (observeCheck(checks, e) && op.workflowId && state.workflows?.get(op.workflowId)?.orchestrated) op.checkLimit = true
     stream?.observe(e, checks)
@@ -143,6 +145,8 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
   op.checks = observed.slice(-40).map(c => ({ ...c }))
   op.model = model
+  op.toolCalls = toolCalls
+  op.turns = turns
   op.usage = Object.keys(usage).length ? usage : undefined
   op.estimatedCost = priced && op.usage ? cost : null
   op.currency = settings.currency ?? 'USD'

@@ -134,6 +134,7 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_spawn` | 异步派活：立刻返回 `task_name` + `sessionId` |
 | `dsh_followup` | 在已有 worker 上再派一轮，复用其上下文 |
 | `dsh_wait` | 一次等多个 worker，任一到达终态即返回 |
+| `dsh_abort` | 核实后清除带请求 ID 的未知回执 |
 | `dsh_close` | 关闭 worker 并释放名额（会话保留） |
 | `dsh_answer` | 向等待中的执行者返回决策（见下文） |
 | `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
@@ -144,6 +145,24 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 MCP 只能列出、续接、派发或分叉本桥创建的会话。旧版只保留派发记录、无法确认创建来源时，仍可读取已保存的回执。会话离线或用户在 DSH 接手后，请另开 Worker。Worker 等待提问时，请先回答再续派或关闭。`dsh_read_result` 只返回保留的派发窗口内的回复。编排默认复用已有项目，只有显式传入 `workspace: true` 才会新建项目。
 
 启动时插件独占端点文件和任务记录文件，成功监听后才恢复任务。端口或文件冲突时，新实例停止启动并记录原因，保留原实例的连接信息。遇到损坏或不支持的记录格式，先备份并检查任务文件。
+
+### 响应丢失后如何恢复
+
+直接调用 `dsh_task` 或 `dsh_spawn` 时，可以在派发前生成唯一的 `request_id` 并随任务保存（1 到 200 个字符，不含控制字符）。省略该字段时沿用原有行为。
+
+```js
+const job = { request_id: "review-7f3a", prompt: "审查 src/api.js" }
+dsh_task(job)
+// 断线重连后用相同参数查询，可以调整等待时长。
+dsh_task({ ...job, timeoutSeconds: 10 })
+```
+
+同一请求并发调用只派发一次。再次调用时返回原操作的记录，并标记 `replayed: true`。更改任务内容、目标、路由、预算或隔离方式会产生冲突。对外的 `requestId` 是调用方提供的键，宿主每次尝试使用独立的内部 RPC ID。桥保留所有进行中和结果未知的请求，以及最多 200 个已结束的请求键。重启恢复依赖注册表成功写入，请留意 `persistenceWarning`，避免复用已淘汰的键。
+
+- 收到 `DISPATCH_UNKNOWN` 时，用 `dsh_result({ operationId })` 查看结果，并核对 DSH 原会话。迟到的回执仍能确认任务完成，响应丢失时任务可能已经执行。
+- 确认可以安全重试后，用 `dsh_abort({ request_id: job.request_id })` 清除未知回执。会话必须空闲且没有变化。**清除回执不会取消 DSH 中的任务**。取消正在执行的轮次请用 `dsh_cancel`。关闭 worker 也不会清除回执。
+- 仅在清除成功或宿主明确拒绝后，调用 `dsh_task({ ...job, retry: true })` 或同样方式调用 `dsh_spawn`。恢复前会再次核验会话归属。首次派发被明确拒绝时会重新创建 worker，离线或已被用户接管的会话不能复用。
+- `dsh_list_workers({ include_text: false, offset: 0 })` 省略答案，每页最多 200 条，标识符完整保留。按实际返回条数递增 offset 直到空页，也可以读取 MCP 的 `_meta.nextOffset`。普通列表默认仍为 50 条。Token 计数保持在 `usage` 第一层，`usageSource` 为 `unavailable` 时表示没有用量数据，不能按零计算。
 
 ### 指定模型
 
