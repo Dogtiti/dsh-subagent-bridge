@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-**v1.2.2** supports DSH 0.4.0-rc.1 and reads project paths from the default environment. [Release notes](docs/releases/v1.2.2.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.3.0** adds stable request IDs for recovering lost responses and compact worker lists with full identifiers. [Release notes](docs/releases/v1.3.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-en.webp" width="100%" alt="Search feature demo. Locate a worker waiting for input, preview the impact of a revision in Orbit, then compare the independent review with the planner’s decision.">
 

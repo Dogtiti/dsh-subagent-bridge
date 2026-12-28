@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**v1.2.2** 适配 DSH 0.4.0-rc.1，从默认环境读取项目路径。[更新说明](docs/releases/v1.2.2.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.3.0** 支持用请求 ID 找回断线前的派发结果，精简任务列表也能保留完整标识符。[更新说明](docs/releases/v1.3.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-zh.webp" width="100%" alt="搜索功能示例。从实时流定位等待答复的高亮任务，在完整星轨预览返工影响，再对照独立审查报告与编排决策。">
 
