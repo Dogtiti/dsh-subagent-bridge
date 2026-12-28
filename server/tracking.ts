@@ -156,7 +156,8 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   op.endCursor = ceiling + offset
   const reason = end.data?.reason
   if (reason?.kind === 'error' && typeof reason.error?.code === 'string') {
-    op.errorCode = reason.error.code
+    op.errorCode = ['RATE_LIMIT', 'QUOTA', 'SERVER', 'SERVICE_UNAVAILABLE', 'OVERLOADED', 'TIMEOUT',
+      'AUTH', 'BAD_REQUEST', 'CONTEXT_LENGTH', 'NOT_FOUND'].includes(reason.error.code) ? reason.error.code : 'HOST_ERROR'
     op.retryable =
       !producedWork &&
       !op.wasUncertain &&

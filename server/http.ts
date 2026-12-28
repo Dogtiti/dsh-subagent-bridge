@@ -48,6 +48,7 @@ import { dirname } from 'node:path'
 import { BUILD_ID, MAX_BODY_BYTES, PACKAGE_VERSION, PROTOCOL_VERSIONS } from './constants.js'
 import { requireTaskName } from './registry.js'
 import { BRIDGE_INSTRUCTIONS, ORCHESTRATOR } from './prompts.js'
+import { diagnosticOf } from './diagnostics.js'
 import { TOOLS } from './tools.js'
 import { errorResponse, ok, requireString, text } from './utils.js'
 
@@ -401,8 +402,9 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
         return errorResponse(id, -32602, `unknown tool ${JSON.stringify(toolName)}`)
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return ok(id, { content: [{ type: 'text', text: message }], isError: true })
+    const message = error instanceof Error ? error.message : 'Request failed'
+    const diagnostic = diagnosticOf(error)
+    return ok(id, { content: [{ type: 'text', text: message }], isError: true, ...(diagnostic && { _meta: { diagnostic } }) })
   }
 }
 

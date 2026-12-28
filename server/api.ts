@@ -1,5 +1,5 @@
 import { keyedRequests, type ClientRequest, type RequestOptions } from './idempotency.js'
-import { BridgeError } from './diagnostics.js'
+import { BridgeError, hostCall } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Operation, Outcome, Worker, RouteOptions, Model, Retry, Workflow, Waiter } from './types.js'
 import type { Host } from './host.js'
@@ -300,9 +300,9 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       if (operation.client) operation.client.refused = true
       finishOperation(operation, { status })
     }
-    const unknown = async (error: unknown) => {
+    const unknown = async () => {
       record.dispatchState = 'unknown'
-      record.dispatchError = errorMessage(error)
+      record.dispatchError = 'Host response lost or unconfirmed'
       record.updatedAt = Date.now()
       operation.status = 'unknown'
       operation.wasUncertain = true
@@ -353,7 +353,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
       /* The service answers `{ items }`; older shapes returned the array itself. */
-      const listed = await service.list({}, undefined)
+      const listed = await hostCall(() => service.list({}, undefined))
       const items = Array.isArray(listed) ? listed : Array.isArray(listed?.items) ? listed.items : []
       const titleService = ctx.get('sessionTitle')
       return items.filter(item => state.owned.has(item.sessionId)).map((item) => {
@@ -394,11 +394,12 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (forkTurns === 'all') {
           if (!from) throw new Error('from is required when fork_turns is "all"')
           requireOwned(from)
-          sessionId = (await service.fork({ sessionId: from }))?.sessionId
+          sessionId = (await hostCall(() => service.fork({ sessionId: from! })))?.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') throw new Error('forking returned no session id')
         } else {
           if (isolation === 'worktree') tree = await createTree(settings, cwd)
-          sessionId = (await service.create(createRequest(tree?.path ?? cwd, agentPreset)))?.sessionId
+          const request = createRequest(tree?.path ?? cwd, agentPreset)
+          sessionId = (await hostCall(() => service.create(request)))?.sessionId
           if (typeof sessionId !== 'string' || sessionId === '') throw new Error('session controller did not return a session id')
         }
         release = claimDispatch(sessionId, true)
@@ -428,7 +429,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
             { sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: record.workflowId ? message : withAssumptionPolicy(settings, message) }] },
             AbortSignal.timeout(30000),
           )
-        } catch (error) { throw await transaction.unknown(error) }
+        } catch { throw await transaction.unknown() }
         transaction.accepted(accepted)
         await saveWorkers(settings, state)
         return {
@@ -484,7 +485,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
             { sessionId: target.sessionId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: record.workflowId ? message : withAssumptionPolicy(settings, message) }] },
             AbortSignal.timeout(30000),
           )
-        } catch (error) { throw await transaction.unknown(error) }
+        } catch { throw await transaction.unknown() }
         transaction.accepted(accepted)
         await saveWorkers(settings, state)
         return {
@@ -534,7 +535,8 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         plan = await prepareRoute(ctx, state, settings, cwd || '(default)', { type, model, reasoningEffort, remaining: retry?.remaining })
         if (isolation === 'worktree') tree = await createTree(settings, cwd)
         try {
-          targetId = (await service.create(createRequest(tree?.path ?? cwd, agentPreset)))?.sessionId
+          const request = createRequest(tree?.path ?? cwd, agentPreset)
+          targetId = (await hostCall(() => service.create(request)))?.sessionId
           if (!targetId) throw new Error('session controller did not return a session id')
         } catch (error) {
           if (tree) await inspectTree(tree, { action: 'cleanup', confirm: true }).catch(() => {})
@@ -578,13 +580,14 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         const waitSignal = signal === undefined ? waitController.signal : AbortSignal.any([signal, waitController.signal])
         finished = waitForTurnEnd(ctx, targetId, waitAfter, seconds * 1000, waitSignal)
         try {
+          scopeTools(ctx, state, transaction.operation)
           admissionAttempted = true
           const promptSignal = signal === undefined ? AbortSignal.timeout(30000) : AbortSignal.any([signal, AbortSignal.timeout(30000)])
           accepted = await service.prompt(
             { sessionId: targetId, requestId: transaction.operation.requestId, mode: deliveryMode, content: [{ type: 'text', text: withAssumptionPolicy(settings, prompt) }] },
             promptSignal,
           )
-        } catch (error) { throw await transaction.unknown(error) }
+        } catch { throw await transaction.unknown() }
         transaction.accepted(accepted)
         if (accepted?.accepted === false) waitController.abort()
         await saveWorkers(settings, state)
@@ -781,11 +784,12 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         }
         let result
         try {
+          scopeTools(ctx, state, transaction.operation)
           result = await service.prompt(
             { sessionId, requestId: transaction.operation.requestId, mode, content: [{ type: 'text', text }] },
             AbortSignal.timeout(30000),
           )
-        } catch (error) { throw await transaction.unknown(error) }
+        } catch { throw await transaction.unknown() }
         transaction.accepted(result)
         await saveWorkers(settings, state)
         return {

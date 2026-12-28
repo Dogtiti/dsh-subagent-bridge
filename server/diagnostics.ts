@@ -13,3 +13,9 @@ export class BridgeError extends Error {
 export function diagnosticOf(error: unknown) {
   return error instanceof BridgeError ? error.diagnostic : undefined
 }
+
+// Keep arbitrary provider messages, subprocess output and credentials out of
+// the registry and RPC replies. Only operator-actionable categories cross over.
+export async function hostCall<T>(call: () => Promise<T> | T, code: BridgeCode = 'hostSession'): Promise<T> {
+  try { return await call() } catch { throw new BridgeError(code) }
+}

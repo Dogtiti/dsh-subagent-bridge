@@ -181,6 +181,8 @@ function summary(flow: Workflow, state: State) {
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
   return {
     workflowId,
+    ...(state.persistenceError && { persistenceWarning: state.persistenceError }),
+    ...(flow.diagnostic && { errorCode: flow.diagnostic.code }),
     rerunOf: flow.rerunOf,
     rerunId: flow.rerunId,
     ...(canRerun(flow, state) && { canRerun: true }),
@@ -215,6 +217,7 @@ function summary(flow: Workflow, state: State) {
       pendingQuestion: control.pendingQuestion,
       status: control.status,
       error: control.error,
+      errorCode: control.diagnostic?.code,
     },
     tasks: tasks.map(
       ({
@@ -224,7 +227,7 @@ function summary(flow: Workflow, state: State) {
         status,
         operationId,
         text,
-        error,
+        error, diagnostic,
         worktree,
         pendingQuestion,
         attempts,
@@ -252,6 +255,7 @@ function summary(flow: Workflow, state: State) {
         skippedModels,
         toolScope,
         error,
+        errorCode: diagnostic?.code,
         worktree,
         pendingQuestion,
         attempts,
@@ -798,51 +802,67 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     const confirmed = source && studio
     if (!confirmed && profile.mode === 'manual' && !(await manualGrantValid(settings, cwd ?? '', args.manualGrant)))
       throw new BridgeError('manualGrant')
-    const flow: Workflow = {
-      id: randomUUID(),
-      createdAt: Date.now(),
-      cwd,
-      leaseRoot: cwd ? await canonicalRoot(cwd) : undefined,
-      goal: goal ?? 'Batch',
-      planner,
-      orchestrated,
-      tasks: tasks ? tasksFor(tasks, orchestrated) : orchestrated ? [] : tasksFor([], false),
-      concurrency: integer(args.concurrency ?? profile.concurrency, 1, 32),
-      retries: integer(args.retries ?? 0, 0, 2),
-      revisions: 0,
-      maxRevisions: integer(args.maxRevisions ?? profile.maxRevisions, 0, 5),
-      independentReview: args.independentReview ?? profile.independentReview,
-      compactTools: orchestrated && (args.compactTools ?? profile.compactTools) !== false,
-      escalate: profile.escalate === true,
-      stage: tasks ? 'execute' : 'plan',
-      status: 'running',
-      budget: args.budget,
-      spent: 0,
-      currency: settings.currency ?? 'USD',
-      reviews: [],
-      autoClose: args.autoClose !== false,
-      isolation: args.isolation,
-      workspace: args.workspace ?? false,
+    let admitted: { flow: Workflow; existing: boolean }
+    try {
+      admitted = await admit()
+    } catch (error) {
+      if (profile.mode !== 'manual' || confirmed) throw error
+      throw new Error(errorMessage(error) + ' No workflow started. This one-time grant was consumed. Request DSH again.')
     }
-    if (!orchestrated && profile.executor) {
-      for (const job of flow.tasks) job.type ??= 'coding'
+
+    if (!admitted.existing) start(admitted.flow)
+    return wait(admitted.flow, { timeoutMs: orchestrated ? 0 : 240000, ...args })
+
+    async function admit() {
+      const flow: Workflow = {
+        id: randomUUID(),
+        createdAt: Date.now(),
+        cwd,
+        leaseRoot: cwd ? await canonicalRoot(cwd) : undefined,
+        goal: goal ?? 'Batch',
+        planner,
+        orchestrated,
+        tasks: tasks ? tasksFor(tasks, orchestrated) : orchestrated ? [] : tasksFor([], false),
+        concurrency: integer(args.concurrency ?? profile.concurrency, 1, 32),
+        retries: integer(args.retries ?? 0, 0, 2),
+        revisions: 0,
+        maxRevisions: integer(args.maxRevisions ?? profile.maxRevisions, 0, 5),
+        independentReview: args.independentReview ?? profile.independentReview,
+        compactTools: orchestrated && (args.compactTools ?? profile.compactTools) !== false,
+        escalate: profile.escalate === true,
+        stage: tasks ? 'execute' : 'plan',
+        status: 'running',
+        budget: args.budget,
+        spent: 0,
+        currency: settings.currency ?? 'USD',
+        reviews: [],
+        autoClose: args.autoClose !== false,
+        isolation: args.isolation,
+        workspace: args.workspace ?? false,
+      }
+      if (!orchestrated && profile.executor) {
+        for (const job of flow.tasks) job.type ??= 'coding'
+      }
+      checkCapacity(flow)
+      const mode = preferences(state, settings, cwd).mode
+      if (mode === 'off') throw new BridgeError('disabled')
+      if (mode === 'manual' && profile.mode !== mode && !confirmed) throw new BridgeError('manualGrant')
+      if (source) {
+        // Recheck after canonicalRoot yields. Two confirmations may race.
+        if (source.rerunId) {
+          const existing = state.workflows.get(source.rerunId)
+          if (!existing) throw new BridgeError('unknownWorkflow')
+          return { flow: existing, existing: true }
+        }
+        if (state.workflows.get(source.id) !== source || !canRerun(source, state))
+          throw new BridgeError('workersStopping')
+        flow.rerunOf = source.id
+        source.rerunId = flow.id
+      }
+      state.workflows.set(flow.id, flow)
+      await persist()
+      return { flow, existing: false }
     }
-    checkCapacity(flow)
-    const mode = preferences(state, settings, cwd).mode
-    if (mode === 'off') throw new BridgeError('disabled')
-    if (mode === 'manual' && profile.mode !== mode && !confirmed) throw new BridgeError('manualGrant')
-    if (source) {
-      // Recheck after canonicalRoot yields. Two confirmations may race.
-      if (source.rerunId) return wait(state.workflows.get(source.rerunId), args)
-      if (state.workflows.get(source.id) !== source || !canRerun(source, state))
-        throw new BridgeError('workersStopping')
-      flow.rerunOf = source.id
-      source.rerunId = flow.id
-    }
-    state.workflows.set(flow.id, flow)
-    await persist()
-    start(flow)
-    return wait(flow, { timeoutMs: orchestrated ? 0 : 240000, ...args })
   }
 
   return {

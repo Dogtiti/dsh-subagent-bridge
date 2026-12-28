@@ -179,7 +179,7 @@ test('dispatches a prompt through the session controller', async () => {
 
 test('surfaces a refused dispatch', async () => {
   const { api } = apiUnderTest({ reject: true })
-  await assert.rejects(() => api.dispatch({ sessionId: SESSION_ID, text: 'x', mode: 'queue' }), /agent is unavailable/)
+  await assert.rejects(() => api.dispatch({ sessionId: SESSION_ID, text: 'x', mode: 'queue' }), /outcome is unknown/)
 })
 
 test('reads only assistant text produced after the dispatch', async () => {
@@ -1368,7 +1368,7 @@ test('a failed registry write warns instead of vanishing', async () => {
     const state = { workers: new Map([['w', { taskName: 'w', sessionId: 's', status: 'open', createdAt: 1, updatedAt: 1 }]]), baselines: new Map() }
     await saveWorkers(settings, state)
     assert.equal(warnings.length, 1)
-    assert.match(warnings[0], /could not save/)
+    assert.match(warnings[0], /registry persistence failed/)
   } finally {
     console.warn = original
     await rm(dir, { recursive: true, force: true })
