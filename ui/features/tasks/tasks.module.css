@@ -169,3 +169,35 @@
     transition: none;
   }
 }
+.recovery,
+.evidence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.recovery {
+  margin-top: 10px;
+}
+.recovery code {
+  user-select: all;
+}
+.evidence {
+  width: 100%;
+  margin-top: 4px;
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.evidence a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.evidence small {
+  width: 100%;
+}
+.evidence[data-stale='true'] a:last-of-type {
+  color: var(--red);
+}

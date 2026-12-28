@@ -7,7 +7,7 @@ import { Quota } from './components/Quota'
 import s from '@/styles/studio.module.css'
 import styles from './insights.module.css'
 
-export function Insights({ report: { priced, usage } }: { report: Report }) {
+export function Insights({ report: { priced, usage, stats } }: { report: Report }) {
   const { lang } = useStudio()
   const { grand: g, rows, models } = summarize(usage.groups)
   const fmt = (n: number) => n.toLocaleString(lang, { notation: 'compact', maximumFractionDigits: 2 })
@@ -56,6 +56,24 @@ export function Insights({ report: { priced, usage } }: { report: Report }) {
             </div>
           )}
         </div>
+        {stats && (
+          <div className={styles.metrics}>
+            <div>
+              <strong>{t('retainedQuality')}</strong>
+              <span>{t('firstPass')} {stats.accepted
+                ? Math.round(100 * stats.firstPass / stats.accepted) + '% (' + stats.firstPass + '/' + stats.accepted + ')' : '—'}</span>
+              <span>{t('reviewsAndRevisions', stats.reviews, stats.revisions)}</span>
+              <span>{t('fallbackRate')} {stats.fallbacks ? stats.recovered + '/' + stats.fallbacks : '—'}</span>
+            </div>
+            <div>
+              <strong>{t('sinceStart')}</strong>
+              <span>{t('replays', stats.replayHits)}</span>
+              {stats.compact && (
+                <span>{t('readBytes', stats.compact.count, fmt(stats.compact.fullBytes), fmt(stats.compact.sentBytes))}</span>
+              )}
+            </div>
+          </div>
+        )}
         <div className={styles.strip}>
           {models.map(([model, value], i) => (
             <i key={model} title={model + ' · ' + value} style={{ ...ink(colors[i % 6]), flex: value }} />

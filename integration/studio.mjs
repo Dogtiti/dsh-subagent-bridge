@@ -175,7 +175,8 @@ try {
         codexHooks: { installed: true },
         board: { workflows: state.cards || workflows, workers: [] },
         workflow: { ...workflows[0], ...state.detail, questions: [], conversations: [{ sessionId: 's0', name: 'API' }] },
-        usage: { priced: false, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
+        usage: { priced: false, stats: { firstPass: 6, accepted: 8, reviews: 9, revisions: 2, fallbacks: 3,
+            recovered: 2, replayHits: 4, compact: { count: 16, fullBytes: 98600, sentBytes: 12800 } }, usage: { groups, today: null, todayUnpriced: 7, currency: 'USD' } },
         collaboration: state.empty
           ? { items: [] }
           : { items: workflows, space: { ...state.scene, sample: false, workflowId: args.workflowId || 'id0' } },
@@ -351,6 +352,49 @@ try {
   assert.equal(await page.evaluate(() => window.fixture.opened), 's0')
   await page.mouse.click(12, 240)
   await dialog.waitFor({ state: 'hidden' })
+  for (const [lang, dark, width] of [['zh', false, 1100], ['en', true, 1000], ['zh', true, 420]]) {
+    await page.setViewportSize({ width, height: 760 })
+    await appearance(lang, dark)
+    await nav('usage')
+    await page.getByText(/75% .*6.8/).waitFor()
+    await shot('quality-' + lang + '-' + width)
+    await nav('tasks')
+    await page.evaluate(stale => {
+      const repo = stale ? 'example/' + 'long-repo-'.repeat(10) : 'example/search'
+      const base = 'https://github.com/' + repo
+      const head = 'fb8740b1'.repeat(5)
+      window.fixture.detail = {
+        goal: window.fixture.lang === 'en' ? 'Verify search ranking' : '优化搜索结果排序',
+        status: 'awaiting_review', evidence: { repo, pr: 42, head, ci: 'success',
+          pullUrl: base + '/pull/42', commitUrl: base + '/commit/' + head, runUrl: base + '/actions/runs/88',
+          observedAt: Date.UTC(2026, 11, 20, 9), stale },
+      }
+    }, width === 420)
+    await locate('article button').first().click()
+    const link = dialog.locator('a[href$="/actions/runs/88"]')
+    await link.waitFor()
+    assert.equal(await link.textContent(), width === 420 ? '记录已过期' : lang === 'zh' ? 'CI 通过' : 'CI passed')
+    const copy = button(lang === 'zh' ? '复制只读查询指令' : 'Copy read-only query')
+    assert.equal(await copy.getAttribute('aria-description'), 'dsh_workflow({"workflowId":"id0","action":"status"})')
+    assert.ok(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth + 1))
+    await shot('recovery-' + lang + '-' + width)
+    if (lang === 'en') {
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async text => { window.fixture.copied = text } }, configurable: true,
+      }))
+      await copy.click()
+      await button('Copied').waitFor()
+      assert.equal(await page.evaluate(() => window.fixture.copied), 'dsh_workflow({"workflowId":"id0","action":"status"})')
+      await page.evaluate(() => { delete navigator.clipboard })
+    } else {
+      await copy.click()
+      await dialog.locator('code').filter({ hasText: 'dsh_workflow' }).waitFor()
+    }
+    await escape()
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await page.setViewportSize({ width: 996, height: 760 })
+  await appearance('zh', false)
   // A workflow goal can contain the entire assignment. Keep it accessible as
   // plain text without pushing the outcome below the fold.
   const goal = '缓存命中率与用量边界验收（联测合并）。仅在当前独立测试目录内完成。\n' +

@@ -13,6 +13,16 @@ type Usage = {
   unpriced: number
 }
 export type Report = {
+  stats?: {
+    accepted: number
+    firstPass: number
+    revisions: number
+    reviews: number
+    recovered: number
+    fallbacks: number
+    replayHits: number
+    compact?: { count: number; fullBytes: number; sentBytes: number }
+  }
   priced: boolean
   usage: {
     groups: Usage[]

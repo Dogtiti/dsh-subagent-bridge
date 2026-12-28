@@ -108,3 +108,21 @@
     order: 1;
   }
 }
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 14px 18px;
+  color: var(--dim);
+}
+.metrics strong {
+  color: var(--text);
+}
