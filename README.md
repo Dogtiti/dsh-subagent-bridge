@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-**v1.3.0** adds stable request IDs for recovering lost responses and compact worker lists with full identifiers. [Release notes](docs/releases/v1.3.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.4.0** Recover a workflow in another conversation, wait for changes, and attach an observed pull request and CI run. [Release notes](docs/releases/v1.4.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-en.webp" width="100%" alt="Search feature demo. Locate a worker waiting for input, preview the impact of a revision in Orbit, then compare the independent review with the planner’s decision.">
 
@@ -163,6 +163,38 @@ Concurrent duplicates share one attempt. Repeats return the recorded operation w
 - If you have verified that retrying is safe, `dsh_abort({ request_id: job.request_id })` can clear an unknown receipt on an unchanged, idle session. **This does not cancel work in DSH.** Use `dsh_cancel` for an active turn. Closing a worker does not clear a receipt.
 - Only after clearance or an explicit refusal, use `dsh_task({ ...job, retry: true })` (or the equivalent spawn call). Recovery checks ownership again. A refused new worker is recreated. An unavailable or manually continued session cannot be reused.
 - `dsh_list_workers({ include_text: false, offset: 0 })` omits answers and returns up to 200 rows with intact identifiers. Advance by the number returned until empty, or follow MCP `_meta.nextOffset`. The default list still returns up to 50 rows. Token counters remain flat in `usage`. Check `usageSource` for `unavailable` before interpreting missing counts as zero.
+
+### Find a workflow after reconnecting
+
+For `dsh_orchestrate` and `dsh_batch`, choose a new `request_id` and supply the same absolute `cwd` on each attempt. Keys are scoped to that project path and shared by the two tools. Concurrent identical calls start one workflow. Changing the task, ordering, route or budget with the same key is an error. Timeouts are independent. A keyed launch requires a successful registry write. Manual mode still requires a fresh one-time grant for each launch attempt. A read needs no grant.
+
+```js
+const key = { cwd: "/work/app", request_id: "release-audit-87" }
+// Supply ...key with the original launch. Later, even in another conversation:
+const row = await dsh_workflow({ ...key, compact: true })
+const update = await dsh_workflow({ workflowId: row.workflowId, since: row.revision, timeoutMs: 30000 })
+// To find work when you do not have the key:
+await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 86400000 })
+```
+
+Keep `workflowId`. Studio can copy a read-only query from the task drawer. With `changed: false`, keep your current snapshot. With `reset: true`, replace it. Otherwise merge tasks by name, drop `removed` names and use the new status and control fields. Refresh without `compact` or `since` before deciding. A pending question may wake the wait early. Answer only from a fresh live question. A cursor expires after restart or eviction. Keys expire when their workflows leave the registry, which prunes finished history above 100 workflows. Inspect the project before resubmitting a missing key.
+
+### Record an observed GitHub check
+
+After reading the PR and its Actions run with your existing client, record the observation on the workflow. Supply the current numeric `revisions` from the workflow and the run's actual commit. Use `ci: "unknown"` and omit `runId` and `runHead` when no run is available.
+
+```js
+await dsh_workflow({ workflowId, action: "evidence", evidence: {
+  repo: "owner/project", pr: 42, head: pr.headRefOid, revisions: workflow.revisions,
+  observedAt: Date.now(), ci: "success", runId: run.databaseId, runHead: run.headSha
+} })
+```
+
+Use the observed CI state (`success`, `failure`, `pending`, `cancelled` or `unknown`). One workflow tracks one PR. A revision or mismatched run SHA marks the observation stale. Refresh it after a push. The bridge has no background GitHub connection and cannot detect a remote change by itself. Attaching evidence never accepts work, merges or publishes.
+
+Insights uses retained decisions for first-pass acceptance, counts independent reviews and revisions, and shows completed fallback attempts. Duplicate dispatches avoided and serialized response bytes cover this process only. Bytes do not measure model tokens. The example below uses offline data.
+
+<img src="docs/media/insights-en.png" width="100%" alt="Collaboration outcomes and compact reads in an offline Studio example">
 
 ### Model
 

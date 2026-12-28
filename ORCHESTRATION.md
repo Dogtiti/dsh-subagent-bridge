@@ -80,6 +80,12 @@
 
 升级后如果 MCP 客户端看不到 `rerun` 或 `confirm`，先运行 `npm run verify:install` 核对安装与运行版本。版本一致时，重新连接客户端以刷新工具列表。请勿用历史任务试跑来检查参数。
 
+### 找回任务与核对交付
+
+可在派发时指定绝对路径 `cwd` 和唯一的 `request_id`。断线后先用同一对参数调用 `dsh_workflow` 查询。保留返回的 `workflowId`，需要增量更新时用 `compact: true` 获取初始快照，再将字符串 `revision` 传给 `since`。数字 `revisions` 是返工次数。用 `action: "evidence"` 附上当前轮次的 PR 和 CI 观察记录，验收仍由主会话独立决定。参见[完整示例](README.zh-CN.md#断线或换会话后找回编排任务)。
+
+宿主支持工具范围限制时，桥在独占的派发轮次中隐藏官方 `subagent_codex`，关闭工具精简后仍生效。范围限制不能替代沙箱。宿主不支持过滤、已有任务正在运行或排队时，不能保证隐藏工具。普通会话和全局设置不变。
+
 ### 一次完整的调用
 
 ```js
@@ -120,7 +126,7 @@ dsh_workflow({ workflowId, action: "accept", feedback: "已核对差异和实际
 
 在创建会话或工作树之前，插件先通过宿主模型目录和调用配置检查候选模型。分类路由按配置的模型池和备选顺序尝试。未列备选的分类可回退到已配置的默认执行池。显式指定的模型保持固定，所有候选均不可用时返回阻塞原因。查看 `skippedModels` 可了解跳过的候选。旧宿主若只在创建会话后才能判定选模失败，插件会尝试归档自己新建、确认空闲且没有提交过提示的空会话。
 
-默认精简编码和评审任务的工具说明。支持范围限制的宿主会在该轮内提供本地开发工具，`toolScope` 显示可用及选用数量。外部集成或特殊工具有需求时，可将 `dsh_orchestrate` 参数或 `orchestrator.compactTools` 配置设为 `false`。交接时限制依赖报告的篇幅，保留首尾和实际检查。目标、验收条件、文件范围和返工意见单独传递。
+默认按开发、规划、审查、研究等角色精简编排任务的工具说明。研究任务保留已注册的 `web_search` 和 `web_fetch`。支持范围限制的宿主会在该轮内提供本地开发工具，`toolScope` 显示可用及选用数量。外部集成或特殊工具有需求时，可将 `dsh_orchestrate` 参数或 `orchestrator.compactTools` 配置设为 `false`。交接时限制依赖报告的篇幅，保留首尾和实际检查。目标、验收条件、文件范围和返工意见单独传递。
 
 `dsh_workflow` 的工单报告最多预览 1500 字符。超长时返回 `truncated: true` 和 `result` 调用参数，使用 `dsh_result({ operationId })` 读取已保留的完整报告。若超过 `maxResultChars`，`retentionLimitReached` 表示原文也只保留到配置上限。验收以实际文件和检查记录为准。编排中未被相同命令重跑通过的失败检查会阻止验收。无法识别的命令仍需手动核实。
 
@@ -215,6 +221,12 @@ Before uninstalling DSH, choose **Remove** under **Codex Hook**.
 
 Mode defaults to `auto`. The hook queries policy for the working directory on prompt submission and matching tool events. It sends only the directory and event type. Codex decides which tasks to delegate, with no trigger phrase for development requests. Use `manual` for explicit activation or `off` to disable new orchestration. In `strict`, PreToolUse rejects ordinary edits, native subagents, direct dispatch shortcuts and most shell commands. Offline checks use saved project preferences and installation defaults. Coverage depends on Codex events, trust and a working hook runtime. These checks cannot replace OS permissions. In manual mode, trust both hooks and start with “Use DSH”. New workflows, batches and MCP reruns require a single-use `manualGrant` scoped to the current directory. It expires after ten minutes or at the next prompt in the same session. Only a digest and expiry are saved locally. Keep grants out of worker messages. The server rejects direct task, spawn, dispatch and followup in manual and strict modes. Questions, plan-only requests and withdrawals should never start work. Use a separate imperative for execution if punctuation or mixed intent prevents activation. A confirmed rerun in the owner panel is a separate user action. Off blocks workflows, batches and reruns while keeping standalone MCP tools. Status and cancellation remain available. In auto mode without hooks, request orchestration explicitly. No personal skill is required. Use the [example](#一次完整的调用) with a project root and an array of tasks. Omit tasks to request a plan from a configured DSH planner. In caller mode this returns planning instructions.
 
+### Recovery and observations
+
+Launch with an absolute `cwd` and unique `request_id`. Query `dsh_workflow` with the same pair after a disconnect. Keep the returned `workflowId`. Request a `compact: true` snapshot and pass its string `revision` to `since` for updates. The numeric `revisions` counts rework rounds. Use `action: "evidence"` for the current PR and CI observation. Acceptance remains a separate decision. See the [examples](README.md#find-a-workflow-after-reconnecting).
+
+On supported hosts the bridge hides `subagent_codex` for its own exclusive turn even with tool compaction disabled. Filtering does not provide sandboxing and cannot be guaranteed on unsupported, busy or queued sessions. Ordinary conversations and global settings remain unchanged.
+
 ### Running and reviewing tasks
 
 The bridge's [original prompts](server/prompts.ts) draw on the public descriptions of [Antigravity planning and verification](https://antigravity.google/docs/models/), [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and [Claude Code team dependencies](https://code.claude.com/docs/en/agent-teams). Workers report contract changes, scope expansion or repeated verification failures with `BLOCKED:`. Revisions invalidate and rerun declared transitive dependents. A DSH planner may issue a bounded correction within the original ownership and acceptance criteria. The caller handles scope changes. The workflow retains review decisions and evidence.
@@ -231,6 +243,6 @@ The bridge's [original prompts](server/prompts.ts) draw on the public descriptio
 - Explicit models take priority over project and global categories, then the default execution pool. The host checks catalog availability and call settings before session creation. Categories without a reserve can use the configured executor pool. Inspect `skippedModels` for skipped candidates. Selection rotates or uses random order. After selection, fallback requires a settled rate limit, quota or server error before any tool use or reply. Uncertain receipts hold ownership until confirmed. A pinned model stays pinned. Revisions reuse the worker. Optional escalation uses the complex route once after the revision limit.
 - `dsh_usage` groups retained results by root, model and type. [Example prices](#可选配置) are per million tokens. A batch or orchestration budget covers planning, retries, revisions and reviews. It requires model prices and serializes the run to account for remaining funds. Per-dispatch and UTC daily budgets are estimates. Unpriced models, delayed usage and unsupported cancellation can exceed these soft limits. Provider quota is separate.
 - [Worktree isolation](#git-隔离) starts at HEAD without local edits. Review the diff or conflicts using `dsh_worktree`. Applying explicitly selected files and removing a clean tree require confirmation. No automatic merge, commit, push or branch deletion. Independent trees exchange reports and paths only. Batch isolation applies to tasks without file lists as well. Observed foreground Bash checks expose the runner, outcome and available exit code. Run each check in its own foreground Bash call, for example `node --test check.test.mjs`. Pipes, redirects, chained commands and background jobs can mask the exit status, so the bridge skips them. Missing evidence does not establish a pass.
-- Coding and review turns use a scoped set of local tools where supported. Pass `compactTools: false` for broader integrations. Dependency summaries are bounded. Use `dsh_result` with the supplied operation ID for a truncated preview, subject to the retention limit. Actual check failures block orchestration until the same command succeeds or the worker is revised.
+- Development, planning, review and research turns use scoped tools where supported. Research keeps registered web_search and web_fetch tools. Pass `compactTools: false` for broader integrations. Dependency summaries are bounded. Use `dsh_result` with the supplied operation ID for a truncated preview, subject to the retention limit. Actual check failures block orchestration until the same command succeeds or the worker is revised.
 - Missing prices produce null totals with unpriced counts and partial subtotals when available. After reload, confirmed receipts can restore a run to caller review without another dispatch. Pending work stays paused.
 - Local state includes assignments, results, usage and settings. Retention targets are 200 workers, 200 operations and 100 workflows. Active, pending review, unclosed counted workers and worktree records may be retained longer. Keep credentials out of prompts.
