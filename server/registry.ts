@@ -26,6 +26,7 @@ function prune(state: State, settings: Settings) {
   for (const flow of state.workflows?.values() ?? []) {
     if (['completed','failed','cancelled'].includes(flow.status)) continue
     for (const job of [...flow.tasks, flow.control]) if (job?.operationId) pinnedOps.add(job.operationId)
+    if (flow.control?.repairFor) pinnedOps.add(flow.control.repairFor)
   }
   const candidates = [...state.workers.values()]
     .filter(w => !activeSessions.has(w.sessionId) && !pinnedOps.has(w.operationId) && (!w.worktree || w.worktree.removed) && !state.pendingDispatch?.has(w.sessionId) && w.dispatchState !== 'dispatching' &&

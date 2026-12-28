@@ -1,3 +1,4 @@
+import { reviewContract, requireReviewEvidence, reviewEvidence } from './review-checks.js'
 import { observe, observation, type Evidence } from './evidence.js'
 import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
@@ -25,6 +26,7 @@ type Submission = WaitOptions & {
   maxRevisions?: number
   retries?: number
   independentReview?: boolean
+  reviewChecks?: Workflow['reviewChecks']
   compactTools?: boolean
   autoClose?: boolean
 }
@@ -227,6 +229,8 @@ function summary(flow: Workflow, state: State, ctx: Host) {
       history: control.history,
       operationId: control.operationId,
       repairFor: control.repairFor,
+      evidence: reviewEvidence(flow, state),
+      toolCalls: control.operationId ? state.operations.get(control.operationId)?.toolCalls : undefined,
       pendingQuestion: control.pendingQuestion,
       status: control.status,
       error: control.error,
@@ -577,7 +581,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (value.task !== flow.blocker) throw new Error('Replan must preserve the blocked task and its ownership')
       revise(flow, value.task, value.reason, 'replan')
     } else {
-      const verdict = readReview(flow, job)
+      const verdict = readReview(flow, job, state)
       // A format repair pays for one response only. Leave any downstream
       // planner review or revision paused until the caller resumes.
       if (job.repairFor && flow.planner !== 'caller') flow.status = 'paused'
@@ -664,7 +668,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         } else if (((flow.stage === 'independent' && flow.planner === 'caller') || flow.stage === 'review') &&
             flow.control?.status === 'completed' && flow.control.operationId && state.operations.get(flow.control.operationId)?.endedAt) {
           try {
-            const value = readReview(flow, flow.control)
+            const value = readReview(flow, flow.control, state)
             if (flow.stage !== 'review' || value.accept) {
               finishReview(flow, value)
               await persist()
@@ -718,7 +722,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (deps.some((d) => d?.status !== 'completed')) continue
       job.error = undefined
       job.diagnostic = undefined
-      const prompt = flow.orchestrated || deps.length || job.files ? assignment(flow, job) : job.message
+      const prompt = flow.orchestrated || deps.length || job.files ? assignment(flow, job, state) : job.message
       starts.push(launch(flow, job, workflowInstructions(settings, prompt)))
     }
     await Promise.all(starts)
@@ -820,6 +824,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (!tasks && planner === 'caller')
         return { status: 'plan_required', instructions: ORCHESTRATOR, format: PLANNER, profile }
     }
+    const independentReview = args.independentReview ?? profile.independentReview
+    const reviewChecks = reviewContract(args.reviewChecks, orchestrated && !!independentReview,
+      !!args.isolation || !!tasks?.some?.(task => task?.isolation))
     // A confirmed rerun from the owner panel is an explicit user action.
     // MCP arguments cannot select this path, even with confirm:true.
     if (args.request_id !== undefined && !isAbsolute(cwd ?? '')) throw new BridgeError('projectPath')
@@ -854,7 +861,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         retries: integer(args.retries ?? 0, 0, 2),
         revisions: 0,
         maxRevisions: integer(args.maxRevisions ?? profile.maxRevisions, 0, 5),
-        independentReview: args.independentReview ?? profile.independentReview,
+        independentReview, reviewChecks,
         compactTools: orchestrated && (args.compactTools ?? profile.compactTools) !== false,
         escalate: profile.escalate === true,
         stage: tasks ? 'execute' : 'plan',
@@ -970,6 +977,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
           manualGrant: args.manualGrant,
           goal: flow.goal, cwd: flow.cwd, planner: flow.planner, tasks: flow.tasks.length ? flow.tasks : undefined,
           concurrency: flow.concurrency, retries: flow.retries, maxRevisions: flow.maxRevisions,
+          reviewChecks: flow.reviewChecks?.length ? flow.reviewChecks : undefined,
           independentReview: flow.independentReview, compactTools: flow.compactTools, budget: flow.budget,
           autoClose: flow.autoClose, isolation: flow.isolation, workspace: flow.workspace,
           timeoutMs: args.timeoutMs ?? 0, signal: args.signal, waitFor: args.waitFor,
@@ -987,6 +995,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         if (flow.budget != null && (flow.unpriced || flow.spent >= flow.budget)) throw new BridgeError('budgetReached')
         // Reserve synchronously so two callers cannot launch the same repair.
         // Keep the original operation and review record for audit and replay.
+        job.recheck = flow.diagnostic?.code === 'reviewEvidence'
         job.repairFor = job.operationId
         job.status = 'queued'
         clearReport(job)
@@ -1005,6 +1014,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         flow.diagnostic = undefined
       } else if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
+        requireReviewEvidence(flow, state)
         flow.review = requireString(args.feedback, 'verification evidence')
         recordReview(flow, 'caller', 'accept', flow.review)
         flow.status = 'completed'

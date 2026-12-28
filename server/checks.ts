@@ -4,6 +4,10 @@ import type { HostEvent } from './host.js'
 const runners =
   /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:test|lint|typecheck|check|build)(?::[a-zA-Z0-9_-]+)?|node --test|go test|cargo test|(?:python3? -m )?(?:pytest|unittest)|(?:npx )?(?:jest|vitest|playwright test)|make (?:test|check)|dotnet test|mvn test)(?=\s|$)/
 
+export function checkRunner(command: string) {
+  if (!/[\x00-\x1f;&|\x60$<>]/.test(command)) return command.match(runners)?.[0]
+}
+
 export function observeCheck(calls: Map<string,Check>, event: HostEvent) {
   const data = event.data
   if (event.type === 'tool/call' && data?.name === 'bash' && data.callId) {
@@ -17,8 +21,8 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent) {
     }
     if (!args || typeof args === 'string') return
     const command = args.command?.trim?.()
-    if (!command || args.run_in_background || /[;&|\n\`$<>]/.test(command)) return
-    const runner = command.match(runners)?.[0]
+    if (!command || args.run_in_background) return
+    const runner = checkRunner(command)
     if (runner) {
       // Keep the command in an ephemeral comparison key only. A different
       // command with the same runner must not mask a failing suite.

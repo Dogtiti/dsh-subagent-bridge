@@ -127,6 +127,16 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         id: 'result-' + turn, role: 'tool', toolCallId: callId, source: { kind:'tool', callId },
         content: [{ type: 'text', text: 'private result' }],
       } }, { surfaceOp: 'append' })
+      if (current.model === 'reviewer') {
+        const checkId = 'check-' + turn
+        assert.ok(req.content[0].text.includes('node --test joint.test.mjs'))
+        send('tool/call', { turn, step: 1, name: 'bash', callId: checkId,
+          arguments: JSON.stringify({ command: 'node --test joint.test.mjs' }) })
+        send('tool/result', { turn, step: 1, message: {
+          id: 'joint-' + turn, role: 'tool', toolCallId: checkId, source: { kind: 'tool', callId: checkId },
+          content: [{ type: 'text', text: '# tests 1\n# pass 1\n# fail 0' }],
+        } }, { surfaceOp: 'append' })
+      }
       const text =
         current.model === 'reviewer'
           ? JSON.stringify(
@@ -202,9 +212,11 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
     goal: 'verify',
     tasks: [{ name: 'verify', message: 'check', files: [], acceptance: 'pass' }],
     independentReview: true,
+    reviewChecks: [{ command: 'node --test joint.test.mjs', minPassed: 1 }],
     timeoutMs: 6000,
   })
   assert.equal(run.status, 'awaiting_review', JSON.stringify(run))
+  assert.deepEqual(run.control.evidence, { required: 1, missing: [], inspected: true })
   const id = { workflowId: run.workflowId }
   const revision = await call('dsh_workflow', {
     ...id,
@@ -214,6 +226,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
     timeoutMs: 6000,
   })
   assert.equal(revision.status, 'awaiting_review', JSON.stringify(revision))
+  assert.equal(revision.control.checks[0].reviewCheck, 1)
   assert.deepEqual(used, ['primary', 'reserve', 'reviewer', 'reserve', 'reviewer'])
   assert.equal(defaultWrites, 0)
   const done = await call('dsh_workflow', { ...id, action: 'accept', feedback: 'all tests verified' })

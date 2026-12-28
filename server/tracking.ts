@@ -143,7 +143,14 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   if (stream) op.activities = stream.rows()
   const observed = [...checks.values()]
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
-  op.checks = observed.slice(-40).map(c => ({ ...c }))
+  // Match while the exact command is still ephemeral. A runner name or a
+  // worker's claim cannot stand in for the independent reviewer's call.
+  const flow = op.workflowId ? state.workflows?.get(op.workflowId) : undefined
+  const required = flow?.stage === 'independent' && flow.control?.worker === op.taskName ? flow.reviewChecks : undefined
+  op.checks = observed.slice(-40).map(c => {
+    const index = required?.findIndex(spec => spec.command === c.command) ?? -1
+    return index < 0 ? { ...c } : { ...c, reviewCheck: index + 1 }
+  })
   op.model = model
   op.toolCalls = toolCalls
   op.turns = turns

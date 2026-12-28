@@ -39,7 +39,7 @@ export function scopeTools(ctx: Host, state: State, op: Operation) {
     const writable = ['coding', 'ui', 'documentation', 'complex', 'testing'].includes(role)
     const compact = flow?.compactTools && (writable || ['review', 'planning', 'research', 'summary'].includes(role)) &&
       names.includes('read') && names.some(n => n === 'bash' || n === 'pwsh')
-    const repair = flow?.control?.worker === op.taskName && flow?.control?.repairFor
+    const repair = flow?.control?.worker === op.taskName && flow?.control?.repairFor && !flow.control.recheck
     const allow = repair ? [] : compact ? names.filter(n => local.has(n) || (writable && (edits.has(n) || support.has(n))) ||
       (role === 'research' && ['web_search', 'web_fetch'].includes(n))) : undefined
     if (!deny.length && (!allow || names.length === allow.length)) return

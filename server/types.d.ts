@@ -36,6 +36,7 @@ export type Check = {
   counts?: Record<string, number>
   exitCode?: number
   command?: string
+  reviewCheck?: number
   afterFailure?: boolean
   retried?: boolean
 }
@@ -159,6 +160,7 @@ export interface Job extends Partial<TaskSpec> {
   retry?: Retry
   retryAt?: number
   repairFor?: string
+  recheck?: boolean
   failures?: number
   escalated?: boolean
   correction?: string
@@ -184,7 +186,9 @@ export type Review = {
   operationId?: string
   revision: number
 }
+export type ReviewCheck = { command: string; minPassed?: number }
 export type Workflow = {
+  reviewChecks?: ReviewCheck[]
   evidence?: import('./evidence.js').Evidence
   client?: { key: string; fingerprint: string }
   id: string

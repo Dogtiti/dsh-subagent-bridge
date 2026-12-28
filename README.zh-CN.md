@@ -179,9 +179,11 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 请保留 `workflowId`，也可以从 Studio 任务详情复制只读查询指令。收到 `changed: false` 时保留当前快照，收到 `reset: true` 时整体替换。其他情况下按名称更新子任务、移除 `removed` 中的名称，使用最新状态及控制任务字段。验收前去掉 `compact` 和 `since` 查看完整结果。待答问题会提前唤醒等待，请按实时问题作答。游标在重启或淘汰后失效。注册表超过 100 组时会清理已结束的历史任务，其请求 ID 同时失效。找不到记录时先核对项目，避免重复派发。
 
-审查结论格式错误时，若 `canRetryReview` 为真，在发起任务的主会话中确认后调用 `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })`。原审查者额外调用一次模型补交结论，保留原始回执，不重跑子任务。Studio 只显示提示。会话有新消息或补交后格式仍有误时，请先核对证据。
+在共享工作区启用独立审查时，可给 `dsh_orchestrate` 传入 `independentReview: true` 和 `reviewChecks: [{ command: "node --test test/api.test.mjs", minPassed: 2 }]`。每轮由审查者亲自运行指定检查。桥核对命令和结果，缺少回执时阻止验收。请勿在任务说明或指定命令中包含秘密。
 
-审查者收到精简摘要和已观察到的检查结果，优先核查受影响的代码，按需补测。工具过滤仅在宿主支持时生效。未能应用时，新回执通过 `toolScope.unsupported` 和 `toolScope.reason` 说明原因，Studio 同步显示提示。工具过滤不提供沙箱隔离。
+如果 `canRetryReview` 为真，先读原回复和 `control.evidence`。在主会话确认后，用 `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })` 让原审查者补做缺失检查或更正结论格式。只增加一次模型调用，保留原回执，不重跑子任务。Studio 只显示提示。
+
+审查摘要优先保留源码位置、风险说明和实际检查记录，优先核查受影响的代码，按需补测。工具过滤仅在宿主支持时生效。未能应用时，新回执通过 `toolScope.unsupported` 和 `toolScope.reason` 说明原因，Studio 同步显示提示。工具过滤不提供沙箱隔离。
 
 ### 记录一次 GitHub 检查结果
 

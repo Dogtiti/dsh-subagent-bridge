@@ -1,3 +1,4 @@
+import { requireReviewEvidence } from './review-checks.js'
 import { BridgeError } from './diagnostics.js'
 import type { Host } from './host.js'
 import type { Job, State, Workflow } from './types.js'
@@ -47,7 +48,8 @@ export function reviewReceipt(text: string): Verdict {
   return invalid()
 }
 
-export function readReview(flow: Workflow, job: Job) {
+export function readReview(flow: Workflow, job: Job, state: State) {
+  requireReviewEvidence(flow, state)
   if (job.limited || !job.text) invalid()
   const verdict = reviewReceipt(job.text)
   if (!verdict.accept && !flow.tasks.some(t => t.name === verdict.task)) invalid()
@@ -74,10 +76,11 @@ function completedReview(flow: Workflow, state: State) {
   return job
 }
 
-// Retry only the response format in the original, still-owned conversation.
+// Retry missing observations or the response format in the same owned conversation.
 // Do not extract a verdict from prose, or reinterpret a real veto or failure.
 export function retryableReview(flow: Workflow, state: State, ctx: Host) {
-  if (flow.diagnostic?.code !== 'reviewFormat' || state.disposed || state.registryError) return
+  if ((flow.diagnostic?.code !== 'reviewFormat' && flow.diagnostic?.code !== 'reviewEvidence') ||
+      state.disposed || state.registryError) return
   const job = completedReview(flow, state)
   if (!job?.worker || !job.operationId || job.repairFor) return
   const op = state.operations.get(job.operationId)
@@ -85,6 +88,7 @@ export function retryableReview(flow: Workflow, state: State, ctx: Host) {
   if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||
       worker.sessionId !== op.sessionId || worker.workflowId !== flow.id || !state.owned.has(op.sessionId) ||
       op.wasUncertain || op.cancelRequested || op.queued || op.busyAtDispatch ||
+      op.checks?.some(check => check.reviewCheck && check.status === 'unknown') ||
       state.pendingDispatch.has(op.sessionId) || state.openQuestions.has(op.sessionId)) return
   const session = ctx.get('sessions')?.get(op.sessionId)
   if (!session || !Number.isSafeInteger(op.endCursor) || session.seq !== op.endCursor) return
@@ -104,7 +108,7 @@ export function recoverableReview(flow: Workflow, state: State) {
     if (!(e instanceof SyntaxError) || e.message !== flow.error) return
   }
   try {
-    return { operationId: job.operationId, verdict: readReview(flow, job) }
+    return { operationId: job.operationId, verdict: readReview(flow, job, state) }
   } catch {
     // Malformed, conflicting or explicitly blocked receipts stay blocked.
   }
