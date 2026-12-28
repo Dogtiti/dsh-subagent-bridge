@@ -253,7 +253,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(defaultWrites, 0)
 })
 
-if (version === '0.3.0-rc.4') test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
+if (['0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(version)) test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
   const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
   const { createScope } = await load('scope')
   const { UserQuestionService } = await load('user-questions')

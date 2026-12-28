@@ -1,4 +1,4 @@
-// Structural contracts for the subset of DSH 0.2 / 0.3 services used here.
+// Structural contracts for the subset of DSH 0.2 / 0.3 / 0.4 services used here.
 // The host owns all implementations. Optional services are feature-detected.
 import type { Model, Usage } from './types.js'
 
@@ -39,7 +39,8 @@ export type HostEvent = {
 }
 export type Session = { id: string; seq: number; snapshotEvents(): HostEvent[] }
 type SessionItem = { sessionId: string; title?: string; cwd?: string; running: boolean; blank?: boolean; updatedAt?: number }
-type Workspace = { id: string; title: string; path: string; attachSession?(id: string): Promise<void> }
+// 0.4 moved the directory from the workspace to its default environment.
+export type Workspace = { id: string; title: string; path?: string; defaultEnvironmentId?: string; attachSession?(id: string): Promise<void> }
 type LocalTools = { restrict(options: { allow: string[] }): () => void; getAll(agent: Agent): { name: string }[] }
 export type QuestionRequest = { agent?: Agent; questions: (Question & { intent?: unknown })[]; signal?: AbortSignal }
 export type Agent = {
@@ -67,6 +68,7 @@ export type Services = {
   }
   agentDefaultModel: { currentSelection?(): Model; saveSelection?: unknown }
   workspaceRegistry: {
+    environments?: { mainDirectory(id: string): string }
     list?(): Workspace[]
     archiveSession?(id: string): Promise<void>
     resolveByPath?(path: string): Promise<Workspace | undefined>

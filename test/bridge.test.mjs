@@ -539,6 +539,7 @@ function workerHost(options = {}) {
       if (name === 'agents') return { get: () => ({ status: options.agentStatus ?? 'idle' }) }
       if (name === 'workspaceRegistry') {
         return {
+          environments: options.environments,
           resolveByPath: async (path) => (options.workspaceByPath?.[path] ?? undefined),
           list: () => options.workspaces ?? [],
           create: async (path, title) => {
@@ -1034,6 +1035,22 @@ test('an explicit title that already names another directory is refused, not dup
   assert.equal(result.workspace.title, 'AI-SaaS')
   assert.equal(result.workspace.existingPath, existing.path)
   assert.equal(calls.workspaceAttached.length, 0, 'the worker is left ungrouped instead of misplaced')
+})
+
+test('DSH 0.4 project paths come from the default environment', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-workspace-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cwd = join(dir, 'repo')
+  const attached = []
+  const existing = { id: 'ws-04', defaultEnvironmentId: 'env-04', title: 'repo', attachSession: async (id) => { attached.push(id) } }
+  const environments = { mainDirectory: (id) => (id === 'env-04' ? cwd : assert.fail('unknown environment ' + id)) }
+  const reused = await workerHost({ workspaces: [existing], workspaceByPath: { [cwd]: existing }, environments }).api.task({ prompt: 'x', cwd })
+  assert.deepEqual(reused.workspace, { id: 'ws-04', title: 'repo', path: cwd })
+  assert.deepEqual(attached, [reused.sessionId])
+  const other = join(dir, 'other', 'repo')
+  const refused = await workerHost({ workspaces: [existing], environments }).api.task({ prompt: 'x', cwd: other, workspace: true })
+  assert.equal(refused.workspace.reason, 'duplicate-title')
+  assert.equal(refused.workspace.existingPath, cwd)
 })
 
 test('a directory-derived title is refused too when another project owns that name', async (t) => {
