@@ -112,7 +112,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
     async usage(args = {}) {
       return usageReport(state, settings, args)
     },
-    async listWorkers({ status, root, offset = 0, limit = 50, includeResults = false }: { status?: string; root?: string; offset?: number; limit?: number; includeResults?: boolean } = {}) {
+    async listWorkers({ status, root, offset = 0, include_text = true, limit = include_text ? 50 : 200, includeResults = false }: { status?: string; root?: string; offset?: number; limit?: number; include_text?: boolean; includeResults?: boolean } = {}) {
       const rows = []
       let changed = false
       for (const record of [...state.workers.values()].reverse()) {
@@ -133,6 +133,13 @@ export function management(ctx: Host, state: State, settings: Settings) {
                 ? 'errored'
                 : 'completed'
         if (status && (status === 'closed' ? !closed : phase !== status)) continue
+        if (include_text === false) {
+          rows.push({
+            task_name: record.taskName, sessionId: record.sessionId, requestId: op?.client?.key ?? record.requestId,
+            operationId: record.operationId, status: closed ? 'closed' : phase, hasResult: typeof answer !== 'string',
+          })
+          continue
+        }
         const { pendingQuestion, checks, ...meta } = info ?? {}
         rows.push({
           ...meta,
@@ -148,7 +155,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
           ...(record.dispatchState === 'unknown' || record.dispatchState === 'dispatching'
             ? {
                 dispatchState: record.dispatchState,
-                requestId: record.requestId,
+                requestId: op?.client?.key ?? record.requestId,
                 operationId: record.operationId,
                 ...(record.dispatchError ? { dispatchError: record.dispatchError } : {}),
               }
@@ -158,7 +165,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
       }
       if (changed) await saveWorkers(settings, state)
       const start = Number.isInteger(offset) && offset > 0 ? offset : 0
-      return rows.slice(start, start + size(limit, 50, 200))
+      return rows.slice(start, start + size(limit, include_text ? 50 : 200, 200))
     },
   }
 }

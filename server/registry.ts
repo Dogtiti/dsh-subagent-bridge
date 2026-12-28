@@ -39,10 +39,16 @@ function prune(state: State, settings: Settings) {
     state.questionAnswerers?.delete(w.sessionId)
   }
   if (state.operations?.size > MAX_OPERATIONS) {
+    // Keep up to 200 settled client receipts in addition to every unresolved dispatch.
+    // The key lives on the operation itself, so it cannot outlive or diverge from its result.
+    const settled = [...state.operations.values()]
+      .filter(op => op.client && op.endedAt && !['unknown', 'unverified'].includes(op.status))
+      .sort((a, b) => a.endedAt! - b.endedAt!)
+    for (const op of settled.slice(0, -MAX_OPERATIONS)) delete op.client
     const pinned = new Set([...state.workers.values()].map(w => w.operationId))
     for (const [id, op] of state.operations) {
       if (state.operations.size <= MAX_OPERATIONS) break
-      if (!op.endedAt || pinned.has(id) || pinnedOps.has(id)) continue
+      if (!op.endedAt || op.client || pinned.has(id) || pinnedOps.has(id)) continue
       state.operations.delete(id)
       state.heads?.delete(id)
     }

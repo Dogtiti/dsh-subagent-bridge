@@ -239,9 +239,16 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   // Check the MCP dispatch/read path on two independent workers, including
   // upgrading a runtime whose old in-memory chain would block all callers.
   state.chain = { depth: 1, active: 1, until: Date.now() + 60000 }
-  const jobs = await Promise.all(['left', 'right'].map(task_name =>
-    call('dsh_spawn', { task_name, message: 'start', model: 'test/reserve', fork_turns: 'none', cwd: home })))
+  const spawn = task_name => call('dsh_spawn', {
+    task_name, request_id: 'request-' + task_name, message: 'start', model: 'test/reserve', fork_turns: 'none', cwd: home,
+  })
+  const jobs = await Promise.all(['left', 'right'].map(spawn))
   assert.notEqual(jobs[0].sessionId, jobs[1].sessionId)
+  const beforeReplay = used.length
+  const replay = await spawn('left')
+  assert.equal(replay.operationId, jobs[0].operationId)
+  assert.equal(replay.replayed, true)
+  assert.equal(used.length, beforeReplay)
   const replies = await Promise.all(jobs.map(async ({ sessionId }) => {
     const dispatch = await call('dsh_dispatch', { sessionId, text: 'continue' })
     assert.equal(dispatch.accepted, true)

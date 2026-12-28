@@ -250,8 +250,11 @@ const isolation = { type: 'string', enum: ['worktree'] }
 const schema = (properties: Properties, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
 for (const tool of TOOLS) {
   if (['dsh_spawn', 'dsh_task', 'dsh_followup'].includes(tool.name)) Object.assign(tool.inputSchema.properties, route)
-  if (['dsh_spawn', 'dsh_task'].includes(tool.name)) tool.inputSchema.properties.isolation = isolation
-  if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ root: string, status: string, offset: number, limit: number, includeResults: bool })
+  if (['dsh_spawn', 'dsh_task'].includes(tool.name)) Object.assign(tool.inputSchema.properties, {
+    isolation, request_id: { ...string, maxLength: 200, description: 'Stable client key. Repeat identical inputs to recover without resending.' },
+    retry: { ...bool, description: 'Explicit retry only after refusal or dsh_abort. Inspect the original session first.' },
+  })
+  if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ root: string, status: string, offset: number, limit: number, include_text: { ...bool, description: 'False for compact IDs only. Advance offset by rows returned until empty.' }, includeResults: bool })
 }
 const tasks = { type: 'array', minItems: 1, maxItems: 24, items: schema({
   name: string, type: string, message: string, model: string, reasoningEffort: string, dependsOn: strings,
@@ -269,6 +272,7 @@ add('dsh_status', 'Inspect activity, usage and changes by worker or operationId.
 add('dsh_result', 'Read a retained result, observed checks and current worktree changes. Use nextOperationId for a routed retry, or worker for its latest attempt.', target)
 add('dsh_logs', 'Read up to 50 scoped activity events by worker or operationId.', { ...target, limit: number })
 add('dsh_cancel', 'Cancel the current active turn only. Check confirmed before retrying.', { ...target, timeoutMs: number })
+add('dsh_abort', 'Clear an unchanged unknown dispatch by request_id or worker after inspection. Does not cancel a host turn. Use dsh_cancel for active work.', { request_id: string, worker: string })
 add('dsh_usage', 'Aggregate retained usage by project, type and model. Day is UTC YYYY-MM-DD.', { root: string, day: string, model: string, type: string })
 add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removing a clean tree requires explicit user authorization and confirm:true. No commit.', {
   ...target, action: { type: 'string', enum: ['summary', 'diff', 'apply', 'cleanup'] }, files: strings, confirm: bool,

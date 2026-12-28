@@ -6,6 +6,10 @@ type RpcParams = {
   name: string
   protocolVersion?: string
   arguments?: {
+    request_id?: string
+    retry?: boolean
+    include_text?: boolean
+    offset?: number
     goal?: string
     task_name?: string
     type?: string
@@ -268,7 +272,7 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
           id,
           text(
             await api.spawn({
-              ...routing,
+              ...routing, request_id: args.request_id, retry: args.retry,
               taskName,
               message,
               forkTurns,
@@ -321,8 +325,25 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
         })
         return ok(id, text(await api.answer({ worker, answers, workflowId: args.workflowId, operationId: args.operationId, instance: args.instance })))
       }
-      case 'dsh_list_workers':
-        return ok(id, text(await api.listWorkers(args)))
+      case 'dsh_abort':
+        return ok(id, text(await api.abort({ request_id: args.request_id, worker: args.worker })))
+      case 'dsh_list_workers': {
+        const rows = await api.listWorkers(args)
+        if (args.include_text !== false) return ok(id, { content: [{ type: 'text', text: JSON.stringify(rows) }] })
+        // Budget the actual JSON-RPC envelope, including escaping and UTF-8.
+        // Never slice an identifier. A single oversized row still makes progress.
+        const page = (count: number) => ok(id, {
+          content: [{ type: 'text', text: JSON.stringify(rows.slice(0, count)) }],
+          _meta: { nextOffset: count ? (args.offset ?? 0) + count : null },
+        })
+        let low = Math.min(1, rows.length), high = rows.length
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2)
+          if (Buffer.byteLength(JSON.stringify(page(mid))) < 65536) low = mid
+          else high = mid - 1
+        }
+        return page(low)
+      }
       case 'dsh_wait': {
         if (!Array.isArray(args.targets) || args.targets.length === 0) throw new Error('targets must be a non-empty array')
         const targets = args.targets.map((target, index) => requireString(target, `targets[${index}]`))
@@ -343,7 +364,7 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
           id,
           text(
             await api.task({
-              ...routing,
+              ...routing, request_id: args.request_id, retry: args.retry,
               prompt,
               cwd: typeof args.cwd === 'string' && args.cwd !== '' ? args.cwd : undefined,
               sessionId,

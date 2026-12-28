@@ -1,3 +1,4 @@
+import { keyedRequests, type ClientRequest, type RequestOptions } from './idempotency.js'
 import { BridgeError } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Operation, Outcome, Worker, RouteOptions, Model, Retry, Workflow, Waiter } from './types.js'
@@ -29,6 +30,7 @@ function createRequest(cwd?: string, agentPreset?: string) {
 }
 
 type DispatchOptions = RouteOptions & {
+  client?: ClientRequest
   budget?: number
   retry?: Retry
   mode?: string
@@ -89,7 +91,24 @@ export function createState(state: Partial<State> = {}): State {
 export function createBridge(ctx: Host, initial: Partial<State>, settings: Settings) {
   const state = createState(initial)
   const worker = workerApi(ctx, state, settings)
-  const api = Object.assign(worker, workflows(worker, state, settings, ctx))
+  const keys = keyedRequests(ctx, state, settings)
+  const api = {
+    ...worker, ...workflows(worker, state, settings, ctx),
+    abort: keys.abort,
+    task(args: Omit<TaskRequest, 'retry' | 'client'> & RequestOptions) {
+      return keys.run('task', args, (client, reuse) => worker.task({
+        ...args, client, retry: undefined, ...(reuse && { sessionId: reuse.sessionId, isolation: undefined }),
+      }))
+    },
+    spawn(args: Omit<Parameters<typeof worker.spawn>[0], 'retry' | 'client'> & RequestOptions) {
+      return keys.run('spawn', args, async (client, reuse) => {
+        const input = { ...args, client, retry: undefined }
+        if (!reuse) return worker.spawn(input)
+        const reply = await worker.followup({ ...input, worker: reuse.taskName })
+        return { ...reply, task_name: reuse.taskName, fork_turns: args.forkTurns }
+      })
+    },
+  }
   return { state, api }
 }
 
@@ -133,6 +152,9 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
     if (!op || typeof live?.snapshotEvents !== 'function')
       throw new Error('Cannot verify an offline session. Start a new worker.')
     refresh(ctx, state, settings, op)
+    if (op.client && op.status === 'unknown') throw new Error('Inspect this unknown request with dsh_result before continuing')
+    if (op.status === 'cleared' && (op.seqEnd == null || op.endCursor !== live.seq))
+      throw new Error('Cannot verify the cleared session. Start a new worker.')
     if (record.handedOff || op.handedOff || (op.endedAt && live?.snapshotEvents().some(e =>
       op.seqEnd != null && e.seq > op.seqEnd && (e.type === 'user/message' || e.type === 'turn/start') && !isHostContext(e)))) {
       throw new Error('Session continued outside the Bridge. Start a new worker.')
@@ -213,6 +235,12 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       sessionId, requestId: randomUUID(), kind, mode, seqStart: before, status: 'dispatching',
       taskName: record.taskName, root: record.root, type: options.type ?? (flow && prior?.type) ?? kind,
     })
+    // Move the key only once the replacement operation exists, before the first registry write.
+    const client = options.client ?? (options.retry && options.retry.retryOf === prior?.operationId ? prior?.client : undefined)
+    const replaced = client && [...state.operations.values()].find(op => op.client?.key === client.key)
+    const originalClient = replaced?.client
+    if (replaced) delete replaced.client
+    operation.client = client
     operation.queued = !!prior && !prior.endedAt
     Object.assign(operation, {
       workflowId: flow?.id, selectedModel: selection,
@@ -265,6 +293,11 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
           if (other.steers) other.steers = other.steers.filter(s => s.id !== operation.requestId)
         }
       }
+      if (replaced && originalClient && !originalClient.refused) {
+        replaced.client = originalClient
+        delete operation.client
+      }
+      if (operation.client) operation.client.refused = true
       finishOperation(operation, { status })
     }
     const unknown = async (error: unknown) => {
@@ -298,6 +331,13 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
     }
     const checkActive = () => {
+      // The registry write yields to DSH. Recheck a cleared session at the last
+      // synchronous boundary before prompt(), even for an ordinary followup.
+      if (prior?.status === 'cleared' && sessions()?.get?.(sessionId)?.seq !== prior.endCursor) {
+        rollback('cancelled')
+        void saveWorkers(settings, state)
+        throw new Error('Session continued outside the Bridge. Start a new worker.')
+      }
       if (state.disposed) {
         rollback('cancelled')
         throw new Error('Bridge stopped')
@@ -332,7 +372,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       })
     },
 
-    async spawn({ taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team, type, budget, isolation, workflowId }: SessionOptions & { taskName: string; message: string; forkTurns?: string; from?: string }) {
+    async spawn({ client, taskName, message, forkTurns, from, cwd, agentPreset, model, reasoningEffort, workspace, mode, team, type, budget, isolation, workflowId }: SessionOptions & { taskName: string; message: string; forkTurns?: string; from?: string }) {
       checkBudget(state, settings, budget)
       const service = controller()
       if (service === undefined || service === null) throw new Error('session controller is unavailable')
@@ -369,7 +409,8 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
         const record = newRecord(sessionId, root, taskName, true)
         if (tree) record.worktree = tree
-        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
+        if (client) Object.assign(client, { workspace: placed, forkTurns })
+        const transaction = prepareDispatch(record, before, 'spawn', deliveryMode, undefined, { client, type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, workflowId })
         /* The registry now holds the slot; do not count the reservation twice. */
         state.reserved.delete(taskName)
         await saveWorkers(settings, state)
@@ -404,7 +445,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
     },
 
-    async followup({ worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }: DispatchOptions & { worker: string; message: string }) {
+    async followup({ client, worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }: DispatchOptions & { worker: string; message: string }) {
       checkBudget(state, settings, budget)
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
@@ -428,7 +469,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
         const before = Number(sessions()?.get?.(target.sessionId)?.seq ?? 0)
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
-        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
+        transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { client, type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
         await saveWorkers(settings, state)
         transaction.checkActive()
         if (record.status === 'closed') {
@@ -474,7 +515,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       return { worker: target.taskName ?? target.sessionId, sessionId: target.sessionId, status: 'closed' }
     },
 
-    async task({ prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }: TaskRequest): Promise<TaskResult> {
+    async task({ client, prompt, cwd, sessionId, agentPreset, timeoutSeconds, model, reasoningEffort, workspace, mode, team, signal, type, budget, isolation, retry }: TaskRequest): Promise<TaskResult> {
       checkBudget(state, settings, budget)
       if (sessionId) checkSession(sessionId, cwd)
       else checkDirect(cwd)
@@ -522,10 +563,11 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (signal?.aborted) throw new Error('caller cancelled before dispatch')
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
         if (created) placed = await attachToWorkspace(ctx, targetId, cwd, workspaceOptions(workspace))
+        if (client && placed) client.workspace = placed
         const turnBefore = lastTurn(ctx, targetId)
         const waitAfter = deliveryMode === 'steer' ? Math.max(0, turnBefore - 1) : turnBefore
         before = Number(sessions()?.get?.(targetId)?.seq ?? 0)
-        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing }, { type, appliedModel, remaining, skippedModels, budget, retry })
+        transaction = prepareDispatch(record, before, created ? 'task' : 'task-continue', deliveryMode, existing === undefined ? undefined : { ...existing }, { client, type, appliedModel, remaining, skippedModels, budget, retry })
         await saveWorkers(settings, state)
         transaction.checkActive()
         if (signal?.aborted || record.status === 'closed') {

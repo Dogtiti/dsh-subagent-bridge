@@ -95,6 +95,9 @@ export type OperationInput = {
 }
 type ToolScope = { available: number; selected: number } | { unsupported: true }
 export interface Operation extends OperationInput, Receipt {
+  client?: import('./idempotency.js').ClientRequest
+  toolCalls?: number
+  turns?: number
   operationId: string
   startedAt: number
   workflowId?: string

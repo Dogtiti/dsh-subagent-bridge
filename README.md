@@ -134,6 +134,7 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 | `dsh_spawn` | Asynchronous dispatch: returns `task_name` + `sessionId` immediately |
 | `dsh_followup` | Another round on an existing worker, reusing its context |
 | `dsh_wait` | Wait on several workers at once; returns when any reaches a terminal state |
+| `dsh_abort` | Clear an uncertain keyed receipt after inspection |
 | `dsh_close` | Close a worker and free its slot (the session stays) |
 | `dsh_answer` | Return a decision to a waiting worker (see below) |
 | `dsh_list_workers` | List workers started by this bridge and their live status |
@@ -144,6 +145,24 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 MCP lists, continues, targets and forks only sessions created by this Bridge. Earlier records without proof of creation retain their saved receipts. Start a new worker if the session is offline or a user has continued it in DSH. Answer a pending question before closing a worker or dispatching another task to it. `dsh_read_result` returns text within retained dispatch windows. Workflows reuse matching DSH projects by default. Pass `workspace: true` to create one.
 
 Startup claims exclusive access to the endpoint and worker files and binds the port before restoring jobs. Conflicts leave the running endpoint intact. Back up and inspect the worker file if the plugin reports an unreadable or unsupported format.
+
+### Recover a lost response
+
+On direct calls to `dsh_task` or `dsh_spawn`, choose a unique `request_id` before dispatch (1–200 characters, no control characters). Keep it with your job. Omit it to keep the original behavior.
+
+```js
+const job = { request_id: "review-7f3a", prompt: "Review src/api.js" }
+dsh_task(job)
+// After reconnecting, use the same arguments. Changing the wait timeout is safe.
+dsh_task({ ...job, timeoutSeconds: 10 })
+```
+
+Concurrent duplicates share one attempt. Repeats return the recorded operation with `replayed: true`. Changing the prompt, worker, route, budget or isolation conflicts with the key. The public `requestId` is your key. Each host attempt has its own internal RPC ID. The bridge retains active and unresolved attempts plus up to 200 settled keys. Recovery after restart depends on a successful registry write. Check `persistenceWarning` and avoid reusing expired keys.
+
+- For `DISPATCH_UNKNOWN`, check `dsh_result({ operationId })` and inspect the original DSH conversation. A late receipt can resolve the request. Never assume the prompt was dropped.
+- If you have verified that retrying is safe, `dsh_abort({ request_id: job.request_id })` can clear an unknown receipt on an unchanged, idle session. **This does not cancel work in DSH.** Use `dsh_cancel` for an active turn. Closing a worker does not clear a receipt.
+- Only after clearance or an explicit refusal, use `dsh_task({ ...job, retry: true })` (or the equivalent spawn call). Recovery checks ownership again. A refused new worker is recreated. An unavailable or manually continued session cannot be reused.
+- `dsh_list_workers({ include_text: false, offset: 0 })` omits answers and returns up to 200 rows with intact identifiers. Advance by the number returned until empty, or follow MCP `_meta.nextOffset`. The default list still returns up to 50 rows. Token counters remain flat in `usage`. Check `usageSource` for `unavailable` before interpreting missing counts as zero.
 
 ### Model
 
