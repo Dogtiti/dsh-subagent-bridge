@@ -158,7 +158,7 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
         if (action === 'result') return json(boardResult(state, await api.result(args), ctx))
         if (action === 'workflow') {
           const result = await api.workflow(args, true)
-          return json('workflowId' in result ? boardWorkflow(ctx, state, result) : result)
+          return json('workflowId' in result && !('revision' in result) ? boardWorkflow(ctx, state, result) : result)
         }
         if (action === 'configure') return json(await api.configure(args as Parameters<BridgeApi['configure']>[0]))
         return json(await (action === 'policy' ? api.policy(args) : api.cancel(args)))
