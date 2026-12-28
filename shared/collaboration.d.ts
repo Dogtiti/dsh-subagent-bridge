@@ -1,6 +1,7 @@
 import type { Diagnostic } from './diagnostics.js'
 
 // Only the panel projection crosses the bridge. Raw operation data stays on the server.
+export type ScopeWarning = 'scopeMissing' | 'scopeShared' | 'scopeBusy' | 'scopeFailed'
 export type Activity = {
   seq: number
   end?: number
@@ -28,7 +29,7 @@ export type Agent = {
   fileCount?: number
   dependsOn?: string[]
   checks?: { runner: string; status: string; passed?: number; total?: number }[]
-  attempt?: { startedAt?: number; durationMs?: number; tokens?: number; sessionId?: string }
+  attempt?: { scopeWarning?: ScopeWarning; startedAt?: number; durationMs?: number; tokens?: number; sessionId?: string }
   attention?: { issue?: string; diagnostic?: Diagnostic; questions?: string[] }
 }
 export type SceneEvent = {

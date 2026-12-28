@@ -365,7 +365,8 @@ try {
       const head = 'fb8740b1'.repeat(5)
       window.fixture.detail = {
         goal: window.fixture.lang === 'en' ? 'Verify search ranking' : '优化搜索结果排序',
-        status: 'awaiting_review', evidence: { repo, pr: 42, head, ci: 'success',
+        status: 'blocked', canRetryReview: true, scopeWarnings: ['scopeMissing'],
+        evidence: { repo, pr: 42, head, ci: 'success',
           pullUrl: base + '/pull/42', commitUrl: base + '/commit/' + head, runUrl: base + '/actions/runs/88',
           observedAt: Date.UTC(2026, 11, 20, 9), stale },
       }
@@ -373,6 +374,8 @@ try {
     await locate('article button').first().click()
     const link = dialog.locator('a[href$="/actions/runs/88"]')
     await link.waitFor()
+    await dialog.getByText(lang === 'zh' ? /宿主未提供独立工具过滤/ : /Per-agent tool filtering unavailable/).waitFor()
+    await dialog.getByText(lang === 'zh' ? /仅补交一次结论/ : /one corrected verdict/).waitFor()
     assert.equal(await link.textContent(), width === 420 ? '记录已过期' : lang === 'zh' ? 'CI 通过' : 'CI passed')
     const copy = button(lang === 'zh' ? '复制只读查询指令' : 'Copy read-only query')
     assert.equal(await copy.getAttribute('aria-description'), 'dsh_workflow({"workflowId":"id0","action":"status"})')

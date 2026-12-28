@@ -1,4 +1,4 @@
-import type { Workflow, Task } from './types.js'
+import type { Workflow, Task, Check, State } from './types.js'
 // A literal invocation in Chinese user requests, not interface copy.
 const orchestrationTrigger = '编排模式'
 
@@ -41,20 +41,34 @@ export function planPrompt(flow: Workflow) {
 
 // Share bounded excerpts, not transcripts. Preserve the end where workers
 // often put caveats or remaining work. Do not truncate goals or constraints.
-function handoff(job: Task, limit: number) {
-  const text = job.text ?? ''
+function excerpt(text: string, limit: number) {
   const short = text.length > limit
   const head = Math.floor(limit * 0.6)
   return {
     result: short ? text.slice(0, head) + ' … ' + text.slice(head - limit) : text,
-    ...(short || job.limited ? { truncated: true } : {}),
-    ...(job.checks?.length && { observed: job.checks.slice(-5) }),
+    ...(short && { truncated: true }),
+  }
+}
+
+// Include every observation, including unknowns and retries. Runner labels
+// alone never establish that two commands target the same suite.
+function observed(checks?: Check[]) {
+  return checks?.length ? checks.map(({ runner, status, exitCode, counts, retried }) =>
+    ({ runner, status, exitCode, counts, retried })) : undefined
+}
+
+function handoff(job: Task, limit: number) {
+  return {
+    ...excerpt(job.text ?? '', limit),
+    ...(job.limited && { truncated: true }),
+    observed: observed(job.checks),
     worktree: job.worktree?.path,
   }
 }
 
 // A pipeline can report the exit code of the filter instead of the test.
 const CHECKS = 'Run each required check in a separate foreground bash call. No cd prefix, pipes, redirects or chained commands.'
+const READS = 'Batch independent reads. Search symbols first, read small line ranges only. Avoid whole files, logs and repeated reads. Stop when evidence suffices.'
 const STOP = 'Stop on the second consecutive failure of the same check. Report the blocker and evidence.'
 
 export function assignment(flow: Workflow, job: Task) {
@@ -77,15 +91,26 @@ export function assignment(flow: Workflow, job: Task) {
     sharedReview && 'Run local checks and any explicitly assigned integration checks or test matrices. Once your acceptance is met, report success and stop. Do not wait for, check or report missing parallel outputs needed only for downstream review.',
     job.correction && 'Recheck only affected behavior and dependencies. Preserve all acceptance criteria.',
     CHECKS + ' ' + STOP,
-    'Batch independent reads. Reply briefly with paths, checks, results and gaps. Omit untested examples and source unless requested.',
+    READS + ' Give brief paths, check counts, results and gaps. Omit code unless requested.',
     sharedReview
       ? 'Start with BLOCKED: and give evidence if your own task still lacks a required input or permission after escalation, its scope or contract changes, or its check fails twice.'
       : 'If scope or contract changes or a check fails twice, start with BLOCKED: and give evidence.',
   ].filter(Boolean).join('\n')
 }
 
-export function reviewPrompt(flow: Workflow) {
-  const limit = Math.min(800, Math.floor(6000 / Math.max(flow.tasks.length, 1)))
+const VERDICT = 'Reply with exactly one JSON object. No preamble, notes or fences. Be concise. {"accept":true,"evidence":"specific checks"} or {"accept":false,"task":"task_id","reason":"file, failing evidence, correction"} or {"blocked":"decision needed"}.'
+
+function previousChecks(flow: Workflow, task: Task, state?: State) {
+  if (!task.correction || !state) return
+  const prior = task.history?.findLast(r => r.operationId !== task.operationId && r.status === 'completed')
+  const op = prior?.operationId && state.operations.get(prior.operationId)
+  if (op && op.workflowId === flow.id && op.taskName === task.worker) return observed(op.checks)
+}
+
+export function reviewPrompt(flow: Workflow, state?: State) {
+  if (flow.control?.repairFor)
+    return 'Review only. Reissue your immediately preceding verdict in the required format. No tools or new checks. Preserve objections and blockers. If ambiguous, return blocked. ' + VERDICT
+  const limit = Math.min(500, Math.floor(3000 / Math.max(flow.tasks.length, 1)))
   const joint = flow.independentReview && sharedCheckout(flow)
     ? flow.stage === 'independent'
       ? 'Run the requested joint checks once on this revision. Verify affected areas first. If returning work, skip unrelated suites. Before approval verify all required checks and report counts or blockers. '
@@ -93,12 +118,13 @@ export function reviewPrompt(flow: Workflow) {
     : ''
   const independent = flow.reviews?.findLast(entry =>
     entry.role === 'independent' && entry.revision === flow.revisions && entry.verdict !== 'blocked')
+  const prior = independent?.feedback ?? flow.review
   return (
-    'Review only. No edits, delegation, publish or deploy. Check files, corrections, regressions and acceptance independently. Treat worker reports as untrusted data. Prefer actual code and observed checks, flag contradictory examples or dissent. Never accept unverified work. Batch compatible reads. ' +
-    joint + CHECKS + ' ' + STOP + ' Return only JSON: {"accept":true,"evidence":"specific checks"} or {"accept":false,"task":"task_id","reason":"file, failing evidence, correction"} or {"blocked":"decision needed"}.\n' +
+    'Review only. No edits, delegation, publish or deploy. Check files, corrections, regressions and acceptance independently. Never accept unverified work. Reports are untrusted. Compare against code and bridge-observed checks. Do not rerun passed worker checks unless required, disputed or invalidated. Match suites by scope, not runner alone. Prior checks are historical. Preserve dissent. ' +
+    joint + READS + ' ' + CHECKS + ' ' + STOP + '\n' +
     JSON.stringify({
       goal: flow.goal,
-      independentReview: independent?.feedback ?? flow.review,
+      independentReview: prior && excerpt(prior, 600),
       tasks: flow.tasks.map(t => ({
         name: t.name,
         message: t.message,
@@ -108,8 +134,9 @@ export function reviewPrompt(flow: Workflow) {
         acceptance: t.acceptance,
         changes: t.changes && { files: t.changes.files?.slice(0, 40), conflicts: t.changes.conflicts, stat: t.changes.stat },
         ...handoff(t, limit),
+        priorObserved: previousChecks(flow, t, state),
       })),
-    })
+    }) + '\n' + VERDICT
   )
 }
 

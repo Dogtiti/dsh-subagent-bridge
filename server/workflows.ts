@@ -5,7 +5,7 @@ import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
 import { workflowInstructions } from './policy.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
-import { recoverableReview, readReview } from './review-receipt.js'
+import { recoverableReview, retryableReview, readReview } from './review-receipt.js'
 import { affected } from '../shared/dependencies.js'
 import type { Workflow, Job, TaskSpec, RouteOptions, State, Settings, Choice, Profile } from './types.js'
 import type { WorkerApi } from './api.js'
@@ -187,7 +187,7 @@ function recordFailure(target: Workflow | Job, error: unknown) {
 }
 
 export type WorkflowSummary = ReturnType<typeof summary>
-function summary(flow: Workflow, state: State) {
+function summary(flow: Workflow, state: State, ctx: Host) {
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
   return {
     workflowId,
@@ -198,6 +198,7 @@ function summary(flow: Workflow, state: State) {
     rerunId: flow.rerunId,
     ...(canRerun(flow, state) && { canRerun: true }),
     ...(recoverableReview(flow, state) && { canReparse: true }),
+    ...(retryableReview(flow, state, ctx) && { canRetryReview: true }),
     status,
     stage,
     goal,
@@ -221,10 +222,11 @@ function summary(flow: Workflow, state: State) {
       worker: control.worker,
       model: control.modelUsed,
       skippedModels: control.skippedModels,
-      toolScope: control.toolScope,
+      toolScope: (control.operationId && state.operations.get(control.operationId)?.toolScope) || control.toolScope,
       checks: control.checks,
       history: control.history,
       operationId: control.operationId,
+      repairFor: control.repairFor,
       pendingQuestion: control.pendingQuestion,
       status: control.status,
       error: control.error,
@@ -264,7 +266,7 @@ function summary(flow: Workflow, state: State) {
         operationId,
         ...preview(text, operationId, limited),
         skippedModels,
-        toolScope,
+        toolScope: (operationId && state.operations.get(operationId)?.toolScope) || toolScope,
         error,
         errorCode: diagnostic?.code,
         worktree,
@@ -354,6 +356,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
             worker: job.worker,
             type: job.retry ? job.type : job.escalated ? 'complex' : undefined,
             retry: job.retry,
+            repairFor: job.repairFor,
             model: undefined,
           })
         : await api.spawn({
@@ -452,12 +455,12 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       job.status = 'blocked'
       job.error = result.status === 'completed' ? result.text.slice(0, 600) : result.status
     } else if (result.status === 'aborted') job.status = 'cancelled'
-    else if (retry && flow.status !== 'cancelling') {
+    else if (!job.repairFor && retry && flow.status !== 'cancelling') {
       job.retry = retry
       job.status = 'queued'
     } else if (
       flow.status !== 'cancelling' &&
-      (job.failures ?? 0) < flow.retries &&
+      !job.repairFor && (job.failures ?? 0) < flow.retries &&
       op && !op.wasUncertain &&
       !op.cancelRequested
     ) {
@@ -544,7 +547,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       await launch(
         flow,
         job,
-        plan ? planPrompt(flow) : replan ? replanPrompt(flow) : reviewPrompt(flow),
+        plan ? planPrompt(flow) : replan ? replanPrompt(flow) : reviewPrompt(flow, state),
       )
     }
     await collect(flow, job)
@@ -573,7 +576,13 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       const value = parseReport(job.text)
       if (value.task !== flow.blocker) throw new Error('Replan must preserve the blocked task and its ownership')
       revise(flow, value.task, value.reason, 'replan')
-    } else finishReview(flow, readReview(flow, job))
+    } else {
+      const verdict = readReview(flow, job)
+      // A format repair pays for one response only. Leave any downstream
+      // planner review or revision paused until the caller resumes.
+      if (job.repairFor && flow.planner !== 'caller') flow.status = 'paused'
+      finishReview(flow, verdict)
+    }
     await persist()
   }
 
@@ -786,12 +795,12 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     if (!flow) throw new BridgeError('unknownWorkflow')
     const until = Date.now() + Math.min(240000, timeoutMs)
     while (!refreshQuestions(flow) && !signal?.aborted && flow.status === 'running' && Date.now() < until) {
-      if (since && deltas.version(summary(flow, state)) !== since) break
+      if (since && deltas.version(summary(flow, state, ctx)) !== since) break
       if (!since && waitFor === 'any' && flow.tasks.some((t) => final.has(t.status) || t.status === 'blocked')) break
       if (!since && waitFor === 'first_success' && flow.tasks.some((t) => t.status === 'completed')) break
       await sleep(100)
     }
-    const row = summary(flow, state)
+    const row = summary(flow, state, ctx)
     return compact || since ? deltas.reply(row, since) : row
   }
 
@@ -950,7 +959,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (!flow || (cwd && cwd !== flow.cwd)) throw new BridgeError('unknownWorkflow')
       const action = args.action ?? 'status'
       if (action !== 'status' && flow.status !== 'running') await runners.get(flow.id)
-      if (action === 'cancel' && flow.status === 'cancelled') return summary(flow, state)
+      if (action === 'cancel' && flow.status === 'cancelled') return summary(flow, state, ctx)
       if (action === 'rerun') {
         if (args.confirm !== true) throw new BridgeError('rerunConfirmation')
         if (flow.rerunId) return wait(state.workflows.get(flow.rerunId), args)
@@ -968,7 +977,24 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       if (stopped(flow) && ['revise', 'resume'].includes(action))
         throw new BridgeError('cancelledWorkflow')
-      if (action === 'evidence') {
+      if (action === 'retry_review') {
+        if (studio || args.confirm !== true) throw new BridgeError('reviewConfirmation')
+        if (preferences(state, settings, flow.cwd).mode === 'off') throw new BridgeError('disabled')
+        const job = retryableReview(flow, state, ctx)
+        if (!job || !args.operationId || args.operationId !== job.operationId)
+          throw new BridgeError('cannotRetryReview')
+        checkBudget(state, settings, flow.budget)
+        if (flow.budget != null && (flow.unpriced || flow.spent >= flow.budget)) throw new BridgeError('budgetReached')
+        // Reserve synchronously so two callers cannot launch the same repair.
+        // Keep the original operation and review record for audit and replay.
+        job.repairFor = job.operationId
+        job.status = 'queued'
+        clearReport(job)
+        flow.status = 'running'
+        flow.diagnostic = undefined
+        flow.error = undefined
+        start(flow)
+      } else if (action === 'evidence') {
         if (studio) throw new BridgeError('unsupportedAction')
         observe(flow, args.evidence)
       } else if (action === 'reparse') {

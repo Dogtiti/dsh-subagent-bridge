@@ -33,6 +33,8 @@ export const descriptions = {
   unknownWorker: 'Unknown operation or worker',
   cannotResume: 'Only paused or blocked runs may resume',
   reviewFormat: 'The review receipt has no single valid verdict. Inspect the original response.',
+  cannotRetryReview: 'No matching live reviewer for this format retry. Refresh the workflow and inspect the original receipt.',
+  reviewConfirmation: 'Confirm one additional model response from the original reviewer.',
   cannotReparse: 'No matching review receipt can be reparsed. Refresh the workflow and check the original response.',
   budgetReached: 'Workflow budget reached',
   repeatedCheck: 'The same check failed twice. Inspect the evidence before revising.',

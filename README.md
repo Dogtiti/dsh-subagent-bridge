@@ -179,6 +179,10 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 Keep `workflowId`. Studio can copy a read-only query from the task drawer. With `changed: false`, keep your current snapshot. With `reset: true`, replace it. Otherwise merge tasks by name, drop `removed` names and use the new status and control fields. Refresh without `compact` or `since` before deciding. A pending question may wake the wait early. Answer only from a fresh live question. A cursor expires after restart or eviction. Keys expire when their workflows leave the registry, which prunes finished history above 100 workflows. Inspect the project before resubmitting a missing key.
 
+A malformed verdict can block a review. If `canRetryReview` is true, confirm a single extra model turn in the original conversation. Call `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })` to request a corrected verdict from the same reviewer. This preserves the original receipt and does not rerun the workers. Studio only displays a hint. If the session changed or the second response is malformed, inspect the evidence before deciding how to proceed.
+
+Reviewers receive shorter excerpts and observed checks. They verify affected code and skip valid checks unless explicitly required. Tool filtering is best effort. If it cannot be applied, `toolScope.unsupported` and `toolScope.reason` explain the gap in new receipts. Check Studio for warnings. A tool filter is not a sandbox.
+
 ### Record an observed GitHub check
 
 After reading the PR and its Actions run with your existing client, record the observation on the workflow. Supply the current numeric `revisions` from the workflow and the run's actual commit. Use `ci: "unknown"` and omit `runId` and `runHead` when no run is available.

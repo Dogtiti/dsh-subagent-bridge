@@ -179,6 +179,10 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 请保留 `workflowId`，也可以从 Studio 任务详情复制只读查询指令。收到 `changed: false` 时保留当前快照，收到 `reset: true` 时整体替换。其他情况下按名称更新子任务、移除 `removed` 中的名称，使用最新状态及控制任务字段。验收前去掉 `compact` 和 `since` 查看完整结果。待答问题会提前唤醒等待，请按实时问题作答。游标在重启或淘汰后失效。注册表超过 100 组时会清理已结束的历史任务，其请求 ID 同时失效。找不到记录时先核对项目，避免重复派发。
 
+审查结论格式错误时，若 `canRetryReview` 为真，在发起任务的主会话中确认后调用 `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })`。原审查者额外调用一次模型补交结论，保留原始回执，不重跑子任务。Studio 只显示提示。会话有新消息或补交后格式仍有误时，请先核对证据。
+
+审查者收到精简摘要和已观察到的检查结果，优先核查受影响的代码，按需补测。工具过滤仅在宿主支持时生效。未能应用时，新回执通过 `toolScope.unsupported` 和 `toolScope.reason` 说明原因，Studio 同步显示提示。工具过滤不提供沙箱隔离。
+
 ### 记录一次 GitHub 检查结果
 
 主会话用现有工具核对 PR 和 Actions 运行记录后，可将结果附到工作流。传入当前返工次数 `revisions` 和 CI 运行对应的真实提交。没有运行记录时用 `ci: "unknown"`，省略 `runId` 和 `runHead`。

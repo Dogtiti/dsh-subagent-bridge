@@ -1,4 +1,5 @@
 import { BridgeError } from './diagnostics.js'
+import type { Host } from './host.js'
 import type { Job, State, Workflow } from './types.js'
 
 type Verdict = { accept: true; evidence: string } | { accept: false; task: string; reason: string }
@@ -53,9 +54,8 @@ export function readReview(flow: Workflow, job: Job) {
   return verdict
 }
 
-// Old versions stored a JSON SyntaxError as a blocked review even though
-// the control turn itself completed. Never reinterpret an unrelated blocker.
-export function recoverableReview(flow: Workflow, state: State) {
+// Both recovery paths require a complete, attributable set of receipts.
+function completedReview(flow: Workflow, state: State) {
   const job = flow.control
   const last = flow.reviews?.at(-1)
   if (flow.status !== 'blocked' || !flow.orchestrated || flow.budgetExceeded || flow.waitingReceipt ||
@@ -71,6 +71,30 @@ export function recoverableReview(flow: Workflow, state: State) {
         op.failedChecks || op.checkLimit || op.budgetExceeded ||
         (receipt === job && (op.truncated || op.text !== job.text))) return
   }
+  return job
+}
+
+// Retry only the response format in the original, still-owned conversation.
+// Do not extract a verdict from prose, or reinterpret a real veto or failure.
+export function retryableReview(flow: Workflow, state: State, ctx: Host) {
+  if (flow.diagnostic?.code !== 'reviewFormat' || state.disposed || state.registryError) return
+  const job = completedReview(flow, state)
+  if (!job?.worker || !job.operationId || job.repairFor) return
+  const op = state.operations.get(job.operationId)
+  const worker = state.workers.get(job.worker)
+  if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||
+      worker.sessionId !== op.sessionId || worker.workflowId !== flow.id || !state.owned.has(op.sessionId) ||
+      op.wasUncertain || op.cancelRequested || op.queued || op.busyAtDispatch ||
+      state.pendingDispatch.has(op.sessionId) || state.openQuestions.has(op.sessionId)) return
+  const session = ctx.get('sessions')?.get(op.sessionId)
+  if (!session || !Number.isSafeInteger(op.endCursor) || session.seq !== op.endCursor) return
+  return job
+}
+
+// Old versions stored a JSON SyntaxError for some valid receipts with trailing notes.
+export function recoverableReview(flow: Workflow, state: State) {
+  const job = completedReview(flow, state)
+  if (!job?.text) return
   // Check the original failure before interpreting the receipt again.
   // Never override a decision or a failure such as a revision limit.
   try {

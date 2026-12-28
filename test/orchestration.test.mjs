@@ -1777,3 +1777,117 @@ test('MCP callers can recover an observed review across connections without rese
   assert.deepEqual(update.tasks, [])
   assert.equal(h.requests.length, 1)
 })
+
+async function brokenReview(t, second) {
+  const h = await fixture(t, { routes: { review: 'p/review' } })
+  let runs = 0
+  const filters = []
+  const create = h.service.create
+  h.service.create = async req => {
+    const session = await create(req)
+    h.ctx.get('agents').get(session.sessionId).ctx = { tools: {
+      getAll: () => ['bash', 'read', 'job_output', 'todo_write', 'skill', 'subagent_codex'].map(name => ({ name })),
+      restrict: ({ allow }) => { filters.push(allow); return () => {} },
+    } }
+    return session
+  }
+  h.service.reply = req => !req.content[0].text.startsWith('Review only') ? 'done' : ++runs === 1
+    ? 'Here is my verdict.\n{"accept":true,"evidence":"checked"}' : second
+  const run = await h.api.orchestrate({
+    cwd: h.dir, goal: 'ship', tasks: [job('a')], independentReview: true, retries: 2, timeoutMs: 5000,
+  })
+  assert.equal(run.status, 'blocked')
+  assert.equal(run.errorCode, 'reviewFormat')
+  assert.equal(run.canRetryReview, true)
+  assert.equal(run.canReparse, undefined)
+  const args = { workflowId: run.workflowId, action: 'retry_review', operationId: run.control.operationId, confirm: true, timeoutMs: 5000 }
+  return { ...h, run, args, filters }
+}
+
+test('format repair uses the same reviewer once, keeps original evidence and still needs acceptance', async t => {
+  const h = await brokenReview(t, '{"accept":true,"evidence":"checked"}')
+  const { args, api, run } = h
+  assert.equal(boardWorkflow(h.ctx, h.state, run).canRetryReview, true)
+  await assert.rejects(api.workflow(args, true), /Confirm/)
+  for (const override of [{ confirm: false }, { operationId: run.tasks[0].operationId }])
+    await assert.rejects(api.workflow({ ...args, ...override }), /Confirm|matching live/)
+  h.state.preferences = { '*': { mode: 'off' } }
+  await assert.rejects(api.workflow(args), /disabled|off/i)
+  h.state.preferences = {}
+  const results = await Promise.allSettled([api.workflow(args), api.workflow(args)])
+  assert.equal(results.filter(r => r.status === 'rejected').length, 1)
+  const fixed = results.find(r => r.status === 'fulfilled').value
+  assert.equal(fixed.status, 'awaiting_review')
+  assert.equal(fixed.revisions, 0)
+  assert.equal(fixed.tasks[0].operationId, run.tasks[0].operationId)
+  assert.equal(fixed.control.repairFor, args.operationId)
+  assert.deepEqual(fixed.control.history.map(v => v.operationId), [args.operationId, fixed.control.operationId])
+  assert.deepEqual(fixed.reviews.map(v => v.verdict), ['blocked', 'accept'])
+  assert.match(h.state.operations.get(args.operationId).text, /^Here is/)
+  assert.equal(h.requests.length, 3)
+  assert.equal(h.requests[1].sessionId, h.requests[2].sessionId)
+  assert.deepEqual(h.filters.slice(1), [['bash', 'read'], []])
+  assert.equal(fixed.control.toolScope.selected, 0)
+  const repair = h.requests[2].content[0].text
+  assert.match(repair, /No tools/)
+  assert.ok(repair.length < 500 && !repair.includes('implement a'))
+  await assert.rejects(api.workflow(args), /matching live/)
+  assert.equal((await (await h.cold()).workflow({ workflowId: args.workflowId })).status, 'awaiting_review')
+})
+
+test('format repair rejects stale sessions and failed checks, and never retries a second malformed verdict', async t => {
+  const h = await brokenReview(t, 'ambiguous {"accept":true,"evidence":"bad"}')
+  const op = h.state.operations.get(h.args.operationId)
+  const s = h.sessions.get(op.sessionId)
+  for (const [target, key, value] of [[s, 'seq', s.seq + 1], [op, 'failedChecks', true], [op, 'truncated', true],
+    [op, 'workflowId', 'different'], [op, 'wasUncertain', true], [op, 'handedOff', true]]) {
+    const original = target[key]
+    target[key] = value
+    await assert.rejects(h.api.workflow(h.args), /matching live/)
+    target[key] = original
+  }
+  const again = await h.api.workflow(h.args)
+  assert.equal(again.status, 'blocked')
+  assert.equal(again.canRetryReview, undefined)
+  await assert.rejects(h.api.workflow({ ...h.args, operationId: again.control.operationId }), /matching live/)
+  assert.equal(h.requests.length, 3)
+})
+
+test('tool filtering reports missing, global, busy and failed scopes without leaking details', async t => {
+  const h = await fixture(t)
+  const { scopeTools } = await import('../lib/server/context.js')
+  const run = await h.api.orchestrate({ cwd: h.dir, goal: 'work', tasks: [job('a')], timeoutMs: 5000 })
+  assert.deepEqual(run.tasks[0].toolScope, { unsupported: true, reason: 'scopeMissing' })
+  assert.deepEqual(boardWorkflow(h.ctx, h.state, run).scopeWarnings, ['scopeMissing'])
+  assert.equal(collaboration(h.state, run.workflowId, h.ctx).space.agents[0].attempt.scopeWarning, 'scopeMissing')
+  const op = h.state.operations.get(run.tasks[0].operationId)
+  const agent = h.ctx.get('agents').get(op.sessionId)
+  agent.ctx = h.ctx
+  scopeTools(h.ctx, h.state, op)
+  assert.equal(op.toolScope.reason, 'scopeShared')
+  agent.ctx = { tools: {
+    getAll: () => [{ name: 'subagent_codex' }],
+    restrict() { throw new Error('PRIVATE') },
+  } }
+  for (const queued of [true, false]) {
+    op.queued = queued
+    scopeTools(h.ctx, h.state, op)
+    assert.deepEqual(op.toolScope, { unsupported: true, reason: queued ? 'scopeBusy' : 'scopeFailed' })
+    const info = await h.api.workflow({ workflowId: run.workflowId })
+    assert.deepEqual(info.tasks[0].toolScope, op.toolScope)
+  }
+  assert.equal(h.state.scopedTools?.size ?? 0, 0)
+})
+
+test('receipt excerpts preserve caveats, all observed checks and explicit constraints without raw commands', () => {
+  const checks = Array.from({ length: 7 }, (_, n) =>
+    ({ runner: 'node --test', command: 'private', status: n ? 'passed' : 'unknown', counts: { pass: n } }))
+  const task = { ...job('a'), text: 'start' + 'x'.repeat(4200) + ' important caveat', checks }
+  const prompt = reviewPrompt({ goal: 'rules', tasks: [task], stage: 'independent', independentReview: true })
+  assert.match(prompt, /important caveat/)
+  assert.match(prompt, /"acceptance":"tests pass"/)
+  assert.match(prompt, /"status":"unknown"/)
+  assert.equal(prompt.match(/"runner"/g).length, 7)
+  assert.doesNotMatch(prompt, /private|x{501}/)
+  assert.match(prompt, /Do not rerun passed worker checks/)
+})

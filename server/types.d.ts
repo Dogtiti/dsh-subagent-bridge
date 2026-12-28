@@ -1,4 +1,5 @@
 // Persistent records must also describe old snapshots with missing optional fields.
+import type { ScopeWarning } from '../shared/collaboration.js'
 import type { Diagnostic } from '../shared/diagnostics.js'
 import type { HostEvent, Question } from './host.js'
 import type { panelEvents } from './panel-events.js'
@@ -93,7 +94,7 @@ export type OperationInput = {
   type: string
   root?: string
 }
-type ToolScope = { available: number; selected: number } | { unsupported: true }
+export type ToolScope = { available: number; selected: number } | { unsupported: true; reason?: ScopeWarning }
 export interface Operation extends OperationInput, Receipt {
   client?: import('./idempotency.js').ClientRequest
   toolCalls?: number
@@ -157,6 +158,7 @@ export interface Job extends Partial<TaskSpec> {
   diagnostic?: Diagnostic
   retry?: Retry
   retryAt?: number
+  repairFor?: string
   failures?: number
   escalated?: boolean
   correction?: string

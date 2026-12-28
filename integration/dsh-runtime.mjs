@@ -429,4 +429,11 @@ if (version === '0.4.0-rc.1') test('the Codex bundle tool is hidden only for the
   assert.equal(visible(other), true)
   releaseTools(state, op)
   assert.equal(visible(worker), true)
+  const repair = { ...op, workflowId: 'flow', taskName: 'review', operationId: 'fix' }
+  state.workflows = new Map([['flow', { control: { worker: 'review', repairFor: 'op' } }]])
+  scopeTools(ctx, state, repair)
+  assert.equal(tools.getAll(worker).length, 0)
+  assert.equal(visible(other), true)
+  releaseTools(state, repair)
+  assert.equal(visible(worker), true)
 })

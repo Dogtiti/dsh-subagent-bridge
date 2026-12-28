@@ -151,6 +151,7 @@ export function AgentCard({
           </div>
         )}
         {!rows?.length && a.activity && <small>{t(a.activity)}</small>}
+        {a.attempt?.scopeWarning && <p className={s.error}>{t(a.attempt.scopeWarning)}</p>}
         <Checks checks={a.checks} />
         {a.attention?.issue && <p className={s.error}>{diagnostic(a.attention)}</p>}
         {a.route && (
