@@ -127,11 +127,12 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         id: 'result-' + turn, role: 'tool', toolCallId: callId, source: { kind:'tool', callId },
         content: [{ type: 'text', text: 'private result' }],
       } }, { surfaceOp: 'append' })
-      if (current.model === 'reviewer') {
+      if (current.model === 'reviewer' || req.content[0].text.includes('node --test local.test.mjs')) {
         const checkId = 'check-' + turn
-        assert.ok(req.content[0].text.includes('node --test joint.test.mjs'))
+        const command = current.model === 'reviewer' ? 'node --test joint.test.mjs' : 'node --test local.test.mjs'
+        assert.ok(req.content[0].text.includes(command))
         send('tool/call', { turn, step: 1, name: 'bash', callId: checkId,
-          arguments: JSON.stringify({ command: 'node --test joint.test.mjs' }) })
+          arguments: JSON.stringify({ command }) })
         send('tool/result', { turn, step: 1, message: {
           id: 'joint-' + turn, role: 'tool', toolCallId: checkId, source: { kind: 'tool', callId: checkId },
           content: [{ type: 'text', text: '# tests 1\n# pass 1\n# fail 0' }],
@@ -142,7 +143,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
           ? JSON.stringify(
               ++review === 1
                 ? { accept: false, task: 'verify', reason: 'missing check' }
-                : { accept: true, evidence: 'reviewed again' },
+                : { accept: true, evidence: 'reviewed again at src/query.ts:1', facts: [true] },
             )
           : 'done'
       send(
@@ -210,13 +211,16 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const run = await call('dsh_orchestrate', {
     cwd: home,
     goal: 'verify',
-    tasks: [{ name: 'verify', message: 'check', files: [], acceptance: 'pass' }],
+    tasks: [{ name: 'verify', message: 'check', files: [], acceptance: 'pass',
+      requiredChecks: [{ command: 'node --test local.test.mjs', minPassed: 1 }] }],
+    reviewFacts: [{ path: 'src/query.ts', question: 'Does this module handle queries?', expected: true }],
     independentReview: true,
     reviewChecks: [{ command: 'node --test joint.test.mjs', minPassed: 1 }],
     timeoutMs: 6000,
   })
   assert.equal(run.status, 'awaiting_review', JSON.stringify(run))
-  assert.deepEqual(run.control.evidence, { required: 1, missing: [], inspected: true })
+  assert.deepEqual(run.control.evidence, { required: 1, missing: [], inspected: true, missingReads: [] })
+  assert.equal(run.tasks[0].checks[0].taskCheck, 1)
   const id = { workflowId: run.workflowId }
   const revision = await call('dsh_workflow', {
     ...id,
@@ -235,15 +239,17 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const { collaboration } = await plugin('collaboration.js')
   const { space } = collaboration(state, run.workflowId, ctx)
   const activity = space.agents[0].activities
-  assert.equal(activity.length, 1)
+  assert.equal(activity.length, 2)
+  assert.equal(activity[1].status, 'passed')
   assert.equal(activity[0].file, 'src/query.ts')
   assert.equal(activity[0].status, 'returned')
   assert.ok(activity[0].end > activity[0].seq)
   assert.equal(space.delivery.decision.text, 'all tests verified')
-  assert.equal(space.delivery.report.text, 'reviewed again')
+  assert.equal(space.delivery.report.text, 'reviewed again at src/query.ts:1')
   assert.equal(space.events.filter(e => e.kind === 'revise').length, 1)
   assert.doesNotMatch(JSON.stringify(space), /private result|file_path/)
-  assert.doesNotMatch(JSON.stringify(done), /activities|src\/query/)
+  assert.doesNotMatch(JSON.stringify(done), /activities|private result|file_path|"expected"/)
+  assert.doesNotMatch(JSON.stringify(done.tasks), /src\/query/)
   assert.equal(
     (await call('dsh_usage', {})).groups.reduce((n, g) => n + g.totalTokens, 0),
     20,

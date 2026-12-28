@@ -1,7 +1,7 @@
 import { requireReviewEvidence } from './review-checks.js'
 import { BridgeError } from './diagnostics.js'
 import type { Host } from './host.js'
-import type { Job, State, Workflow } from './types.js'
+import type { Job, ReviewFact, State, Workflow } from './types.js'
 
 type Verdict = { accept: true; evidence: string } | { accept: false; task: string; reason: string }
 
@@ -26,7 +26,7 @@ function payload(text: string) {
   return body.slice(0, end)
 }
 
-export function reviewReceipt(text: string): Verdict {
+export function reviewReceipt(text: string, facts?: ReviewFact[]): Verdict {
   const json = payload(text)
   let value
   try {
@@ -34,24 +34,48 @@ export function reviewReceipt(text: string): Verdict {
   } catch {
     invalid()
   }
-  // The contract is flat. Count keys before JSON.parse's last-key-wins
+  // The contract has no nested objects. Count keys before JSON.parse's last-key-wins
   // behavior can silently turn conflicting (even escaped) keys into approval.
   const keys = Object.keys(value)
   const fields = json.match(/"(?:[^"\\]|\\.)*"|:/g)?.filter(token => token === ':')
   if (fields?.length !== keys.length) invalid()
   const nonempty = (s: unknown) => typeof s === 'string' && s.trim().length > 0
   if (keys.length === 1 && nonempty(value.blocked)) throw new Error(value.blocked)
-  if (value.accept === true && keys.length === 2 && nonempty(value.evidence))
+  if (value.accept === true) {
+    if (facts) {
+      // A conflicting finding is a substantive disagreement. Never offer
+      // format repair to turn it into a pass, even if another field is missing.
+      const answers = value.facts
+      if (Array.isArray(answers) && facts.some((f, i) =>
+        typeof answers[i] === 'boolean' && answers[i] !== f.expected)) throw new BridgeError('reviewFact')
+      if (keys.length !== 3 || !Array.isArray(answers) || answers.length !== facts.length ||
+          !answers.every(a => typeof a === 'boolean') || !nonempty(value.evidence)) invalid()
+      for (const { path } of facts) {
+        const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        if (!new RegExp('(?:^|[^\\w./-])' + escaped + '[:#]L?[1-9]\\d*').test(value.evidence)) invalid()
+      }
+    } else if (keys.length !== 2) invalid()
+    if (!nonempty(value.evidence)) invalid()
     return { accept: true, evidence: value.evidence }
+  }
   if (value.accept === false && keys.length === 3 && nonempty(value.task) && nonempty(value.reason))
     return { accept: false, task: value.task, reason: value.reason }
   return invalid()
 }
 
 export function readReview(flow: Workflow, job: Job, state: State) {
-  requireReviewEvidence(flow, state)
   if (job.limited || !job.text) invalid()
-  const verdict = reviewReceipt(job.text)
+  const facts = flow.stage === 'independent' ? flow.reviewFacts : undefined
+  // Never let a missing read hide a substantive conflict. If the
+  // format is malformed AND evidence is missing, allow tools for verification.
+  let verdict: Verdict
+  try {
+    verdict = reviewReceipt(job.text, facts)
+  } catch (e) {
+    if (e instanceof BridgeError && e.diagnostic.code === 'reviewFormat') requireReviewEvidence(flow, state)
+    throw e
+  }
+  requireReviewEvidence(flow, state)
   if (!verdict.accept && !flow.tasks.some(t => t.name === verdict.task)) invalid()
   return verdict
 }
@@ -83,6 +107,13 @@ export function retryableReview(flow: Workflow, state: State, ctx: Host) {
       state.disposed || state.registryError) return
   const job = completedReview(flow, state)
   if (!job?.worker || !job.operationId || job.repairFor) return
+  if (flow.diagnostic.code === 'reviewEvidence' && job.text) {
+    try {
+      if (!reviewReceipt(job.text, flow.stage === 'independent' ? flow.reviewFacts : undefined).accept) return
+    } catch (error) {
+      if (!(error instanceof BridgeError) || error.diagnostic.code !== 'reviewFormat') return
+    }
+  }
   const op = state.operations.get(job.operationId)
   const worker = state.workers.get(job.worker)
   if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||

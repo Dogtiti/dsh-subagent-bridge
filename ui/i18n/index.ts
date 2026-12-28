@@ -455,6 +455,8 @@ export const translations = {
   dispatchRetry: '派发状态未知，重试前请检查执行者。',
   resumeDispatched: '恢复前请检查已派发的任务，并处理已结束的任务。',
   reviewEvidence: '独立审查缺少可核验的证据。请核对原始回复和未完成的检查，再决定是否重试。',
+  taskEvidence: '执行者缺少可核验的检查回执。请核对缺项，让执行者在前台直接运行对应命令后再审查。',
+  reviewFact: '独立审查与预期事实不一致。请核对源码、预期和审查结论后再决定是否返工。',
   reviewFormat: '审查回执中没有唯一有效的结论，请核对原始回复。',
   cannotRetryReview: '没有匹配的在线审查会话可重试。请刷新任务并核对原始回执。',
   reviewConfirmation: '请确认由原审查者额外调用一次模型重新提交结论。',

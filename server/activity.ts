@@ -44,13 +44,21 @@ function file(args: HostEvent['data']['arguments'], root?: string) {
 
 // Rebuild in tracking's admitted sequence window, independent of SSE cadence.
 // The map (including raw call ids) lives only for the duration of a snapshot.
-export function activityWindow(root?: string) {
+export function activityWindow(root?: string, sources?: string[]) {
   const calls = new Map<string, Activity>()
+  const reads = new Map<string, string>()
+  const verified = new Set<string>()
   return {
     observe({ type, seq, data }: HostEvent, checks: Map<string, Check>) {
       if (!data || !Number.isSafeInteger(seq)) return
       if (type === 'tool/result') {
         const id = data.message?.toolCallId ?? data.callId
+        const path = id && reads.get(id)
+        if (id && path) {
+          reads.delete(id)
+          if (!data.error && !data.message?.isError && data.message?.content?.some(c => c.text?.trim()))
+            verified.add(path)
+        }
         const row = id && calls.get(id)
         if (!row || row.end != null) return
         row.end = seq
@@ -71,14 +79,17 @@ export function activityWindow(root?: string) {
               : undefined
       if (!kind) return
       if (calls.size >= 32) calls.delete(calls.keys().next().value!)
+      const path = kind === 'test' ? undefined : file(data.arguments, root)
+      if (tool === 'read' && path && sources?.includes(path)) reads.set(data.callId, path)
       calls.set(data.callId, {
         seq,
         kind,
         status: 'called',
-        file: kind === 'test' ? undefined : file(data.arguments, root),
+        file: path,
         runner: checks.get(data.callId)?.runner,
       })
     },
     rows: () => [...calls.values()],
+    factReads: () => sources?.flatMap((path, i) => verified.has(path) ? [i + 1] : []),
   }
 }

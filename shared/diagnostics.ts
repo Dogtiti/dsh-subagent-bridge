@@ -33,6 +33,8 @@ export const descriptions = {
   unknownWorker: 'Unknown operation or worker',
   cannotResume: 'Only paused or blocked runs may resume',
   reviewEvidence: 'The independent reviewer has not verified the required evidence. Inspect the review and missing checks before retrying.',
+  taskEvidence: 'Worker verification is incomplete. Check the missing receipts and run the tests directly in foreground bash before review.',
+  reviewFact: 'The independent findings disagree with the requested facts. Compare the source, assumptions and verdict before revising.',
   reviewFormat: 'The review receipt has no single valid verdict. Inspect the original response.',
   cannotRetryReview: 'No matching live reviewer for this retry. Refresh the workflow and inspect the original receipt.',
   reviewConfirmation: 'Confirm one additional model response from the original reviewer.',

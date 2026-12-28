@@ -28,8 +28,8 @@ const contract = {
   dsh_batch: 'autoClose budget concurrency cwd goal isolation manualGrant request_id retries tasks! timeoutMs waitFor workspace',
   dsh_policy: 'cwd hook',
   dsh_orchestrate:
-    'autoClose budget compactTools concurrency cwd! goal! independentReview isolation manualGrant maxRevisions planner request_id retries reviewChecks tasks timeoutMs waitFor workspace',
-  dsh_workflow: 'action attention compact confirm createdAfter cwd evidence feedback manualGrant operationId request_id since task timeoutMs waitFor workflowId',
+    'autoClose budget compactTools concurrency cwd! goal! independentReview isolation manualGrant maxRevisions planner request_id retries reviewChecks reviewFacts tasks timeoutMs waitFor workspace',
+  dsh_workflow: 'action additionalChecks attention compact confirm createdAfter cwd evidence feedback manualGrant operationId request_id since task timeoutMs waitFor workflowId',
 }
 const rpc = (method, params) => handleJsonRpc({ jsonrpc: '2.0', id: 1, method, params }, {})
 test('the public bridge tool inputs and supported MCP revisions remain compatible', async () => {
@@ -59,6 +59,12 @@ test('the public bridge tool inputs and supported MCP revisions remain compatibl
   const props = (name) => tools.find((t) => t.name === name).inputSchema.properties
   assert.deepEqual(props('dsh_orchestrate').reviewChecks.items.required, ['command'])
   assert.equal(props('dsh_orchestrate').reviewChecks.items.additionalProperties, false)
+  const plan = props('dsh_orchestrate')
+  assert.deepEqual(plan.reviewFacts.items.required, ['path', 'question', 'expected'])
+  assert.equal(plan.reviewFacts.items.properties.expected.type, 'boolean')
+  assert.deepEqual(plan.tasks.items.properties.requiredChecks.items, plan.reviewChecks.items)
+  assert.deepEqual(props('dsh_workflow').additionalChecks.items, plan.reviewChecks.items)
+  assert.equal(props('dsh_batch').tasks.items.properties.requiredChecks, undefined)
   assert.deepEqual(props('dsh_batch').waitFor.enum, ['all', 'any', 'first_success'])
   assert.deepEqual(props('dsh_workflow').action.enum, ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse', 'evidence', 'retry_review'])
   assert.equal(props('dsh_workflow').operationId.type, 'string')

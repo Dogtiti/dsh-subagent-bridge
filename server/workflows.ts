@@ -1,4 +1,4 @@
-import { reviewContract, requireReviewEvidence, reviewEvidence } from './review-checks.js'
+import { checkContract, factContract, incompleteTask, reviewContract, requireReviewEvidence, reviewEvidence, taskEvidence } from './review-checks.js'
 import { observe, observation, type Evidence } from './evidence.js'
 import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
@@ -27,10 +27,12 @@ type Submission = WaitOptions & {
   retries?: number
   independentReview?: boolean
   reviewChecks?: Workflow['reviewChecks']
+  reviewFacts?: Workflow['reviewFacts']
   compactTools?: boolean
   autoClose?: boolean
 }
 type WorkflowRequest = WaitOptions & {
+  additionalChecks?: TaskSpec['requiredChecks']
   evidence?: Evidence
   cwd?: string
   request_id?: string
@@ -90,12 +92,15 @@ function tasksFor(tasks: TaskSpec[], orchestrated: boolean, generated = false) {
       return path
     })
     if (orchestrated && !files) throw new Error('Declare files for each task, or [] for read-only work')
+    if (t.requiredChecks !== undefined && (!orchestrated || generated))
+      throw new Error('Only caller-supplied orchestration tasks can declare requiredChecks')
     if (generated && ['review', 'research'].includes(t.type ?? '') && files?.length)
       throw new Error('Review and research must be read-only')
     if (generated && !['coding', 'documentation', 'ui', 'review', 'research', 'complex'].includes(t.type ?? 'coding'))
       throw new Error('Unknown generated task type')
     return {
       name,
+      requiredChecks: t.requiredChecks === undefined ? undefined : checkContract(t.requiredChecks),
       dependsOn,
       files,
       message: requireString(t.message, 'message'),
@@ -236,8 +241,8 @@ function summary(flow: Workflow, state: State, ctx: Host) {
       error: control.error,
       errorCode: control.diagnostic?.code,
     },
-    tasks: tasks.map(
-      ({
+    tasks: tasks.map(task => {
+      const {
         name,
         type,
         worker,
@@ -259,8 +264,10 @@ function summary(flow: Workflow, state: State, ctx: Host) {
         files,
         dependsOn,
         acceptance,
-      }) => ({
+      } = task
+      return {
         name,
+        evidence: taskEvidence(flow, task, state),
         type,
         files,
         dependsOn,
@@ -281,8 +288,8 @@ function summary(flow: Workflow, state: State, ctx: Host) {
         changes,
         changesWarning,
         history,
-      }),
-    ),
+      }
+    }),
     ...(status === 'running' && jobs(flow).some(job => job.pendingQuestion) ? { next: DECISION_GUIDE } : {}),
     ...(status === 'awaiting_review'
       ? {
@@ -305,6 +312,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
   // uses the remaining amount after all earlier usage has been accounted.
   const full = (flow: Workflow) => running(flow).length >= (flow.budget == null ? flow.concurrency : 1)
   const recordReview = (flow: Workflow, role: string, verdict: string, feedback: string, task?: string, op?: string) => {
+    const original = flow.control?.repairFor && state.operations.get(flow.control.repairFor)
+    const result = op && state.operations.get(op)
     ;(flow.reviews ??= []).push({
       at: Date.now(),
       role,
@@ -313,6 +322,15 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       task,
       operationId: op,
       revision: flow.revisions,
+      ...(original && result && original.workflowId === flow.id && result.workflowId === flow.id &&
+        role === flow.stage && result.taskName === original.taskName && {
+        correction: {
+          kind: flow.control?.recheck ? 'evidence' : 'format',
+          sameSession: result.sessionId === original.sessionId,
+          newOperation: result.operationId !== original.operationId,
+          toolCalls: result.toolCalls,
+        },
+      }),
     })
   }
   function checkCapacity(flow: Workflow) {
@@ -451,8 +469,12 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     } else if (flow.orchestrated && result.status === 'completed' && result.failedChecks) {
       job.status = 'blocked'
       recordFailure(job, new BridgeError('checkFailed'))
-    } else if (result.status === 'completed' && !/^BLOCKED:/i.test(result.text.trim())) job.status = 'completed'
-    else if (
+    } else if (result.status === 'completed' && !/^BLOCKED:/i.test(result.text.trim())) {
+      if (flow.orchestrated && job !== flow.control && incompleteTask(flow, job, state)) {
+        job.status = 'blocked'
+        recordFailure(job, new BridgeError('taskEvidence'))
+      } else job.status = 'completed'
+    } else if (
       ['blocked', 'unknown', 'interrupted', 'forked'].includes(result.status) ||
       /^BLOCKED:/i.test(result.text.trim())
     ) {
@@ -485,7 +507,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     )
   }
 
-  function revise(flow: Workflow, name: string | undefined, feedback: string | undefined, role = 'caller') {
+  function revise(flow: Workflow, name: string | undefined, feedback: string | undefined, role = 'caller',
+    additional?: TaskSpec['requiredChecks']) {
     const task = flow.tasks.find((t) => t.name === name)
     if (flow.budgetExceeded) throw new BridgeError('budgetReached')
     if (
@@ -496,6 +519,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     )
       throw new Error('Revision needs a settled task and no unconfirmed workers')
     const correction = requireString(feedback, 'feedback')
+    const required = additional === undefined ? undefined :
+      checkContract([...(task.requiredChecks ?? []), ...checkContract(additional)])
+    if (required && !flow.orchestrated) throw new Error('additionalChecks requires orchestration')
     if (flow.revisions >= flow.maxRevisions) {
       if (!mayEscalate(flow)) {
         if (role !== 'caller') recordReview(flow, role, 'revise', correction, name, flow.control?.operationId)
@@ -503,6 +529,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       task.escalated = true
     }
+    if (required) task.requiredChecks = required
     recordReview(flow, role, 'revise', correction, name, flow.control?.operationId)
     flow.revisions++
     const dirty = affected(flow.tasks, task.name)
@@ -659,7 +686,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       if (flow.status === 'paused' && !flow.budgetExceeded && !flow.waitingReceipt &&
           flow.tasks.length && flow.tasks.every(j => {
             const op = j.operationId ? state.operations.get(j.operationId) : undefined
-            return j.status === 'completed' && op?.status === 'completed' && op.endedAt
+            return j.status === 'completed' && op?.status === 'completed' && op.endedAt && !incompleteTask(flow, j, state)
           })) {
         if (flow.stage === 'execute' && !flow.control &&
             (!flow.orchestrated || (flow.planner === 'caller' && !flow.independentReview))) {
@@ -825,8 +852,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         return { status: 'plan_required', instructions: ORCHESTRATOR, format: PLANNER, profile }
     }
     const independentReview = args.independentReview ?? profile.independentReview
-    const reviewChecks = reviewContract(args.reviewChecks, orchestrated && !!independentReview,
-      !!args.isolation || !!tasks?.some?.(task => task?.isolation))
+    const isolated = !!args.isolation || !!tasks?.some?.(task => task?.isolation)
+    const reviewChecks = reviewContract(args.reviewChecks, orchestrated && !!independentReview, isolated)
+    const reviewFacts = factContract(args.reviewFacts, orchestrated && !!independentReview, isolated)
     // A confirmed rerun from the owner panel is an explicit user action.
     // MCP arguments cannot select this path, even with confirm:true.
     if (args.request_id !== undefined && !isAbsolute(cwd ?? '')) throw new BridgeError('projectPath')
@@ -861,7 +889,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         retries: integer(args.retries ?? 0, 0, 2),
         revisions: 0,
         maxRevisions: integer(args.maxRevisions ?? profile.maxRevisions, 0, 5),
-        independentReview, reviewChecks,
+        independentReview, reviewChecks, reviewFacts,
         compactTools: orchestrated && (args.compactTools ?? profile.compactTools) !== false,
         escalate: profile.escalate === true,
         stage: tasks ? 'execute' : 'plan',
@@ -931,6 +959,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     batch: (args: Submission) => submit(args, false),
     orchestrate: (args: Submission) => submit(args, true),
     async workflow(args: WorkflowRequest, studio = false) {
+      if (args.additionalChecks !== undefined && (studio || args.action !== 'revise'))
+        throw new Error('additionalChecks requires a caller revision')
       if (args.cwd !== undefined && !isAbsolute(args.cwd)) throw new BridgeError('projectPath')
       const cwd = args.cwd === undefined ? undefined : resolve(args.cwd)
       if (args.since !== undefined && (typeof args.since !== 'string' || !args.since)) throw new Error('Invalid revision')
@@ -978,6 +1008,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
           goal: flow.goal, cwd: flow.cwd, planner: flow.planner, tasks: flow.tasks.length ? flow.tasks : undefined,
           concurrency: flow.concurrency, retries: flow.retries, maxRevisions: flow.maxRevisions,
           reviewChecks: flow.reviewChecks?.length ? flow.reviewChecks : undefined,
+          reviewFacts: flow.reviewFacts,
           independentReview: flow.independentReview, compactTools: flow.compactTools, budget: flow.budget,
           autoClose: flow.autoClose, isolation: flow.isolation, workspace: flow.workspace,
           timeoutMs: args.timeoutMs ?? 0, signal: args.signal, waitFor: args.waitFor,
@@ -1014,14 +1045,17 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         flow.diagnostic = undefined
       } else if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
-        requireReviewEvidence(flow, state)
+        if (flow.reviewFacts) {
+          if (!flow.control || flow.stage !== 'independent' || !readReview(flow, flow.control, state).accept)
+            throw new BridgeError('reviewFact')
+        } else requireReviewEvidence(flow, state)
         flow.review = requireString(args.feedback, 'verification evidence')
         recordReview(flow, 'caller', 'accept', flow.review)
         flow.status = 'completed'
       } else if (action === 'revise') {
         if (!['awaiting_review', 'blocked', 'failed'].includes(flow.status))
           throw new Error('Workflow is not awaiting revision')
-        revise(flow, args.task, args.feedback)
+        revise(flow, args.task, args.feedback, 'caller', args.additionalChecks)
         start(flow)
       } else if (action === 'resume') {
         if (!['paused', 'blocked'].includes(flow.status)) throw new BridgeError('cannotResume')

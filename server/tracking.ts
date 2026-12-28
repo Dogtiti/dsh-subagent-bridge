@@ -102,7 +102,12 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     priced = true,
     model = op.selectedModel
   const logs = []
-  const stream = op.workflowId ? activityWindow(op.worktree?.path ?? op.root) : undefined
+  const flow = op.workflowId ? state.workflows?.get(op.workflowId) : undefined
+  const reviewer = flow?.stage === 'independent' && flow.control?.worker === op.taskName
+  const task = flow?.orchestrated && flow.tasks.find(t => t.worker === op.taskName)
+  const unverified = task ? new Set<string>() : undefined
+  const sources = reviewer ? flow.reviewFacts?.map(f => f.path) : undefined
+  const stream = op.workflowId ? activityWindow(op.worktree?.path ?? op.root, sources) : undefined
   // The host emits request/context only on a model change.
   for (const e of events) {
     if (e.seq > ceiling) break
@@ -118,7 +123,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     if (e.type === 'tool/call') toolCalls++
     if (e.type === 'turn/end') turns++
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
-    if (observeCheck(checks, e) && op.workflowId && state.workflows?.get(op.workflowId)?.orchestrated) op.checkLimit = true
+    if (observeCheck(checks, e, unverified) && flow?.orchestrated) op.checkLimit = true
     stream?.observe(e, checks)
     if (e.type !== 'assistant/message') continue
     const blocks = e.data?.message?.content
@@ -145,11 +150,12 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
   // Match while the exact command is still ephemeral. A runner name or a
   // worker's claim cannot stand in for the independent reviewer's call.
-  const flow = op.workflowId ? state.workflows?.get(op.workflowId) : undefined
-  const required = flow?.stage === 'independent' && flow.control?.worker === op.taskName ? flow.reviewChecks : undefined
+  if (sources) op.factReads = stream?.factReads()
+  if (unverified) op.unverifiedChecks = unverified.size || undefined
+  const required = reviewer ? flow.reviewChecks : task ? task.requiredChecks : undefined
   op.checks = observed.slice(-40).map(c => {
     const index = required?.findIndex(spec => spec.command === c.command) ?? -1
-    return index < 0 ? { ...c } : { ...c, reviewCheck: index + 1 }
+    return index < 0 ? { ...c } : { ...c, [reviewer ? 'reviewCheck' : 'taskCheck']: index + 1 }
   })
   op.model = model
   op.toolCalls = toolCalls

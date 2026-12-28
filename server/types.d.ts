@@ -37,6 +37,7 @@ export type Check = {
   exitCode?: number
   command?: string
   reviewCheck?: number
+  taskCheck?: number
   afterFailure?: boolean
   retried?: boolean
 }
@@ -127,6 +128,8 @@ export interface Operation extends OperationInput, Receipt {
   checkLimit?: boolean
   checkStopRequested?: boolean
   failedChecks?: boolean
+  unverifiedChecks?: number
+  factReads?: number[]
   toolScope?: ToolScope
   budget?: number
   budgetExceeded?: boolean
@@ -140,6 +143,7 @@ export interface Operation extends OperationInput, Receipt {
 
 export type TaskSpec = {
   name: string
+  requiredChecks?: ReviewCheck[]
   type?: string
   message: string
   model?: string
@@ -185,10 +189,13 @@ export type Review = {
   task?: string
   operationId?: string
   revision: number
+  correction?: { kind: 'format' | 'evidence'; sameSession: boolean; newOperation: boolean; toolCalls?: number }
 }
 export type ReviewCheck = { command: string; minPassed?: number }
+export type ReviewFact = { path: string; question: string; expected: boolean }
 export type Workflow = {
   reviewChecks?: ReviewCheck[]
+  reviewFacts?: ReviewFact[]
   evidence?: import('./evidence.js').Evidence
   client?: { key: string; fingerprint: string }
   id: string
