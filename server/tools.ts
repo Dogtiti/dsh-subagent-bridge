@@ -296,8 +296,8 @@ add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent re
   },
   reviewFacts: {
     type: 'array', minItems: 1, maxItems: 12,
-    description: 'Known invariants for independent review in a shared checkout. Give a project-relative source path and a yes/no question. The reviewer must read the file and answer without seeing expected.',
-    items: schema({ path: string, question: string, expected: bool }, ['path', 'question', 'expected']),
+    description: 'Shared checkout only. Assign a known yes/no fact to one task or omit task for all. Each assigned worker and the independent reviewer must read and cite a source line. Successful fact reports are structured only. Expected answers are withheld.',
+    items: schema({ path: string, question: string, expected: bool, task: string }, ['path', 'question', 'expected']),
   },
   compactTools: { type: 'boolean', description: 'Limit development, research and planning turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])

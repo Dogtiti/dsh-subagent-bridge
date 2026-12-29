@@ -183,7 +183,7 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 主会话可在每个执行任务的 `requiredChecks` 中声明必跑命令，格式与 `reviewChecks` 相同。使用独立的前台 bash 调用。管道、重定向和后台运行不能证明测试成功。缺少回执会阻止下游任务和审查。查看 `tasks[].evidence`，用 `revise` 让原任务重跑，必要时通过 `additionalChecks` 追加检查。所有声明的检查都需要当前执行轮次的回执。
 
-对已知的关键事实，可在共享工作区的独立审查中指定 `reviewFacts: [{ path: "src/queue.ts", question: "重试会沿用原操作 ID 吗？", expected: false }]`。桥只把路径和问题交给审查者。审查者须用 `read` 读取文件，在证据中注明相对路径和行号，并按顺序提交布尔值数组 `facts`。回答与预期冲突时，请核查源码和预期。桥能核对读取记录、引用格式和答案，仍需主会话判断源码是否支持结论。
+在共享工作区启用独立审查后，可用 `reviewFacts` 核对已知事实，例如 `[{ task: "queue", path: "src/queue.ts", question: "重试会沿用原操作 ID 吗？", expected: false }]`。省略 `task` 时所有执行者都须回答。指定执行者和独立审查者分别用 `read` 读取源码，双方都看不到预期值，审查者也看不到执行者的结构化答案。通过时只提交按问题排序的布尔数组 `facts` 和整数行号数组 `lines`，审查者另加 `accept: true`。桥根据答案生成结论，并核对每个非空行是否出现在答题者本人的带行号读取记录中。记录缺失或格式无法识别时无法通过。发现风险请报告阻塞或要求返工，需要文字交付的任务请单独分配。主会话仍需核对引用的代码是否支持结论。
 
 如果 `canRetryReview` 为真，先读原回复和 `control.evidence`。在主会话确认后，用 `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })` 让原审查者补做缺失检查或更正结论格式。只增加一次模型调用，保留原回执，不重跑子任务。Studio 只显示提示。补交格式和补查证据都会在同一会话创建新操作。前者只重新解析新回复，后者可以使用工具。
 

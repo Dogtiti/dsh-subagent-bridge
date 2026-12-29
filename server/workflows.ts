@@ -1,4 +1,4 @@
-import { checkContract, factContract, incompleteTask, reviewContract, requireReviewEvidence, reviewEvidence, taskEvidence } from './review-checks.js'
+import { checkContract, factContract, incompleteTask, reviewContract, requireReviewEvidence, reviewEvidence, taskEvidence, workerProof } from './review-checks.js'
 import { observe, observation, type Evidence } from './evidence.js'
 import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
@@ -470,10 +470,16 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       job.status = 'blocked'
       recordFailure(job, new BridgeError('checkFailed'))
     } else if (result.status === 'completed' && !/^BLOCKED:/i.test(result.text.trim())) {
-      if (flow.orchestrated && job !== flow.control && incompleteTask(flow, job, state)) {
+      try {
+        if (flow.orchestrated && job !== flow.control) {
+          if (incompleteTask(flow, job, state)) throw new BridgeError('taskEvidence')
+          job.text = workerProof(flow, job, state) ?? job.text
+        }
+        job.status = 'completed'
+      } catch (error) {
         job.status = 'blocked'
-        recordFailure(job, new BridgeError('taskEvidence'))
-      } else job.status = 'completed'
+        recordFailure(job, error)
+      }
     } else if (
       ['blocked', 'unknown', 'interrupted', 'forked'].includes(result.status) ||
       /^BLOCKED:/i.test(result.text.trim())
@@ -854,7 +860,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     const independentReview = args.independentReview ?? profile.independentReview
     const isolated = !!args.isolation || !!tasks?.some?.(task => task?.isolation)
     const reviewChecks = reviewContract(args.reviewChecks, orchestrated && !!independentReview, isolated)
-    const reviewFacts = factContract(args.reviewFacts, orchestrated && !!independentReview, isolated)
+    const reviewFacts = factContract(args.reviewFacts, orchestrated && !!independentReview, isolated, tasks)
     // A confirmed rerun from the owner panel is an explicit user action.
     // MCP arguments cannot select this path, even with confirm:true.
     if (args.request_id !== undefined && !isAbsolute(cwd ?? '')) throw new BridgeError('projectPath')

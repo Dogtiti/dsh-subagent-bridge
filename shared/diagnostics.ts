@@ -35,6 +35,8 @@ export const descriptions = {
   reviewEvidence: 'The independent reviewer has not verified the required evidence. Inspect the review and missing checks before retrying.',
   taskEvidence: 'Worker verification is incomplete. Check the missing receipts and run the tests directly in foreground bash before review.',
   reviewFact: 'The independent findings disagree with the requested facts. Compare the source, assumptions and verdict before revising.',
+  taskFact: 'The worker did not supply verified answers and source lines. Inspect the original receipt before revising.',
+  reviewCitation: 'The cited line was not in the source the reviewer read. Check the file and line before revising.',
   reviewFormat: 'The review receipt has no single valid verdict. Inspect the original response.',
   cannotRetryReview: 'No matching live reviewer for this retry. Refresh the workflow and inspect the original receipt.',
   reviewConfirmation: 'Confirm one additional model response from the original reviewer.',

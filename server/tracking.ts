@@ -1,6 +1,7 @@
 import type { State, Settings, Operation, Check, Usage } from './types.js'
 import type { Host, HostEvent, Session } from './host.js'
 import { activityWindow } from './activity.js'
+import { workerFacts } from './review-checks.js'
 import { releaseTools } from './context.js'
 import { observeCheck } from './checks.js'
 import { finishOperation, operationReport } from './operations.js'
@@ -106,7 +107,8 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   const reviewer = flow?.stage === 'independent' && flow.control?.worker === op.taskName
   const task = flow?.orchestrated && flow.tasks.find(t => t.worker === op.taskName)
   const unverified = task ? new Set<string>() : undefined
-  const sources = reviewer ? flow.reviewFacts?.map(f => f.path) : undefined
+  const facts = reviewer ? flow.reviewFacts : task ? workerFacts(flow, task.name) : undefined
+  const sources = facts?.map(f => f.path)
   const stream = op.workflowId ? activityWindow(op.worktree?.path ?? op.root, sources) : undefined
   // The host emits request/context only on a model change.
   for (const e of events) {
@@ -150,7 +152,10 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   op.failedChecks = observed.some(c => c.status === 'failed' && !c.retried)
   // Match while the exact command is still ephemeral. A runner name or a
   // worker's claim cannot stand in for the independent reviewer's call.
-  if (sources) op.factReads = stream?.factReads()
+  if (sources) {
+    op.factReads = stream?.factReads()
+    op.factLines = stream?.factLines()
+  }
   if (unverified) op.unverifiedChecks = unverified.size || undefined
   const required = reviewer ? flow.reviewChecks : task ? task.requiredChecks : undefined
   op.checks = observed.slice(-40).map(c => {

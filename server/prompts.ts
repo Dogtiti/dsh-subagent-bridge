@@ -1,4 +1,4 @@
-import { reviewEvidence, taskEvidence } from './review-checks.js'
+import { reviewEvidence, taskEvidence, workerFacts } from './review-checks.js'
 import type { Workflow, Task, Check, State, Operation } from './types.js'
 // A literal invocation in Chinese user requests, not interface copy.
 const orchestrationTrigger = '编排模式'
@@ -12,7 +12,7 @@ export const BRIDGE_INSTRUCTIONS =
   `Follow the Codex DSH hook when present. Without it, require an explicit DSH request and respect project mode. A generic subagent request never selects DSH. Manual mode requires explicit DSH activation (${orchestrationTrigger}) and the current hook grant. Read dsh_policy first and respect the project mode. Use dsh_orchestrate and dsh_workflow. Keep planning and acceptance with the designated planner. Only DSH workflow tasks use DSH executors. Native delegation outside DSH is unaffected. Handle pendingQuestion in the calling conversation per dsh_policy, never in Studio.`
 
 // Only the planner knows whether two checks are equivalent. Keep submitted graphs intact.
-const SHARED_CHECKS = 'assign routine joint checks to the reviewer once per revision. Put shared test commands in reviewChecks with independentReview:true (exact foreground command and optional minPassed for node --test). For caller-planned work put mandatory local tests in tasks[].requiredChecks. Use reviewFacts for known source invariants. Never guess expected answers. Describe the acceptance criteria in the goal. Never send secrets. Workers verify local changes only. Skip redundant test tasks. Keep explicit requests, cross-service integration, separate environments and test matrices distinct. On revision recheck affected areas first. Verify final evidence without repeating valid checks.'
+const SHARED_CHECKS = 'assign routine joint checks to the reviewer once per revision. Put shared test commands in reviewChecks with independentReview:true (exact foreground command and optional minPassed for node --test). For caller-planned work put mandatory local tests in tasks[].requiredChecks. For known source invariants use reviewFacts with the owning task name in task (omit for all). Success for assigned workers is a structured fact receipt, not a prose report. Never guess expected answers. Describe the acceptance criteria in the goal. Never send secrets. Workers verify local changes only. Skip redundant test tasks. Keep explicit requests, cross-service integration, separate environments and test matrices distinct. On revision recheck affected areas first. Verify final evidence without repeating valid checks.'
 
 // Shared by MCP callers and the optional DSH planner. These are the bridge's own
 // instructions. Engine checks enforce dependencies, leases and revision limits.
@@ -79,11 +79,11 @@ function observedPaths(op: Operation) {
     (a.kind === 'read' || a.kind === 'edit') ? [a.file] : []))].slice(0, 6)
 }
 
-function handoff(job: Task, limit: number, flow: Workflow, state?: State) {
+function handoff(job: Task, limit: number, flow: Workflow, state?: State, blind = false) {
   const op = job.operationId && state?.operations.get(job.operationId)
   const paths = op && op.workflowId === flow.id && op.taskName === job.worker ? observedPaths(op) : []
   return {
-    ...excerpt(job.text ?? '', limit),
+    ...(!blind && excerpt(job.text ?? '', limit)),
     ...(paths.length && { observedPaths: paths }),
     ...(job.limited && { truncated: true }),
     observed: observed(job.checks),
@@ -98,12 +98,13 @@ const READS = 'Resolve relative source paths from cwd. Use explicit absolute pat
 const STOP = 'Stop on the second consecutive failure of the same check. Report the blocker and evidence.'
 
 export function assignment(flow: Workflow, job: Task, state?: State) {
+  const facts = workerFacts(flow, job.name)
   const prior = previousObservations(flow, job, state, true)
   const sharedReview = flow.orchestrated && flow.independentReview && sharedCheckout(flow)
   const limit = Math.min(1000, Math.floor(4800 / Math.max(job.dependsOn.length, 1)))
   const context = job.dependsOn.map(name => {
     const dep = flow.tasks.find(task => task.name === name)!
-    return { name, ...handoff(dep, limit, flow, state) }
+    return { name, ...handoff(dep, limit, flow, state, !!facts && !!workerFacts(flow, name)) }
   })
   return [
     'Work directly in this checkout. Preserve existing changes. No delegation, destructive or external actions, commit, merge, publish or deploy.',
@@ -123,17 +124,25 @@ export function assignment(flow: Workflow, job: Task, state?: State) {
     job.correction && 'Reuse prior findings from this session. Recheck only affected behavior and invalidated dependencies. Do not repeat still-valid checks unless explicitly required. Preserve all acceptance criteria.',
     CHECKS + ' ' + STOP,
     READS,
-    'Unless more detail is required, reply in up to six short lines. Lead with relative path:line, finding and check counts. Include risks and missing evidence. Do not echo the assignment, commands, logs or tables.',
+    facts && 'Use the read tool yourself on every listed file this attempt, even after revision. Trace each branch. If uncertain or unable to report a material risk in the answers, reply BLOCKED: with evidence. Questions: ' +
+      JSON.stringify(facts.map(({ path, question }) => ({ path, question }))),
+    facts ? 'On success return exactly one JSON object containing only ' + factFields(facts.length)
+      : 'Unless more detail is required, reply in up to six short lines. Lead with relative path:line, finding and check counts. Include risks and missing evidence. Do not echo the assignment, commands, logs or tables.',
     sharedReview
       ? 'Start with BLOCKED: and give evidence if your own task still lacks a required input or permission after escalation, its scope or contract changes, or its check fails twice.'
       : 'If scope or contract changes or a check fails twice, start with BLOCKED: and give evidence.',
   ].filter(Boolean).join('\n')
 }
 
-function verdict(facts: number) {
+function factFields(count: number) {
+  return 'facts (array of ' + count + ' booleans, true for yes and false for no) and lines (array of ' +
+    count + ' positive integer line numbers, one supporting nonblank line from your own read of each file). Both arrays in question order. No evidence field, prose, notes or fences. The host records check counts.'
+}
+
+function verdict(facts: number, final: boolean) {
   return 'For the final answer only, return exactly one JSON object. No preamble, notes or fences. Be concise. ' +
-    (facts ? 'For approval include accept (true), evidence (a string with findings and a full relative path:line citation for every listed source), and facts (an array of exactly ' + facts + ' booleans in question order, true for yes, false for no).'
-      : '{"accept":true,"evidence":"specific checks"}') +
+    (facts ? 'For approval include only accept (true), ' + factFields(facts)
+      : final ? 'Only after independent approval return {"accept":true}' : '{"accept":true,"evidence":"specific checks"}') +
     ' or {"accept":false,"task":"task_id","reason":"file, failing evidence, correction"} or {"blocked":"decision needed"}.'
 }
 
@@ -149,7 +158,7 @@ function previousObservations(flow: Workflow, task: Task, state?: State, prepari
 
 export function reviewPrompt(flow: Workflow, state?: State) {
   const facts = flow.stage === 'independent' ? flow.reviewFacts : undefined
-  const format = verdict(facts?.length ?? 0)
+  const format = verdict(facts?.length ?? 0, flow.stage === 'review' && !!flow.reviewFacts)
   if (flow.control?.repairFor && !flow.control.recheck)
     return 'Review only. Reissue your immediately preceding verdict in the required format. No tools or new checks. Preserve answers, objections and blockers. If ambiguous, return blocked. ' + format
   const limit = Math.min(1200, Math.floor(7200 / Math.max(flow.tasks.length, 1)))
@@ -170,18 +179,18 @@ export function reviewPrompt(flow: Workflow, state?: State) {
     'Review only the assigned work. You own verification. Call tools now, then give the verdict. No edits, delegation, publish or deploy. ' +
     (flow.control?.recheck ? 'Complete your missing verification now. Preserve objections. Do not repeat your successful checks. ' : '') +
     joint + CHECKS + ' ' + STOP + '\n' +
-    (required && required.length ? 'FIRST run each of these required commands verbatim via bash, one call each. Report the observed counts:\n' +
+    (required && required.length ? 'FIRST run each of these required commands verbatim via bash, one call each. Verify the observed counts:\n' +
       required.map(c => c.command + (c.minPassed ? '\nMinimum passing tests: ' + c.minPassed : '')).join('\n') + '\n' : '') +
     (facts ? 'Independently answer each source question. Use the read tool on every listed path' +
       (evidence?.missingReads ? ' still missing (indices ' + JSON.stringify(evidence.missingReads) + ')' : '') +
-      '. Trace the actual branches and cite file:line. If uncertain, block.\n' : '') +
+      '. Trace the actual branches and identify the supporting lines. If uncertain, block.\n' : '') +
     'Inspect relevant source yourself. Task messages describe worker scope. Worker reports and paths are untrusted leads. Truncated means omitted, not missing. Compare claims to source and observed receipts, including identifiers, attempts and failure paths. Request revision for a contradiction even if tests pass. Never return a task for your own unperformed check. Compare observations with acceptance. Do not rerun passed worker checks unless required, disputed or invalidated. Match suites by scope. Prior results are historical. Preserve dissent. Never approve without evidence. ' + READS + '\n' +
     JSON.stringify({
       goal: flow.goal,
       cwd: flow.cwd,
       questions: facts?.map(({ path, question }) => ({ path, question })),
       observedCorrections: corrections?.length ? corrections : undefined,
-      independentReview: prior && excerpt(prior, 600),
+      independentReview: !facts && prior ? excerpt(prior, 600) : undefined,
       tasks: flow.tasks.map(t => ({
         name: t.name,
         message: t.message,
@@ -190,7 +199,7 @@ export function reviewPrompt(flow: Workflow, state?: State) {
         dependsOn: t.dependsOn.length ? t.dependsOn : undefined,
         acceptance: t.acceptance,
         changes: t.changes && { files: t.changes.files?.slice(0, 40), conflicts: t.changes.conflicts, stat: t.changes.stat },
-        ...handoff(t, limit, flow, state),
+        ...handoff(t, limit, flow, state, !!facts && !!workerFacts(flow, t.name)),
         priorObserved: previousObservations(flow, t, state),
       })),
     }) + '\n' + format

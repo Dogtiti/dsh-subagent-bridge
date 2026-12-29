@@ -130,6 +130,7 @@ export interface Operation extends OperationInput, Receipt {
   failedChecks?: boolean
   unverifiedChecks?: number
   factReads?: number[]
+  factLines?: FactLines
   toolScope?: ToolScope
   budget?: number
   budgetExceeded?: boolean
@@ -192,7 +193,8 @@ export type Review = {
   correction?: { kind: 'format' | 'evidence'; sameSession: boolean; newOperation: boolean; toolCalls?: number }
 }
 export type ReviewCheck = { command: string; minPassed?: number }
-export type ReviewFact = { path: string; question: string; expected: boolean }
+export type ReviewFact = { path: string; question: string; expected: boolean; task?: string }
+export type FactLines = [number, number][][]
 export type Workflow = {
   reviewChecks?: ReviewCheck[]
   reviewFacts?: ReviewFact[]

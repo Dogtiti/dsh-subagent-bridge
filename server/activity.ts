@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Activity } from '../shared/collaboration.js'
 import type { HostEvent } from './host.js'
-import type { Check } from './types.js'
+import type { Check, FactLines } from './types.js'
 
 // A tool's declared path is an observation, never proof that a file changed.
 // Only emit a lexical project-relative label. Do not open files named by tools.
@@ -36,28 +36,61 @@ function file(args: HostEvent['data']['arguments'], root?: string) {
   if (typeof args === 'string' && args.length > 65536) return
   try {
     const obj = typeof args === 'string' ? JSON.parse(args) : args
-    return projectPath(obj?.file_path ?? obj?.path ?? obj?.filePath, root)
+    const path = projectPath(obj?.file_path ?? obj?.path ?? obj?.filePath, root)
+    if (path) return { path, offset: obj?.offset ?? 1, limit: obj?.limit ?? Number.MAX_SAFE_INTEGER }
   } catch {
     return
   }
+}
+
+type Read = { path: string; offset: number; limit: number }
+
+// Only trust consecutive, explicitly numbered lines in a successful DSH
+// file read. Never infer a range from the requested limit or total file size.
+function lineRanges(text: string, { path, offset, limit }: Read, root?: string) {
+  if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1) return []
+  const rows = text.split(/\r?\n/)
+  const header = /^<path>(.+)<\/path>$/.exec(rows[0])
+  if (!header || projectPath(header[1], root) !== path ||
+      rows[1] !== '<type>file</type>' || rows[2] !== '<content>') return []
+  const ranges: [number, number][] = []
+  for (let i = 3; i < rows.length && i - 3 < limit; i++) {
+    const row = /^([1-9]\d*):(?: (.*))?$/.exec(rows[i])
+    if (!row) break
+    const n = Number(row[1])
+    if (!Number.isSafeInteger(n) || n !== offset + (i - 3)) break
+    if (!row[2]?.trim()) continue
+    const last = ranges.at(-1)
+    if (last && last[1] + 1 === n) last[1] = n
+    else ranges.push([n, n])
+  }
+  return ranges
 }
 
 // Rebuild in tracking's admitted sequence window, independent of SSE cadence.
 // The map (including raw call ids) lives only for the duration of a snapshot.
 export function activityWindow(root?: string, sources?: string[]) {
   const calls = new Map<string, Activity>()
-  const reads = new Map<string, string>()
-  const verified = new Set<string>()
+  const reads = new Map<string, Read>()
+  const verified = new Map<string, [number, number][]>()
   return {
     observe({ type, seq, data }: HostEvent, checks: Map<string, Check>) {
       if (!data || !Number.isSafeInteger(seq)) return
       if (type === 'tool/result') {
         const id = data.message?.toolCallId ?? data.callId
-        const path = id && reads.get(id)
-        if (id && path) {
+        const read = id && reads.get(id)
+        if (id && read) {
+          const { path } = read
           reads.delete(id)
-          if (!data.error && !data.message?.isError && data.message?.content?.some(c => c.text?.trim()))
-            verified.add(path)
+          const text = data.message?.content?.[0]?.text
+          if (!data.error && !data.message?.isError && typeof text === 'string' &&
+              !(data.meta?.exitCode ?? data.exitCode)) {
+            const spans = lineRanges(text, read, root)
+            if (spans.length) {
+              // Bound retained metadata. Eviction can only remove proof.
+              verified.set(path, [...(verified.get(path) ?? []), ...spans].slice(-512))
+            }
+          }
         }
         const row = id && calls.get(id)
         if (!row || row.end != null) return
@@ -79,8 +112,9 @@ export function activityWindow(root?: string, sources?: string[]) {
               : undefined
       if (!kind) return
       if (calls.size >= 32) calls.delete(calls.keys().next().value!)
-      const path = kind === 'test' ? undefined : file(data.arguments, root)
-      if (tool === 'read' && path && sources?.includes(path)) reads.set(data.callId, path)
+      const target = kind === 'test' ? undefined : file(data.arguments, root)
+      const path = target?.path
+      if (tool === 'read' && target && sources?.includes(target.path)) reads.set(data.callId, target)
       calls.set(data.callId, {
         seq,
         kind,
@@ -91,5 +125,6 @@ export function activityWindow(root?: string, sources?: string[]) {
     },
     rows: () => [...calls.values()],
     factReads: () => sources?.flatMap((path, i) => verified.has(path) ? [i + 1] : []),
+    factLines: (): FactLines | undefined => sources?.map(path => verified.get(path) ?? []),
   }
 }

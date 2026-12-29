@@ -125,7 +125,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
       send('tool/call', { turn, step: 1, name: 'read', callId, arguments: JSON.stringify({ file_path: join(home,'src/query.ts') }) })
       send('tool/result', { turn, step: 1, message: {
         id: 'result-' + turn, role: 'tool', toolCallId: callId, source: { kind:'tool', callId },
-        content: [{ type: 'text', text: 'private result' }],
+        content: [{ type: 'text', text: `<path>${join(home, 'src/query.ts')}</path>\n<type>file</type>\n<content>\n1: private result\n</content>` }],
       } }, { surfaceOp: 'append' })
       if (current.model === 'reviewer' || req.content[0].text.includes('node --test local.test.mjs')) {
         const checkId = 'check-' + turn
@@ -143,9 +143,9 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
           ? JSON.stringify(
               ++review === 1
                 ? { accept: false, task: 'verify', reason: 'missing check' }
-                : { accept: true, evidence: 'reviewed again at src/query.ts:1', facts: [true] },
+                : { accept: true, lines: [1], facts: [true] },
             )
-          : 'done'
+          : req.content[0].text.includes('node --test local.test.mjs') ? '{"facts":[true],"lines":[1]}' : 'done'
       send(
         'assistant/message',
         {
@@ -245,11 +245,12 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(activity[0].status, 'returned')
   assert.ok(activity[0].end > activity[0].seq)
   assert.equal(space.delivery.decision.text, 'all tests verified')
-  assert.equal(space.delivery.report.text, 'reviewed again at src/query.ts:1')
+  assert.equal(space.delivery.report.text, '- Does this module handle queries? → true · `src/query.ts:1`')
   assert.equal(space.events.filter(e => e.kind === 'revise').length, 1)
   assert.doesNotMatch(JSON.stringify(space), /private result|file_path/)
   assert.doesNotMatch(JSON.stringify(done), /activities|private result|file_path|"expected"/)
-  assert.doesNotMatch(JSON.stringify(done.tasks), /src\/query/)
+  assert.doesNotMatch(JSON.stringify(done.tasks), /factLines|factReads/)
+  assert.ok(!JSON.stringify(done.tasks).includes(home))
   assert.equal(
     (await call('dsh_usage', {})).groups.reduce((n, g) => n + g.totalTokens, 0),
     20,

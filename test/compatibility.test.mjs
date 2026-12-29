@@ -61,6 +61,7 @@ test('the public bridge tool inputs and supported MCP revisions remain compatibl
   assert.equal(props('dsh_orchestrate').reviewChecks.items.additionalProperties, false)
   const plan = props('dsh_orchestrate')
   assert.deepEqual(plan.reviewFacts.items.required, ['path', 'question', 'expected'])
+  assert.equal(plan.reviewFacts.items.properties.task.type, 'string')
   assert.equal(plan.reviewFacts.items.properties.expected.type, 'boolean')
   assert.deepEqual(plan.tasks.items.properties.requiredChecks.items, plan.reviewChecks.items)
   assert.deepEqual(props('dsh_workflow').additionalChecks.items, plan.reviewChecks.items)

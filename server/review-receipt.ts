@@ -1,9 +1,10 @@
 import { requireReviewEvidence } from './review-checks.js'
+import { factProof, receiptObject } from './fact-proof.js'
 import { BridgeError } from './diagnostics.js'
 import type { Host } from './host.js'
 import type { Job, ReviewFact, State, Workflow } from './types.js'
 
-type Verdict = { accept: true; evidence: string } | { accept: false; task: string; reason: string }
+type Verdict = { accept: true; evidence: string; lines?: number[] } | { accept: false; task: string; reason: string }
 
 function invalid(): never {
   throw new BridgeError('reviewFormat')
@@ -28,34 +29,16 @@ function payload(text: string) {
 
 export function reviewReceipt(text: string, facts?: ReviewFact[]): Verdict {
   const json = payload(text)
-  let value
-  try {
-    value = JSON.parse(json)
-  } catch {
-    invalid()
-  }
-  // The contract has no nested objects. Count keys before JSON.parse's last-key-wins
-  // behavior can silently turn conflicting (even escaped) keys into approval.
+  const value = receiptObject(json, 'reviewFormat')
   const keys = Object.keys(value)
-  const fields = json.match(/"(?:[^"\\]|\\.)*"|:/g)?.filter(token => token === ':')
-  if (fields?.length !== keys.length) invalid()
-  const nonempty = (s: unknown) => typeof s === 'string' && s.trim().length > 0
+  const nonempty = (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
   if (keys.length === 1 && nonempty(value.blocked)) throw new Error(value.blocked)
   if (value.accept === true) {
     if (facts) {
-      // A conflicting finding is a substantive disagreement. Never offer
-      // format repair to turn it into a pass, even if another field is missing.
-      const answers = value.facts
-      if (Array.isArray(answers) && facts.some((f, i) =>
-        typeof answers[i] === 'boolean' && answers[i] !== f.expected)) throw new BridgeError('reviewFact')
-      if (keys.length !== 3 || !Array.isArray(answers) || answers.length !== facts.length ||
-          !answers.every(a => typeof a === 'boolean') || !nonempty(value.evidence)) invalid()
-      for (const { path } of facts) {
-        const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        if (!new RegExp('(?:^|[^\\w./-])' + escaped + '[:#]L?[1-9]\\d*').test(value.evidence)) invalid()
-      }
-    } else if (keys.length !== 2) invalid()
-    if (!nonempty(value.evidence)) invalid()
+      if (text.trim() !== json) throw new BridgeError('reviewFact')
+      return { accept: true, ...factProof(value, facts, true) }
+    }
+    if (keys.length !== 2 || !nonempty(value.evidence)) invalid()
     return { accept: true, evidence: value.evidence }
   }
   if (value.accept === false && keys.length === 3 && nonempty(value.task) && nonempty(value.reason))
@@ -66,6 +49,15 @@ export function reviewReceipt(text: string, facts?: ReviewFact[]): Verdict {
 export function readReview(flow: Workflow, job: Job, state: State) {
   if (job.limited || !job.text) invalid()
   const facts = flow.stage === 'independent' ? flow.reviewFacts : undefined
+  // A model planner can request changes but cannot rewrite verified facts
+  // or approve over an independent objection.
+  const final = flow.stage === 'review' && flow.reviewFacts
+  if (final && /^\s*\{\s*"accept"\s*:\s*true\s*\}\s*$/.test(job.text)) {
+    const prior = flow.reviews?.findLast(r => r.role === 'independent' && r.revision === flow.revisions)
+    if (prior?.verdict !== 'accept') throw new BridgeError('reviewFact')
+    requireReviewEvidence(flow, state)
+    return { accept: true as const, evidence: prior.feedback }
+  }
   // Never let a missing read hide a substantive conflict. If the
   // format is malformed AND evidence is missing, allow tools for verification.
   let verdict: Verdict
@@ -75,7 +67,10 @@ export function readReview(flow: Workflow, job: Job, state: State) {
     if (e instanceof BridgeError && e.diagnostic.code === 'reviewFormat') requireReviewEvidence(flow, state)
     throw e
   }
-  requireReviewEvidence(flow, state)
+  requireReviewEvidence(flow, state, verdict.accept ? verdict.lines : undefined)
+  if (final && verdict.accept) throw new BridgeError('reviewFact')
+  if (facts && verdict.accept && (!job.operationId || state.operations.get(job.operationId)?.text !== job.text))
+    throw new BridgeError('reviewFact')
   if (!verdict.accept && !flow.tasks.some(t => t.name === verdict.task)) invalid()
   return verdict
 }
