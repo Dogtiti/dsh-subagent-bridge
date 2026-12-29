@@ -1,4 +1,4 @@
-import { BridgeError } from './diagnostics.js'
+import { BridgeError, hostCall } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings, Target, Operation, Changes, TreeAction } from './types.js'
 import type { Host } from './host.js'
@@ -47,7 +47,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
     if (!op.cancelRequested) {
       op.cancelRequested = true
       try {
-        const receipt = await controller.cancel({ sessionId: op.sessionId })
+        const receipt = await hostCall(() => controller.cancel!({ sessionId: op.sessionId }))
         if (!receipt?.accepted) throw new BridgeError('cancelRefused')
       } catch (error) {
         delete op.cancelRequested

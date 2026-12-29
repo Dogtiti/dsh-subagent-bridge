@@ -41,7 +41,7 @@ export type Session = { id: string; seq: number; snapshotEvents(): HostEvent[] }
 type SessionItem = { sessionId: string; title?: string; cwd?: string; running: boolean; blank?: boolean; updatedAt?: number }
 // 0.4 moved the directory from the workspace to its default environment.
 export type Workspace = { id: string; title: string; path?: string; defaultEnvironmentId?: string; attachSession?(id: string): Promise<void> }
-type LocalTools = { restrict(options: { allow: string[] }): () => void; getAll(agent: Agent): { name: string }[] }
+type LocalTools = { restrict(options: { allow?: string[]; deny?: string[] }): () => void; getAll(agent: Agent): { name: string }[] }
 export type QuestionRequest = { agent?: Agent; questions: (Question & { intent?: unknown })[]; signal?: AbortSignal }
 export type Agent = {
   id: string

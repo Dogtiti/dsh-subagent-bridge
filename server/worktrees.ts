@@ -1,3 +1,4 @@
+import { hostCall } from './diagnostics.js'
 import type { Settings, Worktree, Changes, TreeAction } from './types.js'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -8,11 +9,11 @@ import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
 async function git(cwd: string, args: string[], env = {}) {
-  const { stdout } = await exec('git', ['--literal-pathspecs', '-C', cwd, ...args], {
+  const { stdout } = await hostCall(() => exec('git', ['--literal-pathspecs', '-C', cwd, ...args], {
     env: { ...process.env, ...env },
     maxBuffer: 16 * 1024 * 1024,
     timeout: 30000,
-  })
+  }), 'hostGit')
   return stdout
 }
 
@@ -74,9 +75,9 @@ export async function inspectTree(tree: Worktree, { action = 'summary', files, c
     try {
       await git(repo, ['apply', '--check', file])
       result.conflicts = false
-    } catch (error) {
+    } catch {
       result.conflicts = true
-      result.issue = String((error as { stderr?: string }).stderr ?? (error instanceof Error ? error.message : error)).slice(0, 1000)
+      result.issue = 'Patch does not apply cleanly. Inspect the worktree locally.'
     }
     if (action === 'diff') return { ...result, diff: patch.slice(0, 40000), truncated: patch.length > 40000 }
     if (action === 'apply') {

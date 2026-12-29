@@ -89,7 +89,7 @@ test('parallel spawns reserve capacity and names before session creation', async
 test('spawn releases reservations when creation fails or dispatch is refused', async (t) => {
   const h = await host(t, { maxWorkers: 1 })
   h.setCreateFails(true)
-  await assert.rejects(h.api.spawn({ taskName: 'one', message: 'a', forkTurns: 'none' }), /create refused/)
+  await assert.rejects(h.api.spawn({ taskName: 'one', message: 'a', forkTurns: 'none' }), /Host session request failed/)
   assert.equal(h.state.workers.size, 0)
   h.setCreateFails(false)
   h.setPromptMode('reject')

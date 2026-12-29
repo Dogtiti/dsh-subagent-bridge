@@ -395,3 +395,38 @@ test('Cordis requires explicit desktop authentication without blocking legacy ro
   for (const action of ['status', 'install', 'remove']) assert.equal((await post(action)).status, 200)
   assert.deepEqual(calls, ['status', 'install', 'remove'])
 })
+
+if (version === '0.4.0-rc.1') test('the Codex bundle tool is hidden only for the delegated DSH scope', async t => {
+  const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
+  const { createScope } = await load('scope')
+  const { ToolsService } = await load('tools')
+  const { scopeTools, releaseTools } = await plugin('context.js')
+  const root = new Context()
+  root.provide('systemPrompt', { tools() {} })
+  const tools = new ToolsService(root)
+  let entries
+  t.after(tools.setRoot({
+    include(source) { entries = source; return () => { entries = undefined } },
+    getAll: viewer => entries.getAll(viewer),
+    get: (name, viewer) => entries.get(name, viewer),
+  }))
+  // Reproduce the official bundle registration without launching Codex or using credentials.
+  for (const name of ['read', 'bash', 'subagent_codex']) tools.register({
+    name, description: 'test', parameters: { type: 'object', properties: {} },
+    output: { schema: { type: 'string' }, render: () => '' }, execute: async () => '',
+  })
+  const worker = { id: 'delegated' }, other = { id: 'ordinary' }
+  const scope = createScope(root, worker)
+  t.after(() => scope.dispose())
+  worker.ctx = scope.ctx
+  const ctx = { get: n => n === 'agents' ? new Map([[worker.id, worker]]) : undefined }
+  const op = { operationId: 'op', sessionId: worker.id, type: 'research' }
+  const state = {}
+  const visible = agent => tools.getAll(agent).some(tool => tool.name === 'subagent_codex')
+  assert.equal(visible(worker), true)
+  scopeTools(ctx, state, op)
+  assert.equal(visible(worker), false)
+  assert.equal(visible(other), true)
+  releaseTools(state, op)
+  assert.equal(visible(worker), true)
+})

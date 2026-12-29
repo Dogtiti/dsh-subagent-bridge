@@ -1556,3 +1556,47 @@ test('orchestration creates a project only on explicit opt-in', async t => {
   assert.equal((await run(true)).status, 'awaiting_review')
   assert.deepEqual(created, [h.dir])
 })
+
+test('workflow warns about lost durability and does not echo host secrets', async t => {
+  const h = await fixture(t)
+  h.settings.workersFile = h.dir
+  h.state.onPersistenceError = () => {}
+  const args = { cwd: h.dir, goal: 'audit', tasks: [job('one')], timeoutMs: 5000 }
+  const run = await h.api.orchestrate(args)
+  assert.match(run.persistenceWarning, /registry persistence failed/)
+  assert.equal(run.persistenceWarning.includes(h.dir), false)
+  assert.equal((await h.api.workflow({ workflowId: run.workflowId })).persistenceWarning, run.persistenceWarning)
+  h.settings.workersFile = join(h.dir, 'restored.json')
+  h.service.create = () => { throw new Error('Bearer secret-from-host') }
+  const fail = await h.api.orchestrate(args)
+  assert.equal(fail.tasks[0].errorCode, 'hostSession')
+  assert.equal(fail.persistenceWarning, undefined)
+  const { result } = await handleJsonRpc({ id: 7, method: 'tools/call', params: { name: 'dsh_task', arguments: { prompt: 'x' } } }, h.api)
+  assert.equal(result._meta.diagnostic.code, 'hostSession')
+  assert.doesNotMatch(JSON.stringify([result, fail, await readFile(h.settings.workersFile, 'utf8')]), /secret-from-host/)
+})
+
+test('Codex provider is scoped out for direct and noncompact turns without masking unrelated tools', async t => {
+  const h = await fixture(t)
+  const create = h.service.create
+  const active = new Set()
+  h.service.create = async req => {
+    const result = await create(req)
+    const agent = h.ctx.get('agents').get(result.sessionId)
+    agent.ctx = { tools: {
+      getAll: () => ['read', 'bash', 'subagent_codex', 'remote_search'].map(name => ({ name })),
+      restrict: ({ deny }) => {
+        assert.deepEqual(deny, ['subagent_codex'])
+        active.add(agent.id)
+        return () => active.delete(agent.id)
+      },
+    } }
+    return result
+  }
+  const seen = []
+  h.service.reply = req => { seen.push(active.has(req.sessionId)); return 'ok' }
+  await h.api.task({ prompt: 'once' })
+  await h.api.orchestrate({ cwd: h.dir, goal: 'audit', tasks: [job('audit')], compactTools: false, timeoutMs: 5000 })
+  assert.deepEqual(seen, [true, true])
+  assert.equal(active.size, 0)
+})

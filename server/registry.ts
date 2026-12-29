@@ -1,4 +1,4 @@
-import { errorMessage } from './utils.js'
+import { descriptions } from '../shared/diagnostics.js'
 import type { State, Settings, Worker, Operation, Outcome, Workflow } from './types.js'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -86,13 +86,13 @@ export function saveWorkers(settings: Settings, state: State) {
       await writeFile(temporary, payload, { mode: 0o600 })
       await rename(temporary, settings.workersFile)
       state.persistenceError = undefined
-    } catch (error) {
+    } catch {
       /* Persistence is best effort: a failed write must not break a dispatch, but a silent
        * one loses the registry on the next boot, so say it out loud. */
-      state.persistenceError = `worker registry persistence failed: ${errorMessage(error)}`
+      state.persistenceError = descriptions.registryWrite
       try {
         if (state.onPersistenceError !== undefined) state.onPersistenceError(state.persistenceError)
-        else console.warn(`subagent-bridge: could not save ${settings.workersFile}: ${errorMessage(error)}`)
+        else console.warn(state.persistenceError)
       } catch { /* Logging must not break a dispatch. */ }
       await rm(temporary, { force: true }).catch(() => {})
     }
@@ -131,7 +131,7 @@ export async function loadWorkers(settings: Settings, state: State) {
     parsed = JSON.parse(await readFile(settings.workersFile, 'utf8'))
     if (parsed?.version !== 1 || !Array.isArray(parsed.workers)) throw new Error('Unsupported worker registry format')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') state.registryError = 'Cannot restore worker registry: ' + errorMessage(error)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') state.registryError = 'Cannot restore worker registry: check file access and format'
     return
   }
   state.owned ??= new Set()

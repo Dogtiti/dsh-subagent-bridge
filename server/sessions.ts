@@ -2,7 +2,7 @@ import type { State, Settings, Model } from './types.js'
 import type { Host, HostEvent, Session, Services, Workspace } from './host.js'
 import { mkdir, realpath } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { errorMessage } from './utils.js'
+import { BridgeError, hostCall } from './diagnostics.js'
 
 // DSH records built-in reminders and plugin context as user messages.
 const contextKinds = new Set(['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context'])
@@ -156,8 +156,8 @@ export async function enableTeamMode(ctx: Host, sessionId: string) {
   }
   try {
     await team.setEnabled(agent, true)
-  } catch (error) {
-    throw new Error(`cannot enable Team mode for ${String(sessionId)}: ${errorMessage(error)}`)
+  } catch {
+    throw new BridgeError('hostTeam')
   }
 }
 
@@ -166,11 +166,11 @@ export async function prepareModel(ctx: Host, spec: string, reasoningEffort?: st
   const { provider, model } = parseModelSpec(ctx, spec)
   const selected = { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
   const llm = ctx.get('llm')
-  const known = llm?.isModelInCatalog
+  const known = await hostCall(async () => llm?.isModelInCatalog
     ? await llm.isModelInCatalog(provider, model)
-    : !llm?.listModels || (await llm.listModels(provider)).some(entry => entry.id === model)
+    : !llm?.listModels || (await llm.listModels(provider)).some(entry => entry.id === model), 'hostModel')
   if (!known) throw new Error('Model unavailable: ' + provider + '/' + model)
-  const resolved = await llm?.resolveCallConfig?.(selected)
+  const resolved = await hostCall(() => llm?.resolveCallConfig?.(selected), 'hostModel')
   const effective = resolved ? {
     provider: resolved.provider, model: resolved.model,
     ...(resolved.reasoningEffort && { reasoningEffort: resolved.reasoningEffort }),
@@ -202,7 +202,6 @@ export async function archiveUnused(ctx: Host, sessionId?: string) {
 export async function applyModelSpec(ctx: Host, sessionId: string, spec: string, reasoningEffort?: string, prepared?: { selected: Model; effective: Model }) {
   if (typeof spec !== 'string' || spec.trim() === '') return undefined
   const { selected, effective } = prepared ?? await prepareModel(ctx, spec, reasoningEffort)
-  const { provider, model } = selected
   try {
     const service = ctx.get('sessionController')
     const agent = ctx.get('agents')?.get?.(sessionId) ?? (await service?.resolveAgent?.(sessionId))?.agent
@@ -232,8 +231,8 @@ export async function applyModelSpec(ctx: Host, sessionId: string, spec: string,
     if (ctx.get('agentDefaultModel')?.saveSelection) throw new Error('No session-local model selector for this worker')
     // Older controllers without default persistence only change this session.
     return (await service.selectModel({ sessionId, ...selected }))?.selected ?? selected
-  } catch (error) {
-    throw new Error(`cannot switch ${String(sessionId)} to ${provider}/${model}: ${errorMessage(error)}`)
+  } catch {
+    throw new BridgeError('hostModel')
   }
 }
 
