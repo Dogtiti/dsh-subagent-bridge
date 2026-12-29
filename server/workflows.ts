@@ -1,3 +1,4 @@
+import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
 import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
@@ -10,6 +11,7 @@ import type { WorkerApi } from './api.js'
 
 type WaitOptions = { timeoutMs?: number; signal?: AbortSignal; waitFor?: string }
 type Submission = WaitOptions & {
+  request_id?: string
   manualGrant?: string
   goal?: string
   tasks?: TaskSpec[]
@@ -26,6 +28,12 @@ type Submission = WaitOptions & {
   autoClose?: boolean
 }
 type WorkflowRequest = WaitOptions & {
+  cwd?: string
+  request_id?: string
+  attention?: boolean
+  createdAfter?: number
+  compact?: boolean
+  since?: string
   manualGrant?: string
   action?: string
   workflowId?: string
@@ -277,6 +285,8 @@ function summary(flow: Workflow, state: State) {
 
 export function workflows(api: WorkerApi, state: State, settings: Settings, ctx: Host) {
   const runners = new Map<string, Promise<void>>()
+  const requests = workflowRequests(state)
+  const deltas = workflowDeltas(state)
   const persist = () => saveWorkers(settings, state)
   const leased = (flow: Workflow, job: Job) =>
     [...state.workflows.values()].some((other) =>
@@ -769,20 +779,21 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     return waiting
   }
 
-  async function wait(flow: Workflow | undefined, { timeoutMs = 0, waitFor = 'all', signal }: WaitOptions) {
+  async function wait(flow: Workflow | undefined, { timeoutMs = 0, waitFor = 'all', signal, since, compact }: WorkflowRequest) {
     if (!flow) throw new BridgeError('unknownWorkflow')
     const until = Date.now() + Math.min(240000, timeoutMs)
     while (!refreshQuestions(flow) && !signal?.aborted && flow.status === 'running' && Date.now() < until) {
-      if (waitFor === 'any' && flow.tasks.some((t) => final.has(t.status) || t.status === 'blocked')) break
-      if (waitFor === 'first_success' && flow.tasks.some((t) => t.status === 'completed')) break
+      if (since && deltas.version(summary(flow, state)) !== since) break
+      if (!since && waitFor === 'any' && flow.tasks.some((t) => final.has(t.status) || t.status === 'blocked')) break
+      if (!since && waitFor === 'first_success' && flow.tasks.some((t) => t.status === 'completed')) break
       await sleep(100)
     }
-    return summary(flow, state)
+    const row = summary(flow, state)
+    return compact || since ? deltas.reply(row, since) : row
   }
 
   async function submit(args: Submission, orchestrated: boolean, source?: Workflow, studio = false) {
     const { tasks, goal } = args
-    checkBudget(state, settings, args.budget)
     const cwd = args.cwd && isAbsolute(args.cwd) ? resolve(args.cwd) : args.cwd
     const profile = preferences(state, settings, cwd)
     const planner = args.planner ?? profile.planner
@@ -799,22 +810,26 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     }
     // A confirmed rerun from the owner panel is an explicit user action.
     // MCP arguments cannot select this path, even with confirm:true.
+    if (args.request_id !== undefined && !isAbsolute(cwd ?? '')) throw new BridgeError('projectPath')
+    const client = args.request_id === undefined ? undefined : workflowRequest(args, cwd!, orchestrated, args.request_id)
     const confirmed = source && studio
     if (!confirmed && profile.mode === 'manual' && !(await manualGrantValid(settings, cwd ?? '', args.manualGrant)))
       throw new BridgeError('manualGrant')
-    let admitted: { flow: Workflow; existing: boolean }
+    let admitted: { flow: Workflow; replayed: boolean }
     try {
-      admitted = await admit()
+      admitted = client ? await requests.submit(cwd!, client, admit) : { flow: await admit(), replayed: false }
     } catch (error) {
       if (profile.mode !== 'manual' || confirmed) throw error
       throw new Error(errorMessage(error) + ' No workflow started. This one-time grant was consumed. Request DSH again.')
     }
 
-    if (!admitted.existing) start(admitted.flow)
-    return wait(admitted.flow, { timeoutMs: orchestrated ? 0 : 240000, ...args })
+    const reply = await wait(admitted.flow, { timeoutMs: args.timeoutMs ?? (orchestrated ? 0 : 240000), signal: args.signal, waitFor: args.waitFor })
+    return client ? { ...reply, requestId: client.key, replayed: admitted.replayed } : reply
 
     async function admit() {
+      checkBudget(state, settings, args.budget)
       const flow: Workflow = {
+        client,
         id: randomUUID(),
         createdAt: Date.now(),
         cwd,
@@ -852,7 +867,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         if (source.rerunId) {
           const existing = state.workflows.get(source.rerunId)
           if (!existing) throw new BridgeError('unknownWorkflow')
-          return { flow: existing, existing: true }
+          return existing
         }
         if (state.workflows.get(source.id) !== source || !canRerun(source, state))
           throw new BridgeError('workersStopping')
@@ -861,7 +876,12 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       state.workflows.set(flow.id, flow)
       await persist()
-      return { flow, existing: false }
+      if (client && (state.persistenceError || state.disposed || !settings.workersFile)) {
+        state.workflows.delete(flow.id)
+        throw new BridgeError('registryWrite')
+      }
+      start(flow)
+      return flow
     }
   }
 
@@ -892,10 +912,24 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     batch: (args: Submission) => submit(args, false),
     orchestrate: (args: Submission) => submit(args, true),
     async workflow(args: WorkflowRequest, studio = false) {
+      if (args.cwd !== undefined && !isAbsolute(args.cwd)) throw new BridgeError('projectPath')
+      const cwd = args.cwd === undefined ? undefined : resolve(args.cwd)
+      if (args.since !== undefined && (typeof args.since !== 'string' || !args.since)) throw new Error('Invalid revision')
+      if ((args.compact || args.since) && (studio || (args.action && args.action !== 'status')))
+        throw new Error('Compact reads require MCP status')
+      if (args.request_id !== undefined && (args.workflowId || !cwd)) throw new Error('Supply cwd and request_id only')
       if (!args.workflowId && args.action && args.action !== 'status') throw new Error('workflowId required')
       await reconcileAll()
-      if (!args.workflowId)
-        return [...state.workflows.values()].reverse().map((f) => ({
+      if (args.request_id !== undefined) return wait(await requests.read(cwd!, args.request_id), args)
+      if (!args.workflowId) {
+        if (args.since || args.compact) throw new Error('Supply a workflowId or cwd and request_id')
+        if (args.createdAfter !== undefined && !Number.isSafeInteger(args.createdAfter)) throw new Error('Invalid createdAfter')
+        return [...state.workflows.values()].reverse()
+          .filter(f => (!cwd || f.cwd === cwd) && (args.createdAfter === undefined || f.createdAt >= args.createdAfter))
+          .map(f => { refreshQuestions(f); return f })
+          .filter(f => !args.attention || needsAttention(f)).map((f) => ({
+          cwd: f.cwd,
+          needsAttention: needsAttention(f),
           workflowId: f.id,
           rerunOf: f.rerunOf,
           rerunId: f.rerunId,
@@ -908,8 +942,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
           budgetExceeded: f.budgetExceeded,
           createdAt: f.createdAt,
         }))
+      }
       const flow = state.workflows.get(args.workflowId)
-      if (!flow) throw new BridgeError('unknownWorkflow')
+      if (!flow || (cwd && cwd !== flow.cwd)) throw new BridgeError('unknownWorkflow')
       const action = args.action ?? 'status'
       if (action !== 'status' && flow.status !== 'running') await runners.get(flow.id)
       if (action === 'cancel' && flow.status === 'cancelled') return summary(flow, state)

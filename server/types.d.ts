@@ -183,6 +183,7 @@ export type Review = {
   revision: number
 }
 export type Workflow = {
+  client?: { key: string; fingerprint: string }
   id: string
   createdAt: number
   goal: string
@@ -229,6 +230,8 @@ export interface Waiter {
 
 // Per-plugin state. Event listeners and live handles are never persisted.
 export interface State {
+  replayHits?: number
+  compactReads?: { count: number; fullBytes: number; sentBytes: number }
   dispatched: Set<string>
   owned: Set<string>
   baseline: Map<string, number>

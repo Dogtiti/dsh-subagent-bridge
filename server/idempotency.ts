@@ -17,7 +17,11 @@ export type ClientRequest = {
 }
 export type RequestOptions = { request_id?: string; retry?: boolean }
 
-function validateRequestId(value: unknown) {
+export function replayHit(state: State) {
+  state.replayHits = (state.replayHits ?? 0) + 1
+}
+
+export function validateRequestId(value: unknown) {
   if (typeof value !== 'string' || !value.trim() || value.length > 200 || /[\u0000-\u001f\u007f]/.test(value))
     throw new Error('request_id must be a non-empty string of at most 200 characters without control characters')
   return value
@@ -68,7 +72,11 @@ export function keyedRequests(ctx: Host, state: State, settings: Settings) {
     if (!active && !prior && retry) throw new Error('Unknown request_id. Inspect the original session before starting new work.')
     const saved = active ?? prior?.client
     if (saved && saved.fingerprint !== fingerprint) throw new Error('request_id conflict: different dispatch arguments')
-    if (active) return { ...structuredClone(await active.promise), replayed: true }
+    if (active) {
+      const result = await active.promise
+      replayHit(state)
+      return { ...structuredClone(result), replayed: true }
+    }
 
     const attempt = async () => {
       let reuse: Operation | undefined
@@ -82,6 +90,7 @@ export function keyedRequests(ctx: Host, state: State, settings: Settings) {
               live(prior)?.seq !== prior.endCursor) throw new Error('Cannot verify original worker or session continued outside the Bridge')
           reuse = prior
         } else if (!retry || !prior.client?.refused) {
+          replayHit(state)
           const rejected = prior.client?.refused === true
           return {
             ...operationReport(prior), requestId: key, sessionId: prior.sessionId, accepted: !rejected,

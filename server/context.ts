@@ -20,9 +20,12 @@ export function scopeTools(ctx: Host, state: State, op: Operation) {
     // Prevent a direct bounce back to Codex independently of tool compaction.
     // DSH's reserved run_code entry may not be named in an allow filter.
     const deny = names.filter(name => name === 'subagent_codex')
-    const compact = flow?.compactTools && ['coding', 'review'].includes(op.type) &&
+    const role = flow?.control?.worker && flow.control.worker === op.taskName ? 'planning' : op.type
+    const writable = ['coding', 'ui', 'documentation', 'complex', 'testing'].includes(role)
+    const compact = flow?.compactTools && (writable || ['review', 'planning', 'research', 'summary'].includes(role)) &&
       names.includes('read') && names.some(n => n === 'bash' || n === 'pwsh')
-    const allow = compact ? names.filter(n => local.has(n) || (op.type === 'coding' && edits.has(n))) : undefined
+    const allow = compact ? names.filter(n => local.has(n) || (writable && edits.has(n)) ||
+      (role === 'research' && ['web_search', 'web_fetch'].includes(n))) : undefined
     if (!deny.length && (!allow || names.length === allow.length)) return
     const off = tools.restrict(allow ? { allow } : { deny })
     state.scopedTools ??= new Map()

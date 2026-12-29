@@ -1492,7 +1492,7 @@ test('compact tools are scoped per turn, released on completion and optional', a
     const result = await create(req)
     const agent = h.ctx.get('agents').get(result.sessionId)
     agent.ctx = { tools: {
-      getAll: () => ['bash', 'read', 'write', 'remote_search', 'run_code', 'other'].map(name => ({ name })),
+      getAll: () => ['bash', 'read', 'write', 'remote_search', 'web_search', 'run_code', 'other'].map(name => ({ name })),
       restrict: ({ allow }) => { scopes.push(allow); return () => { released++ } },
     } }
     return result
@@ -1508,6 +1508,8 @@ test('compact tools are scoped per turn, released on completion and optional', a
   assert.equal(released, 4)
   await h.api.orchestrate({ ...args, compactTools: false })
   assert.equal(scopes.length, 4)
+  await h.api.orchestrate({ ...args, tasks: [{ ...job('lookup'), type: 'research', files: [] }] })
+  assert.deepEqual(scopes.at(-1), ['bash', 'read', 'web_search'])
   assert.equal(h.state.scopedTools.size, 0)
 })
 
@@ -1599,4 +1601,89 @@ test('Codex provider is scoped out for direct and noncompact turns without maski
   await h.api.orchestrate({ cwd: h.dir, goal: 'audit', tasks: [job('audit')], compactTools: false, timeoutMs: 5000 })
   assert.deepEqual(seen, [true, true])
   assert.equal(active.size, 0)
+})
+
+test('keyed workflow submissions join across waits, survive restart and reject conflicting inputs', async t => {
+  const h = await fixture(t)
+  const key = { cwd: h.dir, request_id: 'release-test' }
+  const args = { ...key, goal: 'verify', tasks: [job('first')], timeoutMs: 5000 }
+  const [first, second] = await Promise.all([h.api.orchestrate(args), h.api.orchestrate({
+    ...args, tasks: [Object.fromEntries(Object.entries(job('first')).reverse())], timeoutMs: 0,
+  })])
+  assert.equal(first.workflowId, second.workflowId)
+  assert.equal(second.replayed, true)
+  assert.equal(first.status, 'awaiting_review')
+  assert.equal(h.state.replayHits, 1)
+  assert.equal(h.requests.length, 1)
+  await assert.rejects(h.api.orchestrate({ ...args, goal: 'different' }), /conflict/)
+  await assert.rejects(h.api.batch(args), /conflict/)
+  await assert.rejects(h.api.workflow({ ...key, action: 'cancel' }), /workflowId required/)
+  await assert.rejects(h.api.workflow({ ...key, cwd: join(h.dir, 'other') }), /workflow/i)
+  const fresh = await h.cold()
+  assert.equal((await fresh.workflow(key)).workflowId, first.workflowId)
+  assert.equal((await fresh.orchestrate(args)).workflowId, first.workflowId)
+  assert.deepEqual((await fresh.workflow({ cwd: h.dir, attention: true })).map(r => r.workflowId), [first.workflowId])
+  assert.deepEqual(await fresh.workflow({ createdAfter: Date.now() + 1000 }), [])
+  const batch = { ...args, cwd: join(h.dir, 'other') }
+  const run = await h.api.batch(batch)
+  assert.notEqual(run.workflowId, first.workflowId)
+  assert.equal((await h.api.batch(batch)).replayed, true)
+  assert.equal(h.requests.length, 2)
+})
+
+test('keyed workflows fail closed on missing durable admission and never leak grants', async t => {
+  const h = await fixture(t)
+  const args = { cwd: h.dir, tasks: [job('x')], request_id: 'durable' }
+  await assert.rejects(h.api.batch({ ...args, cwd: undefined }), /absolute/)
+  await assert.rejects(h.api.batch({ ...args, request_id: ' ' }), /request_id/)
+  const file = h.settings.workersFile
+  h.settings.workersFile = h.dir
+  h.state.onPersistenceError = () => {}
+  await assert.rejects(h.api.batch(args), /registry persistence failed/)
+  assert.equal(h.state.workflows.size, 0)
+  assert.equal(h.requests.length, 0)
+  h.settings.workersFile = file
+  const run = await h.api.batch({ ...args, manualGrant: 'private-grant', timeoutMs: 5000 })
+  assert.doesNotMatch(await readFile(file, 'utf8'), /private-grant/)
+  await h.api.configure({ profile: { mode: 'manual', executor: 'p/a', planner: 'caller' } })
+  await assert.rejects(h.api.batch(args), /explicit DSH/)
+  assert.equal((await h.api.workflow({ cwd: h.dir, request_id: args.request_id })).workflowId, run.workflowId)
+})
+
+test('incremental reads wake on questions and only send changed tasks, with a cold reset', async t => {
+  const h = await fixture(t)
+  h.service.hold = true
+  const { workflowId } = await h.api.batch({ tasks: [job('a'), job('b', ['a'])], timeoutMs: 0 })
+  const get = h.ctx.get
+  h.ctx.get = name => name === 'userQuestions' ? { continued: () => [{ callId: 'question' }] } : get(name)
+  const read = { workflowId, compact: true }
+  for (let i = 0; i < 100 && !h.requests.length; i++) await delay(10)
+  await delay(25)
+  const initial = await h.api.workflow(read)
+  assert.equal(initial.tasks.length, 2)
+  assert.equal(initial.reset, true)
+  const same = await h.api.workflow({ workflowId, since: initial.revision, timeoutMs: 150 })
+  assert.equal(same.changed, false)
+  assert.equal(same.tasks, undefined)
+  const wait = h.api.workflow({ workflowId, since: initial.revision, timeoutMs: 3000 })
+  await delay(30)
+  h.emit(h.sessions.get(h.requests[0].sessionId), 'tool/call', {
+    name: 'ask_user_question', callId: 'question',
+    arguments: JSON.stringify({ questions: [{ id: 'scope', question: 'Choose' }] }),
+  })
+  const delta = await wait
+  assert.equal(delta.changed, true)
+  assert.deepEqual(delta.tasks.map(t => t.name), ['a'])
+  assert.equal(delta.tasks[0].pendingQuestion.callId, 'question')
+  assert.match(delta.next, /current conversation/)
+  assert.equal((await h.api.workflow({ attention: true }))[0].workflowId, workflowId)
+  await h.api.workflow({ workflowId, action: 'cancel' })
+  const done = await h.api.workflow({ workflowId, since: delta.revision })
+  assert.equal(done.status, 'cancelled')
+  assert.ok(!done.tasks.some(t => t.pendingQuestion))
+  const cold = await (await h.cold()).workflow({ workflowId, since: done.revision })
+  assert.equal(cold.reset, true)
+  assert.equal(cold.tasks.length, 2)
+  assert.equal(h.state.compactReads.count, 4)
+  assert.ok(h.state.compactReads.fullBytes > h.state.compactReads.sentBytes)
 })
