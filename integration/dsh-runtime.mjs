@@ -83,6 +83,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
     used = []
   let defaultWrites = 0,
     review = 0
+  const beforeDelivery = []
   const sessionController = {
     agents: legacySelection ? { selectForNextRequest: (target, choice) => target.select(choice) } : {},
     selectModel: () => {
@@ -102,6 +103,10 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
       const send = (type, data, ...args) => onSessionEvent(ctx, state, settings, s, s.append(type, data, ...args))
       const turn = 1 + s.snapshotEvents().filter((e) => e.type === 'turn/start').length
       send('turn/start', { turn })
+      const context = beforeDelivery.shift()
+      if (context) {
+        send('user/message', { role: 'user', source: context, content: [{ type: 'text', text: 'memory' }] }, { surfaceOp: 'append' })
+      }
       send(
         'user/message',
         { role: 'user', source: { kind: 'user', rpcId: req.requestId }, content: req.content },
@@ -261,8 +266,25 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const spawn = task_name => call('dsh_spawn', {
     task_name, request_id: 'request-' + task_name, message: 'start', model: 'test/reserve', fork_turns: 'none', cwd: home,
   })
+  // #38: a memory plugin can insert a notice or snapshot before the first RPC delivery.
+  beforeDelivery.push(
+    { kind: 'plugin:meow-memory', form: 'notice', summary: 'Memory initialized' },
+    { kind: 'plugin:meow-memory', form: 'snapshot', sections: [{ name: 'memory', text: 'memory' }] },
+  )
   const jobs = await Promise.all(['left', 'right'].map(spawn))
+  assert.equal(beforeDelivery.length, 0)
   assert.notEqual(jobs[0].sessionId, jobs[1].sessionId)
+  for (const { operationId, sessionId } of jobs) {
+    const result = await call('dsh_result', { operationId })
+    assert.equal(result.status, 'completed')
+    assert.equal(result.text, 'done')
+    assert.equal(result.usage.usageSource, 'dsh')
+    assert.equal(result.usage.totalTokens, 5)
+    const { events } = await call('dsh_logs', { operationId })
+    assert.equal(events.filter(e => e.event === 'user/message').length, 1)
+    assert.ok(events.some(e => e.event === 'assistant/message'))
+    assert.equal((await call('dsh_read_result', { sessionId, sinceSeq: 0, waitSeconds: 0 })).text, 'done')
+  }
   const beforeReplay = used.length
   const replay = await spawn('left')
   assert.equal(replay.operationId, jobs[0].operationId)
