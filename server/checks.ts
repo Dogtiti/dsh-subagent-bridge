@@ -64,6 +64,7 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
       Object.defineProperties(check, {
         command: { value: command },
         afterFailure: { value: previous?.status === 'failed' },
+        program: { value: data.subCallId && data.rootCallId },
       })
       calls.set(data.callId, check)
     }
@@ -82,19 +83,29 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
     if (Number.isSafeInteger(counts.tests) && Number.isSafeInteger(counts.pass) && Number.isSafeInteger(counts.fail))
       check.counts = counts
   }
-  const exit = data.meta?.exitCode ?? data.exitCode ?? last.match(/\[exit code: (\d+)\]$/)?.[1]
+  const marker = last.match(/\[exit code: ([^\]\r\n]*)\]$/)?.[1]
+  const exit = data.meta?.exitCode ?? data.exitCode ?? (marker && /^\d+$/.test(marker) ? marker : undefined)
   if (exit != null && Number.isInteger(Number(exit))) check.exitCode = Number(exit)
   if (message?.isError || data.error || check.counts?.fail || check.counts?.cancelled || /\[(?:killed by signal:|timed out after|stopped:)/.test(last))
     check.status = 'failed'
   else if (check.exitCode != null) check.status = check.exitCode === 0 ? 'passed' : 'failed'
+  else if (marker === 'null') check.status = 'failed'
   // DSH foreground bash appends a marker only for a nonzero exit or interruption.
   else if (
-    last &&
+    last && marker === undefined &&
     !/\[(?:still running|background job|running in background)/i.test(last) &&
     !Object.hasOwn(data.meta ?? {}, 'exitCode')
   )
     check.status = 'passed'
   if (check.status === 'failed' && check.afterFailure) return true
+  if (check.status === 'failed' && check.program) {
+    // Bash is exclusive within run_code, but DSH can persist a long result
+    // after later calls. Check both neighbors in dispatch order on arrival.
+    const series = [...calls.values()].filter(c => c.program === check.program && c.command === check.command)
+    const i = series.indexOf(check)
+    if (series[i - 1]?.status === 'failed' || series[i + 1]?.status === 'failed') return true
+    if (series.slice(i + 1).some(c => c.status === 'passed')) check.retried = true
+  }
   if (check.status === 'passed') {
     if (check.command) unverified?.delete(check.command)
     for (const prior of calls.values()) {

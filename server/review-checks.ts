@@ -59,9 +59,13 @@ export function evidenceChecks(op: Operation) {
 }
 
 function missingChecks(specs: ReviewCheck[], checks: Check[], field: 'reviewCheck' | 'taskCheck') {
-  return specs.flatMap(({ minPassed }, i) =>
-    checks.some(check => check[field] === i + 1 && check.status === 'passed' &&
-      (minPassed === undefined || (check.counts?.pass ?? 0) >= minPassed)) ? [] : [i + 1])
+  return specs.flatMap(({ minPassed }, i) => {
+    const matches = checks.filter(check => check[field] === i + 1)
+    // A separate invocation can still be running even if one already passed.
+    if (matches.some(check => check.status === 'unknown')) return [i + 1]
+    return matches.some(check => check.status === 'passed' &&
+      (minPassed === undefined || (check.counts?.pass ?? 0) >= minPassed)) ? [] : [i + 1]
+  })
 }
 
 function complete(flow: Workflow, job: Job, op?: Operation) {
@@ -73,7 +77,10 @@ function complete(flow: Workflow, job: Job, op?: Operation) {
 // Only this task's current attempt can attest to its own requirements.
 // Do not borrow another task's result or a completed turn before a revision.
 export function taskEvidence(flow: Workflow, job: Job, state: State) {
-  const op = job.operationId ? state.operations.get(job.operationId) : undefined
+  // A revision keeps the old operationId for followup. clearReport removes
+  // the report until collect installs the new one (even an empty reply).
+  const collected = job.status === 'completed' || job.text !== undefined
+  const op = collected && job.operationId ? state.operations.get(job.operationId) : undefined
   const specs = taskChecks(job) ?? []
   if (!specs.length && !op?.unverifiedChecks) return
   const current = op && op.operationId === job.operationId && job.history?.at(-1)?.operationId === op.operationId

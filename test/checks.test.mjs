@@ -22,6 +22,8 @@ test('only the final Bash status before a storage notice determines the exit cod
   assert.equal(failure.status, 'failed')
   assert.equal(failure.exitCode, 17)
   assert.equal(check(preview('output\n[timed out after 10ms]')).status, 'failed')
+  assert.equal(check(preview('s]\n[exit code: null]')).status, 'failed')
+  assert.equal(check(preview('output\n[exit code: invalid]')).status, 'unknown')
   assert.equal(check(preview('output\n[still running after 10ms]')).status, 'unknown')
 })
 

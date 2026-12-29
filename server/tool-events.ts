@@ -24,7 +24,7 @@ export function toolWindow() {
     if (type === 'tool/ptc-dispatch-start') {
       if (calls.has(subCallId)) return
       calls.set(subCallId, data)
-      return { type: 'tool/call', seq, data: { callId, name, arguments: data.arguments } }
+      return { type: 'tool/call', seq, data: { callId, rootCallId, subCallId, name, arguments: data.arguments } }
     }
     const start = calls.get(subCallId)
     if (start?.name !== name || start.parentCallId !== parentCallId || typeof data.isError !== 'boolean') return

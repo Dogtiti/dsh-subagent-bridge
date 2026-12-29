@@ -39,6 +39,7 @@ export type Check = {
   reviewCheck?: number
   taskCheck?: number
   afterFailure?: boolean
+  program?: string
   retried?: boolean
 }
 export type Worktree = { path: string; repo: string; branch: string; base: string; removed?: boolean }
