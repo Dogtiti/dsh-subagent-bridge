@@ -129,8 +129,6 @@ export interface Operation extends OperationInput, Receipt {
   checkStopRequested?: boolean
   failedChecks?: boolean
   unverifiedChecks?: number
-  factReads?: number[]
-  factLines?: FactLines
   toolScope?: ToolScope
   budget?: number
   budgetExceeded?: boolean
@@ -169,6 +167,7 @@ export interface Job extends Partial<TaskSpec> {
   failures?: number
   escalated?: boolean
   correction?: string
+  additionalChecks?: ReviewCheck[]
   history?: Receipt[]
   modelUsed?: Model
   worktree?: Worktree
@@ -193,11 +192,8 @@ export type Review = {
   correction?: { kind: 'format' | 'evidence'; sameSession: boolean; newOperation: boolean; toolCalls?: number }
 }
 export type ReviewCheck = { command: string; minPassed?: number }
-export type ReviewFact = { path: string; question: string; expected: boolean; task?: string }
-export type FactLines = [number, number][][]
 export type Workflow = {
   reviewChecks?: ReviewCheck[]
-  reviewFacts?: ReviewFact[]
   evidence?: import('./evidence.js').Evidence
   client?: { key: string; fingerprint: string }
   id: string

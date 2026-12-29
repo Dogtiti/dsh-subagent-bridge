@@ -1,4 +1,4 @@
-import { checkContract, factContract, incompleteTask, reviewContract, requireReviewEvidence, reviewEvidence, taskEvidence, workerProof } from './review-checks.js'
+import { checkContract, incompleteTask, reviewContract, requireReviewEvidence, reviewEvidence, taskEvidence } from './review-checks.js'
 import { observe, observation, type Evidence } from './evidence.js'
 import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
@@ -27,7 +27,6 @@ type Submission = WaitOptions & {
   retries?: number
   independentReview?: boolean
   reviewChecks?: Workflow['reviewChecks']
-  reviewFacts?: Workflow['reviewFacts']
   compactTools?: boolean
   autoClose?: boolean
 }
@@ -470,16 +469,10 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       job.status = 'blocked'
       recordFailure(job, new BridgeError('checkFailed'))
     } else if (result.status === 'completed' && !/^BLOCKED:/i.test(result.text.trim())) {
-      try {
-        if (flow.orchestrated && job !== flow.control) {
-          if (incompleteTask(flow, job, state)) throw new BridgeError('taskEvidence')
-          job.text = workerProof(flow, job, state) ?? job.text
-        }
-        job.status = 'completed'
-      } catch (error) {
+      if (flow.orchestrated && job !== flow.control && incompleteTask(flow, job, state)) {
         job.status = 'blocked'
-        recordFailure(job, error)
-      }
+        recordFailure(job, new BridgeError('taskEvidence'))
+      } else job.status = 'completed'
     } else if (
       ['blocked', 'unknown', 'interrupted', 'forked'].includes(result.status) ||
       /^BLOCKED:/i.test(result.text.trim())
@@ -525,9 +518,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     )
       throw new Error('Revision needs a settled task and no unconfirmed workers')
     const correction = requireString(feedback, 'feedback')
-    const required = additional === undefined ? undefined :
-      checkContract([...(task.requiredChecks ?? []), ...checkContract(additional)])
-    if (required && !flow.orchestrated) throw new Error('additionalChecks requires orchestration')
+    if (additional !== undefined && !flow.orchestrated) throw new Error('additionalChecks requires orchestration')
+    const extra = additional === undefined ? undefined : checkContract(additional)
+    if (extra && task.requiredChecks) checkContract([...task.requiredChecks, ...extra])
     if (flow.revisions >= flow.maxRevisions) {
       if (!mayEscalate(flow)) {
         if (role !== 'caller') recordReview(flow, role, 'revise', correction, name, flow.control?.operationId)
@@ -535,7 +528,6 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       task.escalated = true
     }
-    if (required) task.requiredChecks = required
     recordReview(flow, role, 'revise', correction, name, flow.control?.operationId)
     flow.revisions++
     const dirty = affected(flow.tasks, task.name)
@@ -549,6 +541,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         retry: undefined,
         retryAt: undefined,
         failures: 0,
+        additionalChecks: job === task ? extra : undefined,
         correction:
           job === task
             ? correction
@@ -860,7 +853,6 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     const independentReview = args.independentReview ?? profile.independentReview
     const isolated = !!args.isolation || !!tasks?.some?.(task => task?.isolation)
     const reviewChecks = reviewContract(args.reviewChecks, orchestrated && !!independentReview, isolated)
-    const reviewFacts = factContract(args.reviewFacts, orchestrated && !!independentReview, isolated, tasks)
     // A confirmed rerun from the owner panel is an explicit user action.
     // MCP arguments cannot select this path, even with confirm:true.
     if (args.request_id !== undefined && !isAbsolute(cwd ?? '')) throw new BridgeError('projectPath')
@@ -895,7 +887,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         retries: integer(args.retries ?? 0, 0, 2),
         revisions: 0,
         maxRevisions: integer(args.maxRevisions ?? profile.maxRevisions, 0, 5),
-        independentReview, reviewChecks, reviewFacts,
+        independentReview, reviewChecks,
         compactTools: orchestrated && (args.compactTools ?? profile.compactTools) !== false,
         escalate: profile.escalate === true,
         stage: tasks ? 'execute' : 'plan',
@@ -1014,7 +1006,6 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
           goal: flow.goal, cwd: flow.cwd, planner: flow.planner, tasks: flow.tasks.length ? flow.tasks : undefined,
           concurrency: flow.concurrency, retries: flow.retries, maxRevisions: flow.maxRevisions,
           reviewChecks: flow.reviewChecks?.length ? flow.reviewChecks : undefined,
-          reviewFacts: flow.reviewFacts,
           independentReview: flow.independentReview, compactTools: flow.compactTools, budget: flow.budget,
           autoClose: flow.autoClose, isolation: flow.isolation, workspace: flow.workspace,
           timeoutMs: args.timeoutMs ?? 0, signal: args.signal, waitFor: args.waitFor,
@@ -1051,10 +1042,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         flow.diagnostic = undefined
       } else if (action === 'accept') {
         if (flow.status !== 'awaiting_review') throw new Error('Workflow is not ready for acceptance')
-        if (flow.reviewFacts) {
-          if (!flow.control || flow.stage !== 'independent' || !readReview(flow, flow.control, state).accept)
-            throw new BridgeError('reviewFact')
-        } else requireReviewEvidence(flow, state)
+        requireReviewEvidence(flow, state)
         flow.review = requireString(args.feedback, 'verification evidence')
         recordReview(flow, 'caller', 'accept', flow.review)
         flow.status = 'completed'

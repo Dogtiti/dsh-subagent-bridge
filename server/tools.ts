@@ -294,15 +294,10 @@ add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent re
     ...checks,
     description: 'Required independent reviewer checks per revision in the shared checkout. Give exact foreground test commands without secrets. The reviewer must run them via bash. The bridge only observes. minPassed requires node --test counts.',
   },
-  reviewFacts: {
-    type: 'array', minItems: 1, maxItems: 12,
-    description: 'Shared checkout only. Assign a known yes/no fact to one task or omit task for all. Each assigned worker and the independent reviewer must read and cite a source line. Successful fact reports are structured only. Expected answers are withheld.',
-    items: schema({ path: string, question: string, expected: bool, task: string }, ['path', 'question', 'expected']),
-  },
   compactTools: { type: 'boolean', description: 'Limit development, research and planning turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
 add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. If canRetryReview, retry_review with current control.operationId and confirm:true requests one paid follow-up with the same reviewer for missing evidence or a malformed verdict. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
-  additionalChecks: { ...checks, description: 'On revise only, append required worker checks without replacing previous requirements.' },
+  additionalChecks: { ...checks, description: 'Only for this revision of the named task. Add focused checks to its original requirements.' },
   cwd: string, request_id: requestId, attention: bool, createdAfter: { ...number, description: 'Unix milliseconds (inclusive)' },
   evidence: schema({
     repo: { ...string, description: 'GitHub owner/repo. Caller observation only. Never grants approval.' },

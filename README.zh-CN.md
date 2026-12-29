@@ -181,9 +181,9 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 在共享工作区启用独立审查时，可给 `dsh_orchestrate` 传入 `independentReview: true` 和 `reviewChecks: [{ command: "node --test test/api.test.mjs", minPassed: 2 }]`。每轮由审查者亲自运行指定检查。桥核对命令和结果，缺少回执时阻止验收。请勿在任务说明或指定命令中包含秘密。
 
-主会话可在每个执行任务的 `requiredChecks` 中声明必跑命令，格式与 `reviewChecks` 相同。使用独立的前台 bash 调用。管道、重定向和后台运行不能证明测试成功。缺少回执会阻止下游任务和审查。查看 `tasks[].evidence`，用 `revise` 让原任务重跑，必要时通过 `additionalChecks` 追加检查。所有声明的检查都需要当前执行轮次的回执。
+主会话可用 `tasks[].requiredChecks` 声明该任务每次执行时都必须通过的检查。格式同 `reviewChecks`。返工只重新派发目标任务和受影响的下游任务。用 `additionalChecks` 指定的补测只适用于目标任务的本次返工。
 
-在共享工作区启用独立审查后，可用 `reviewFacts` 核对已知事实，例如 `[{ task: "queue", path: "src/queue.ts", question: "重试会沿用原操作 ID 吗？", expected: false }]`。省略 `task` 时所有执行者都须回答。指定执行者和独立审查者分别用 `read` 读取源码，双方都看不到预期值，审查者也看不到执行者的结构化答案。通过时只提交按问题排序的布尔数组 `facts` 和整数行号数组 `lines`，审查者另加 `accept: true`。桥根据答案生成结论，并核对每个非空行是否出现在答题者本人的带行号读取记录中。记录缺失或格式无法识别时无法通过。发现风险请报告阻塞或要求返工，需要文字交付的任务请单独分配。主会话仍需核对引用的代码是否支持结论。
+必测项请用独立的前台 bash 命令执行。管道、重定向和后台运行不能证明通过。未列为必测的探索命令只记入 `tasks[].evidence.unverified`，不会单独阻止交付。缺少必测回执仍会阻止下游执行或验收。主会话应结合实际回执、源码和风险说明判断交付质量。
 
 如果 `canRetryReview` 为真，先读原回复和 `control.evidence`。在主会话确认后，用 `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })` 让原审查者补做缺失检查或更正结论格式。只增加一次模型调用，保留原回执，不重跑子任务。Studio 只显示提示。补交格式和补查证据都会在同一会话创建新操作。前者只重新解析新回复，后者可以使用工具。
 

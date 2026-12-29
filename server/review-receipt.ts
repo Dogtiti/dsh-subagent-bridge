@@ -1,10 +1,9 @@
-import { requireReviewEvidence } from './review-checks.js'
-import { factProof, receiptObject } from './fact-proof.js'
+import { requireReviewEvidence, reviewEvidence } from './review-checks.js'
 import { BridgeError } from './diagnostics.js'
 import type { Host } from './host.js'
-import type { Job, ReviewFact, State, Workflow } from './types.js'
+import type { Job, State, Workflow } from './types.js'
 
-type Verdict = { accept: true; evidence: string; lines?: number[] } | { accept: false; task: string; reason: string }
+type Verdict = { accept: true; evidence: string } | { accept: false; task: string; reason: string }
 
 function invalid(): never {
   throw new BridgeError('reviewFormat')
@@ -27,20 +26,23 @@ function payload(text: string) {
   return body.slice(0, end)
 }
 
-export function reviewReceipt(text: string, facts?: ReviewFact[]): Verdict {
+export function reviewReceipt(text: string): Verdict {
   const json = payload(text)
-  const value = receiptObject(json, 'reviewFormat')
-  const keys = Object.keys(value)
-  const nonempty = (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
-  if (keys.length === 1 && nonempty(value.blocked)) throw new Error(value.blocked)
-  if (value.accept === true) {
-    if (facts) {
-      if (text.trim() !== json) throw new BridgeError('reviewFact')
-      return { accept: true, ...factProof(value, facts, true) }
-    }
-    if (keys.length !== 2 || !nonempty(value.evidence)) invalid()
-    return { accept: true, evidence: value.evidence }
+  let value
+  try {
+    value = JSON.parse(json)
+  } catch {
+    invalid()
   }
+  // The contract is flat. Count keys before JSON.parse's last-key-wins
+  // behavior can silently turn conflicting (even escaped) keys into approval.
+  const keys = Object.keys(value)
+  const fields = json.match(/"(?:[^"\\]|\\.)*"|:/g)?.filter(token => token === ':')
+  if (fields?.length !== keys.length) invalid()
+  const nonempty = (s: unknown) => typeof s === 'string' && s.trim().length > 0
+  if (keys.length === 1 && nonempty(value.blocked)) throw new Error(value.blocked)
+  if (value.accept === true && keys.length === 2 && nonempty(value.evidence))
+    return { accept: true, evidence: value.evidence }
   if (value.accept === false && keys.length === 3 && nonempty(value.task) && nonempty(value.reason))
     return { accept: false, task: value.task, reason: value.reason }
   return invalid()
@@ -48,30 +50,23 @@ export function reviewReceipt(text: string, facts?: ReviewFact[]): Verdict {
 
 export function readReview(flow: Workflow, job: Job, state: State) {
   if (job.limited || !job.text) invalid()
-  const facts = flow.stage === 'independent' ? flow.reviewFacts : undefined
-  // A model planner can request changes but cannot rewrite verified facts
-  // or approve over an independent objection.
-  const final = flow.stage === 'review' && flow.reviewFacts
-  if (final && /^\s*\{\s*"accept"\s*:\s*true\s*\}\s*$/.test(job.text)) {
-    const prior = flow.reviews?.findLast(r => r.role === 'independent' && r.revision === flow.revisions)
-    if (prior?.verdict !== 'accept') throw new BridgeError('reviewFact')
-    requireReviewEvidence(flow, state)
-    return { accept: true as const, evidence: prior.feedback }
-  }
-  // Never let a missing read hide a substantive conflict. If the
-  // format is malformed AND evidence is missing, allow tools for verification.
   let verdict: Verdict
   try {
-    verdict = reviewReceipt(job.text, facts)
-  } catch (e) {
-    if (e instanceof BridgeError && e.diagnostic.code === 'reviewFormat') requireReviewEvidence(flow, state)
-    throw e
+    verdict = reviewReceipt(job.text)
+  } catch (error) {
+    // A malformed verdict with missing checks needs a tool-enabled retry.
+    if (error instanceof BridgeError && error.diagnostic.code === 'reviewFormat') requireReviewEvidence(flow, state)
+    throw error
   }
-  requireReviewEvidence(flow, state, verdict.accept ? verdict.lines : undefined)
-  if (final && verdict.accept) throw new BridgeError('reviewFact')
-  if (facts && verdict.accept && (!job.operationId || state.operations.get(job.operationId)?.text !== job.text))
-    throw new BridgeError('reviewFact')
-  if (!verdict.accept && !flow.tasks.some(t => t.name === verdict.task)) invalid()
+  if (!verdict.accept) {
+    if (!flow.tasks.some(t => t.name === verdict.task)) invalid()
+    // A veto needs no extra tool call. The caller must still supply the checks
+    // before accepting. A model planner cannot override a missing receipt.
+    if (flow.planner !== 'caller' && reviewEvidence(flow, state)?.missing.length)
+      throw new Error(verdict.reason)
+    return verdict
+  }
+  requireReviewEvidence(flow, state)
   return verdict
 }
 
@@ -102,13 +97,6 @@ export function retryableReview(flow: Workflow, state: State, ctx: Host) {
       state.disposed || state.registryError) return
   const job = completedReview(flow, state)
   if (!job?.worker || !job.operationId || job.repairFor) return
-  if (flow.diagnostic.code === 'reviewEvidence' && job.text) {
-    try {
-      if (!reviewReceipt(job.text, flow.stage === 'independent' ? flow.reviewFacts : undefined).accept) return
-    } catch (error) {
-      if (!(error instanceof BridgeError) || error.diagnostic.code !== 'reviewFormat') return
-    }
-  }
   const op = state.operations.get(job.operationId)
   const worker = state.workers.get(job.worker)
   if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||
