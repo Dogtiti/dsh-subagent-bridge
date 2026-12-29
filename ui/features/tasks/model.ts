@@ -1,3 +1,4 @@
+import type { ScopeWarning } from '../../../shared/collaboration.js'
 import type { Target } from '@/app/context'
 import { t, type Issue } from '@/i18n'
 
@@ -37,6 +38,8 @@ export type Detail = Task & {
   canCancel?: boolean
   canResume?: boolean
   reparseOperationId?: string
+  canRetryReview?: boolean
+  scopeWarnings?: ScopeWarning[]
   canRerun?: boolean
   rerunOf?: string
   rerunId?: string

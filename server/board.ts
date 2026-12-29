@@ -1,3 +1,4 @@
+import { scopeWarning } from './context.js'
 import type { State, Settings, Workflow, Job, Operation } from './types.js'
 import type { Host } from './host.js'
 import type { WorkflowSummary } from './workflows.js'
@@ -147,6 +148,8 @@ export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
     total: flow.tasks.length,
     done: flow.tasks.filter((job) => job.status === 'completed').length,
     canResume: flow.canResume,
+    scopeWarnings: [...new Set(jobs.map(j => scopeWarning(j.toolScope)).filter(w => w != null))],
+    canRetryReview: flow.canRetryReview,
     reparseOperationId: flow.canReparse ? flow.control?.operationId : undefined,
     budgetExceeded: !settled && flow.budgetExceeded,
     unpriced: flow.unpriced,
@@ -168,6 +171,7 @@ export function boardResult(state: State, info: Result, ctx: Host) {
   const status = taskStatus(info, info.text)
   return {
     goal: info.task_name,
+    scopeWarnings: [scopeWarning(info.toolScope)].filter(w => w != null),
     root: info.root,
     status,
     questions: questions([info]),

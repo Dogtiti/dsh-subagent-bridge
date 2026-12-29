@@ -1,4 +1,5 @@
 // Persistent records must also describe old snapshots with missing optional fields.
+import type { ScopeWarning } from '../shared/collaboration.js'
 import type { Diagnostic } from '../shared/diagnostics.js'
 import type { HostEvent, Question } from './host.js'
 import type { panelEvents } from './panel-events.js'
@@ -35,6 +36,8 @@ export type Check = {
   counts?: Record<string, number>
   exitCode?: number
   command?: string
+  reviewCheck?: number
+  taskCheck?: number
   afterFailure?: boolean
   retried?: boolean
 }
@@ -93,7 +96,7 @@ export type OperationInput = {
   type: string
   root?: string
 }
-type ToolScope = { available: number; selected: number } | { unsupported: true }
+export type ToolScope = { available: number; selected: number } | { unsupported: true; reason?: ScopeWarning }
 export interface Operation extends OperationInput, Receipt {
   client?: import('./idempotency.js').ClientRequest
   toolCalls?: number
@@ -125,6 +128,7 @@ export interface Operation extends OperationInput, Receipt {
   checkLimit?: boolean
   checkStopRequested?: boolean
   failedChecks?: boolean
+  unverifiedChecks?: number
   toolScope?: ToolScope
   budget?: number
   budgetExceeded?: boolean
@@ -138,6 +142,7 @@ export interface Operation extends OperationInput, Receipt {
 
 export type TaskSpec = {
   name: string
+  requiredChecks?: ReviewCheck[]
   type?: string
   message: string
   model?: string
@@ -157,9 +162,12 @@ export interface Job extends Partial<TaskSpec> {
   diagnostic?: Diagnostic
   retry?: Retry
   retryAt?: number
+  repairFor?: string
+  recheck?: boolean
   failures?: number
   escalated?: boolean
   correction?: string
+  additionalChecks?: ReviewCheck[]
   history?: Receipt[]
   modelUsed?: Model
   worktree?: Worktree
@@ -181,8 +189,11 @@ export type Review = {
   task?: string
   operationId?: string
   revision: number
+  correction?: { kind: 'format' | 'evidence'; sameSession: boolean; newOperation: boolean; toolCalls?: number }
 }
+export type ReviewCheck = { command: string; minPassed?: number }
 export type Workflow = {
+  reviewChecks?: ReviewCheck[]
   evidence?: import('./evidence.js').Evidence
   client?: { key: string; fingerprint: string }
   id: string

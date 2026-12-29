@@ -1,3 +1,4 @@
+import { scopeWarning } from './context.js'
 import { workflowQuestion } from './questions.js'
 import { projectPath } from './activity.js'
 import type { State, Job, Check, Operation, Receipt, Workflow } from './types.js'
@@ -24,9 +25,11 @@ function checks(items?: Check[]) {
 
 function observation(ctx: Host, state: State, op: Operation | undefined, endedAt?: number) {
   if (!op) return
+  const warning = scopeWarning(op.toolScope)
   const elapsed = op.durationMs ?? (endedAt ?? NaN) - op.startedAt
   return {
     sessionId: linkedSession(ctx, state, op) ? op.sessionId : undefined,
+    ...(warning && { scopeWarning: warning }),
     durationMs: Number.isFinite(elapsed) ? Math.max(0, elapsed) : undefined,
     startedAt: !endedAt && !op.handedOff ? op.startedAt : undefined,
     tokens: tokenTotal(op.usage),

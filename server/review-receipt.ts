@@ -1,4 +1,6 @@
+import { requireReviewEvidence, reviewEvidence } from './review-checks.js'
 import { BridgeError } from './diagnostics.js'
+import type { Host } from './host.js'
 import type { Job, State, Workflow } from './types.js'
 
 type Verdict = { accept: true; evidence: string } | { accept: false; task: string; reason: string }
@@ -46,16 +48,30 @@ export function reviewReceipt(text: string): Verdict {
   return invalid()
 }
 
-export function readReview(flow: Workflow, job: Job) {
+export function readReview(flow: Workflow, job: Job, state: State) {
   if (job.limited || !job.text) invalid()
-  const verdict = reviewReceipt(job.text)
-  if (!verdict.accept && !flow.tasks.some(t => t.name === verdict.task)) invalid()
+  let verdict: Verdict
+  try {
+    verdict = reviewReceipt(job.text)
+  } catch (error) {
+    // A malformed verdict with missing checks needs a tool-enabled retry.
+    if (error instanceof BridgeError && error.diagnostic.code === 'reviewFormat') requireReviewEvidence(flow, state)
+    throw error
+  }
+  if (!verdict.accept) {
+    if (!flow.tasks.some(t => t.name === verdict.task)) invalid()
+    // A veto needs no extra tool call. The caller must still supply the checks
+    // before accepting. A model planner cannot override a missing receipt.
+    if (flow.planner !== 'caller' && reviewEvidence(flow, state)?.missing.length)
+      throw new Error(verdict.reason)
+    return verdict
+  }
+  requireReviewEvidence(flow, state)
   return verdict
 }
 
-// Old versions stored a JSON SyntaxError as a blocked review even though
-// the control turn itself completed. Never reinterpret an unrelated blocker.
-export function recoverableReview(flow: Workflow, state: State) {
+// Both recovery paths require a complete, attributable set of receipts.
+function completedReview(flow: Workflow, state: State) {
   const job = flow.control
   const last = flow.reviews?.at(-1)
   if (flow.status !== 'blocked' || !flow.orchestrated || flow.budgetExceeded || flow.waitingReceipt ||
@@ -71,6 +87,32 @@ export function recoverableReview(flow: Workflow, state: State) {
         op.failedChecks || op.checkLimit || op.budgetExceeded ||
         (receipt === job && (op.truncated || op.text !== job.text))) return
   }
+  return job
+}
+
+// Retry missing observations or the response format in the same owned conversation.
+// Do not extract a verdict from prose, or reinterpret a real veto or failure.
+export function retryableReview(flow: Workflow, state: State, ctx: Host) {
+  if ((flow.diagnostic?.code !== 'reviewFormat' && flow.diagnostic?.code !== 'reviewEvidence') ||
+      state.disposed || state.registryError) return
+  const job = completedReview(flow, state)
+  if (!job?.worker || !job.operationId || job.repairFor) return
+  const op = state.operations.get(job.operationId)
+  const worker = state.workers.get(job.worker)
+  if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||
+      worker.sessionId !== op.sessionId || worker.workflowId !== flow.id || !state.owned.has(op.sessionId) ||
+      op.wasUncertain || op.cancelRequested || op.queued || op.busyAtDispatch ||
+      op.checks?.some(check => check.reviewCheck && check.status === 'unknown') ||
+      state.pendingDispatch.has(op.sessionId) || state.openQuestions.has(op.sessionId)) return
+  const session = ctx.get('sessions')?.get(op.sessionId)
+  if (!session || !Number.isSafeInteger(op.endCursor) || session.seq !== op.endCursor) return
+  return job
+}
+
+// Old versions stored a JSON SyntaxError for some valid receipts with trailing notes.
+export function recoverableReview(flow: Workflow, state: State) {
+  const job = completedReview(flow, state)
+  if (!job?.text) return
   // Check the original failure before interpreting the receipt again.
   // Never override a decision or a failure such as a revision limit.
   try {
@@ -80,7 +122,7 @@ export function recoverableReview(flow: Workflow, state: State) {
     if (!(e instanceof SyntaxError) || e.message !== flow.error) return
   }
   try {
-    return { operationId: job.operationId, verdict: readReview(flow, job) }
+    return { operationId: job.operationId, verdict: readReview(flow, job, state) }
   } catch {
     // Malformed, conflicting or explicitly blocked receipts stay blocked.
   }

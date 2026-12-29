@@ -127,6 +127,17 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         id: 'result-' + turn, role: 'tool', toolCallId: callId, source: { kind:'tool', callId },
         content: [{ type: 'text', text: 'private result' }],
       } }, { surfaceOp: 'append' })
+      if (current.model === 'reviewer' || req.content[0].text.includes('node --test local.test.mjs')) {
+        const checkId = 'check-' + turn
+        const command = current.model === 'reviewer' ? 'node --test joint.test.mjs' : 'node --test local.test.mjs'
+        assert.ok(req.content[0].text.includes(command))
+        send('tool/call', { turn, step: 1, name: 'bash', callId: checkId,
+          arguments: JSON.stringify({ command }) })
+        send('tool/result', { turn, step: 1, message: {
+          id: 'joint-' + turn, role: 'tool', toolCallId: checkId, source: { kind: 'tool', callId: checkId },
+          content: [{ type: 'text', text: '# tests 1\n# pass 1\n# fail 0' }],
+        } }, { surfaceOp: 'append' })
+      }
       const text =
         current.model === 'reviewer'
           ? JSON.stringify(
@@ -200,11 +211,15 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const run = await call('dsh_orchestrate', {
     cwd: home,
     goal: 'verify',
-    tasks: [{ name: 'verify', message: 'check', files: [], acceptance: 'pass' }],
+    tasks: [{ name: 'verify', message: 'check', files: [], acceptance: 'pass',
+      requiredChecks: [{ command: 'node --test local.test.mjs', minPassed: 1 }] }],
     independentReview: true,
+    reviewChecks: [{ command: 'node --test joint.test.mjs', minPassed: 1 }],
     timeoutMs: 6000,
   })
   assert.equal(run.status, 'awaiting_review', JSON.stringify(run))
+  assert.deepEqual(run.control.evidence, { required: 1, missing: [] })
+  assert.equal(run.tasks[0].checks[0].taskCheck, 1)
   const id = { workflowId: run.workflowId }
   const revision = await call('dsh_workflow', {
     ...id,
@@ -214,6 +229,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
     timeoutMs: 6000,
   })
   assert.equal(revision.status, 'awaiting_review', JSON.stringify(revision))
+  assert.equal(revision.control.checks[0].reviewCheck, 1)
   assert.deepEqual(used, ['primary', 'reserve', 'reviewer', 'reserve', 'reviewer'])
   assert.equal(defaultWrites, 0)
   const done = await call('dsh_workflow', { ...id, action: 'accept', feedback: 'all tests verified' })
@@ -222,7 +238,8 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   const { collaboration } = await plugin('collaboration.js')
   const { space } = collaboration(state, run.workflowId, ctx)
   const activity = space.agents[0].activities
-  assert.equal(activity.length, 1)
+  assert.equal(activity.length, 2)
+  assert.equal(activity[1].status, 'passed')
   assert.equal(activity[0].file, 'src/query.ts')
   assert.equal(activity[0].status, 'returned')
   assert.ok(activity[0].end > activity[0].seq)
@@ -230,7 +247,9 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(space.delivery.report.text, 'reviewed again')
   assert.equal(space.events.filter(e => e.kind === 'revise').length, 1)
   assert.doesNotMatch(JSON.stringify(space), /private result|file_path/)
-  assert.doesNotMatch(JSON.stringify(done), /activities|src\/query/)
+  assert.doesNotMatch(JSON.stringify(done), /activities|private result|file_path|"expected"/)
+  assert.doesNotMatch(JSON.stringify(done.tasks), /src\/query/)
+  assert.ok(!JSON.stringify(done.tasks).includes(home))
   assert.equal(
     (await call('dsh_usage', {})).groups.reduce((n, g) => n + g.totalTokens, 0),
     20,
@@ -428,5 +447,12 @@ if (version === '0.4.0-rc.1') test('the Codex bundle tool is hidden only for the
   assert.equal(visible(worker), false)
   assert.equal(visible(other), true)
   releaseTools(state, op)
+  assert.equal(visible(worker), true)
+  const repair = { ...op, workflowId: 'flow', taskName: 'review', operationId: 'fix' }
+  state.workflows = new Map([['flow', { control: { worker: 'review', repairFor: 'op' } }]])
+  scopeTools(ctx, state, repair)
+  assert.equal(tools.getAll(worker).length, 0)
+  assert.equal(visible(other), true)
+  releaseTools(state, repair)
   assert.equal(visible(worker), true)
 })

@@ -1777,3 +1777,424 @@ test('MCP callers can recover an observed review across connections without rese
   assert.deepEqual(update.tasks, [])
   assert.equal(h.requests.length, 1)
 })
+
+async function brokenReview(t, second) {
+  const h = await fixture(t, { routes: { review: 'p/review' } })
+  let runs = 0
+  const filters = []
+  const create = h.service.create
+  h.service.create = async req => {
+    const session = await create(req)
+    h.ctx.get('agents').get(session.sessionId).ctx = { tools: {
+      getAll: () => ['bash', 'read', 'job_output', 'todo_write', 'skill', 'subagent_codex'].map(name => ({ name })),
+      restrict: ({ allow }) => { filters.push(allow); return () => {} },
+    } }
+    return session
+  }
+  h.service.reply = req => !req.content[0].text.startsWith('Review only') ? 'done' : ++runs === 1
+    ? 'Here is my verdict.\n{"accept":true,"evidence":"checked"}' : second
+  const run = await h.api.orchestrate({
+    cwd: h.dir, goal: 'ship', tasks: [job('a')], independentReview: true, retries: 2, timeoutMs: 5000,
+  })
+  assert.equal(run.status, 'blocked')
+  assert.equal(run.errorCode, 'reviewFormat')
+  assert.equal(run.canRetryReview, true)
+  assert.equal(run.canReparse, undefined)
+  const args = { workflowId: run.workflowId, action: 'retry_review', operationId: run.control.operationId, confirm: true, timeoutMs: 5000 }
+  return { ...h, run, args, filters }
+}
+
+test('format repair uses the same reviewer once, keeps original evidence and still needs acceptance', async t => {
+  const h = await brokenReview(t, '{"accept":true,"evidence":"checked"}')
+  const { args, api, run } = h
+  assert.equal(boardWorkflow(h.ctx, h.state, run).canRetryReview, true)
+  await assert.rejects(api.workflow(args, true), /Confirm/)
+  for (const override of [{ confirm: false }, { operationId: run.tasks[0].operationId }])
+    await assert.rejects(api.workflow({ ...args, ...override }), /Confirm|matching live/)
+  h.state.preferences = { '*': { mode: 'off' } }
+  await assert.rejects(api.workflow(args), /disabled|off/i)
+  h.state.preferences = {}
+  const results = await Promise.allSettled([api.workflow(args), api.workflow(args)])
+  assert.equal(results.filter(r => r.status === 'rejected').length, 1)
+  const fixed = results.find(r => r.status === 'fulfilled').value
+  assert.equal(fixed.status, 'awaiting_review')
+  assert.equal(fixed.revisions, 0)
+  assert.equal(fixed.tasks[0].operationId, run.tasks[0].operationId)
+  assert.equal(fixed.control.repairFor, args.operationId)
+  assert.deepEqual(fixed.control.history.map(v => v.operationId), [args.operationId, fixed.control.operationId])
+  assert.deepEqual(fixed.reviews.map(v => v.verdict), ['blocked', 'accept'])
+  assert.match(h.state.operations.get(args.operationId).text, /^Here is/)
+  assert.equal(h.requests.length, 3)
+  assert.equal(h.requests[1].sessionId, h.requests[2].sessionId)
+  assert.deepEqual(h.filters.slice(1), [['bash', 'read'], []])
+  assert.equal(fixed.control.toolScope.selected, 0)
+  const repair = h.requests[2].content[0].text
+  assert.match(repair, /No tools/)
+  assert.ok(repair.length < 500 && !repair.includes('implement a'))
+  await assert.rejects(api.workflow(args), /matching live/)
+  assert.equal((await (await h.cold()).workflow({ workflowId: args.workflowId })).status, 'awaiting_review')
+})
+
+test('format repair rejects stale sessions and failed checks, and never retries a second malformed verdict', async t => {
+  const h = await brokenReview(t, 'ambiguous {"accept":true,"evidence":"bad"}')
+  const op = h.state.operations.get(h.args.operationId)
+  const s = h.sessions.get(op.sessionId)
+  for (const [target, key, value] of [[s, 'seq', s.seq + 1], [op, 'failedChecks', true], [op, 'truncated', true],
+    [op, 'workflowId', 'different'], [op, 'wasUncertain', true], [op, 'handedOff', true]]) {
+    const original = target[key]
+    target[key] = value
+    await assert.rejects(h.api.workflow(h.args), /matching live/)
+    target[key] = original
+  }
+  const again = await h.api.workflow(h.args)
+  assert.equal(again.status, 'blocked')
+  assert.equal(again.canRetryReview, undefined)
+  await assert.rejects(h.api.workflow({ ...h.args, operationId: again.control.operationId }), /matching live/)
+  assert.equal(h.requests.length, 3)
+})
+
+test('tool filtering reports missing, global, busy and failed scopes without leaking details', async t => {
+  const h = await fixture(t)
+  const { scopeTools } = await import('../lib/server/context.js')
+  const run = await h.api.orchestrate({ cwd: h.dir, goal: 'work', tasks: [job('a')], timeoutMs: 5000 })
+  assert.deepEqual(run.tasks[0].toolScope, { unsupported: true, reason: 'scopeMissing' })
+  assert.deepEqual(boardWorkflow(h.ctx, h.state, run).scopeWarnings, ['scopeMissing'])
+  assert.equal(collaboration(h.state, run.workflowId, h.ctx).space.agents[0].attempt.scopeWarning, 'scopeMissing')
+  const op = h.state.operations.get(run.tasks[0].operationId)
+  const agent = h.ctx.get('agents').get(op.sessionId)
+  agent.ctx = h.ctx
+  scopeTools(h.ctx, h.state, op)
+  assert.equal(op.toolScope.reason, 'scopeShared')
+  agent.ctx = { tools: {
+    getAll: () => [{ name: 'subagent_codex' }],
+    restrict() { throw new Error('PRIVATE') },
+  } }
+  for (const queued of [true, false]) {
+    op.queued = queued
+    scopeTools(h.ctx, h.state, op)
+    assert.deepEqual(op.toolScope, { unsupported: true, reason: queued ? 'scopeBusy' : 'scopeFailed' })
+    const info = await h.api.workflow({ workflowId: run.workflowId })
+    assert.deepEqual(info.tasks[0].toolScope, op.toolScope)
+  }
+  assert.equal(h.state.scopedTools?.size ?? 0, 0)
+})
+
+test('receipt excerpts preserve caveats, all observed checks and explicit constraints without raw commands', () => {
+  const checks = Array.from({ length: 7 }, (_, n) =>
+    ({ runner: 'node --test', command: 'private', status: n ? 'passed' : 'unknown', counts: { pass: n } }))
+  const task = { ...job('a'), text: 'start' + 'x'.repeat(4200) + ' important caveat', checks }
+  const prompt = reviewPrompt({ goal: 'rules', tasks: [task], stage: 'independent', independentReview: true })
+  assert.match(prompt, /important caveat/)
+  assert.match(prompt, /"acceptance":"tests pass"/)
+  assert.match(prompt, /"status":"unknown"/)
+  assert.equal(prompt.match(/"runner"/g).length, 7)
+  assert.doesNotMatch(prompt, /private|x{501}/)
+  assert.match(prompt, /Do not rerun passed worker checks/)
+})
+
+const requiredCheck = { command: "node --test --test-name-pattern='public API' tests/api.test.js", minPassed: 2 }
+const okVerdict = '{"accept":true,"evidence":"reviewed"}'
+function reviewRun(h, extra = {}) {
+  return h.api.orchestrate({
+    cwd: h.dir, goal: 'Verify delivery', tasks: [job('a')], independentReview: true,
+    reviewChecks: [requiredCheck], timeoutMs: 5000, ...extra,
+  })
+}
+function observedRun(h, req, command, pass = 2, exitCode = 0, callId = 'test') {
+  const s = h.sessions.get(req.sessionId)
+  h.emit(s, 'tool/call', { name: 'bash', callId, arguments: JSON.stringify({ command }) })
+  h.emit(s, 'tool/result', { message: {
+    toolCallId: callId, content: [{ type: 'text', text: '# tests ' + pass + '\n# pass ' + pass + '\n# fail 0' }],
+  }, meta: { exitCode } })
+}
+
+test('review contract rejects invalid or ambiguous expectations before dispatch', async t => {
+  const h = await fixture(t)
+  for (const input of [{ independentReview: false }, { isolation: 'worktree' }, { reviewChecks: [] },
+    { reviewChecks: [requiredCheck, requiredCheck] }, { reviewChecks: [{ command: 'npm test | cat' }] },
+    { reviewChecks: [{ command: 'unknown --test' }] }, { reviewChecks: [{ command: 'npm test', minPassed: 1 }] },
+    { reviewChecks: [{ ...requiredCheck, minPassed: -1 }] }])
+    await assert.rejects(reviewRun(h, input), /reviewChecks|commands|minimum|minPassed/)
+  assert.equal(h.requests.length, 0)
+})
+
+test('observation gap blocks claims, even if workers ran the exact joint suite, and retries only the reviewer once', async t => {
+  const h = await fixture(t)
+  let reviews = 0
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) {
+      observedRun(h, req, requiredCheck.command)
+      return 'passed'
+    }
+    if (++reviews > 1) observedRun(h, req, requiredCheck.command)
+    return okVerdict
+  }
+  const first = await reviewRun(h)
+  assert.equal(first.status, 'blocked')
+  assert.equal(first.errorCode, 'reviewEvidence')
+  assert.equal(first.control.toolCalls, 0)
+  assert.equal(first.canRetryReview, true)
+  assert.deepEqual(first.control.evidence, { required: 1, missing: [1] })
+  assert.equal(first.tasks[0].checks[0].reviewCheck, undefined)
+  const { workflowId } = first
+  await assert.rejects(h.api.workflow({ workflowId, action: 'accept', feedback: 'ok' }))
+  const args = { workflowId, action: 'retry_review', operationId: first.control.operationId, timeoutMs: 5000 }
+  await assert.rejects(h.api.workflow(args), /Confirm/)
+  const fixed = await h.api.workflow({ ...args, confirm: true })
+  assert.equal(fixed.status, 'awaiting_review', fixed.error)
+  assert.deepEqual(fixed.control.evidence, { required: 1, missing: [] })
+  assert.equal(fixed.control.checks[0].reviewCheck, 1)
+  assert.equal(fixed.tasks[0].operationId, first.tasks[0].operationId)
+  assert.equal(h.requests.length, 3)
+  assert.equal(h.requests[1].sessionId, h.requests[2].sessionId)
+  assert.ok(h.requests[2].content[0].text.includes(requiredCheck.command))
+  assert.doesNotMatch(h.requests[2].content[0].text, /No tools/)
+  assert.equal(fixed.revisions, 0)
+  await h.state.saving
+  const api = await h.cold()
+  const restored = await api.workflow({ workflowId })
+  assert.deepEqual(restored.control.evidence, fixed.control.evidence)
+  assert.equal((await api.workflow({ workflowId, action: 'accept', feedback: 'checked' })).status, 'completed')
+})
+
+test('joint review rejects another suite, insufficient counts, failed checks and stale revisions', async t => {
+  const h = await fixture(t)
+  for (const [command, count, exitCode] of [
+    ['node --test unrelated.js', 2, 0], [requiredCheck.command, 1, 0], [requiredCheck.command, 2, 1],
+  ]) {
+    h.service.reply = req => {
+      if (!req.content[0].text.startsWith('Review only')) return 'done'
+      observedRun(h, req, command, count, exitCode)
+      return okVerdict
+    }
+    const denied = await reviewRun(h)
+    assert.equal(denied.status, 'blocked')
+    assert.equal(denied.errorCode, exitCode ? 'checkFailed' : 'reviewEvidence')
+    assert.doesNotMatch(JSON.stringify(denied), /unrelated\.js|api\.test\.js/)
+  }
+  let rounds = 0
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) return 'ok'
+    if (++rounds === 1) observedRun(h, req, requiredCheck.command)
+    return okVerdict
+  }
+  const first = await reviewRun(h)
+  assert.equal(first.status, 'awaiting_review')
+  const next = await h.api.workflow({ workflowId: first.workflowId, action: 'revise', task: 'a', feedback: 'add tests', timeoutMs: 5000 })
+  assert.equal(next.status, 'blocked')
+  assert.equal(next.errorCode, 'reviewEvidence')
+})
+
+test('verified checks survive a format-only correction, pending checks cannot be replayed as passed', async t => {
+  const h = await fixture(t)
+  let n = 0
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) return 'done'
+    if (++n > 1) return okVerdict
+    observedRun(h, req, requiredCheck.command)
+    return 'preface ' + okVerdict
+  }
+  const run = await reviewRun(h)
+  assert.equal(run.errorCode, 'reviewFormat')
+  const fix = await h.api.workflow({ workflowId: run.workflowId, action: 'retry_review', confirm: true,
+    operationId: run.control.operationId, timeoutMs: 5000 })
+  assert.equal(fix.status, 'awaiting_review')
+  assert.deepEqual(fix.control.evidence.missing, [])
+  assert.match(h.requests.at(-1).content[0].text, /No tools/)
+  h.state.operations.get(run.control.operationId).checks[0].status = 'unknown'
+  await assert.rejects(h.api.workflow({ workflowId: run.workflowId, action: 'accept', feedback: 'ok' }), /not verified/)
+})
+
+test('review without declared checks reports tool activity without scoring the review', async t => {
+  const h = await fixture(t)
+  h.service.reply = req => {
+    if (req.content[0].text.startsWith('Review only')) return okVerdict
+    observedRun(h, req, 'npm test')
+    return 'ok'
+  }
+  const run = await reviewRun(h, { reviewChecks: undefined })
+  assert.equal(run.status, 'awaiting_review')
+  assert.equal(run.control.evidence, undefined)
+  assert.equal(run.control.toolCalls, 0)
+  assert.match(h.requests.at(-1).content[0].text, /"result":"ok"/)
+  assert.equal((await h.api.workflow({ workflowId: run.workflowId, action: 'accept', feedback: 'checked' })).status, 'completed')
+})
+
+test('evidence handoff retains middle references, limitations, scoped paths and previous check counts', () => {
+  const task = { ...job('fix'), correction: 'cover a new case', text: 'x'.repeat(3000) +
+    '\nsrc/core.ts:124-128 found a defect\nRisk: partial retry\n' + 'y'.repeat(3000) + 'final caveat',
+    status: 'completed', worker: 'ours', operationId: 'op', history: [{ operationId: 'op', status: 'completed' }] }
+  const flow = { id: 'flow', goal: 'ship', stage: 'independent', independentReview: true, tasks: [task] }
+  const op = { workflowId: flow.id, taskName: task.worker, checks: [{ runner: 'node --test', status: 'passed', counts: { pass: 3 } }],
+    activities: [{ kind: 'read', file: 'src/foo.js', status: 'returned' }, { kind: 'read', file: 'failed.js', status: 'failed' }] }
+  const state = { operations: new Map([['op', op]]) }
+  const prompt = reviewPrompt(flow, state)
+  assert.match(prompt, /core.ts:124-128/)
+  assert.match(prompt, /Risk: partial retry/)
+  assert.match(prompt, /final caveat/)
+  assert.match(prompt, /observedPaths.*src\/foo.js/)
+  assert.doesNotMatch(prompt, /failed\.js|y{1201}/)
+  assert.match(assignment(flow, task, state), /"pass":3/)
+  assert.match(assignment(flow, task, state), /src\/foo.js/)
+  op.workflowId = 'foreign'
+  assert.doesNotMatch(assignment(flow, task, state), /"pass":3/)
+  assert.doesNotMatch(reviewPrompt(flow, state), /src\/foo.js/)
+})
+
+test('joint review follows up only on missing checks and preserves the reviewer’s dissent', async t => {
+  const h = await fixture(t)
+  let n = 0
+  h.service.reply = req => {
+    if (!req.content[0].text.startsWith('Review only')) return 'ok'
+    if (++n === 1) {
+      observedRun(h, req, requiredCheck.command)
+      return okVerdict
+    }
+    observedRun(h, req, 'npm run lint')
+    return '{"accept":false,"task":"a","reason":"wrong logic in a.js"}'
+  }
+  const first = await reviewRun(h, { reviewChecks: [requiredCheck, { command: 'npm run lint' }] })
+  assert.deepEqual(first.control.evidence.missing, [2])
+  const retry = await h.api.workflow({ workflowId: first.workflowId, action: 'retry_review',
+    operationId: first.control.operationId, confirm: true, timeoutMs: 5000 })
+  assert.deepEqual(retry.control.evidence.missing, [])
+  assert.equal(retry.status, 'awaiting_review')
+  assert.equal(retry.reviews.at(-1).verdict, 'revise')
+  const last = h.requests.at(-1).content[0].text
+  assert.match(last, /npm run lint/)
+  assert.ok(!last.includes(requiredCheck.command))
+  assert.equal(h.requests.length, 3)
+})
+
+test('unverified exploratory checks warn without blocking dependencies or acceptance', async t => {
+  const h = await fixture(t)
+  h.service.reply = req => {
+    if (req.content[0].text.startsWith('Review only')) {
+      observedRun(h, req, requiredCheck.command)
+      return okVerdict
+    }
+    observedRun(h, req, 'node --test private.test.js 2>&1 | tail -25', 10)
+    observedRun(h, req, 'node --test other.test.js', 10, 0, 'other')
+    return 'All ten passed'
+  }
+  const row = await reviewRun(h, { tasks: [job('a'), job('b', ['a'])] })
+  assert.equal(row.status, 'awaiting_review')
+  assert.deepEqual(row.tasks[0].evidence, { required: 0, missing: [], unverified: 1 })
+  assert.equal(row.tasks[0].checks.length, 1)
+  assert.equal(row.tasks[1].status, 'completed')
+  assert.equal(h.requests.length, 3)
+  assert.match(h.requests[2].content[0].text, /"unverified":1/)
+  await h.state.saving
+  const saved = await readFile(h.settings.workersFile, 'utf8')
+  assert.doesNotMatch(saved, /private\.test|tail -25|other\.test/)
+  const cold = await h.cold()
+  assert.equal((await cold.workflow({ workflowId: row.workflowId })).tasks[0].evidence.unverified, 1)
+  assert.equal((await cold.workflow({ workflowId: row.workflowId, action: 'accept', feedback: 'verified' })).status, 'completed')
+})
+
+test('worker receipts require every exact command on the current attempt and recheck on acceptance', async t => {
+  const h = await fixture(t)
+  const other = { command: 'npm run lint' }
+  const tasks = [{ ...job('a'), requiredChecks: [requiredCheck, other] }]
+  let turn = 0
+  h.service.reply = req => {
+    if (req.content[0].text.startsWith('Review only')) {
+      observedRun(h, req, requiredCheck.command)
+      return okVerdict
+    }
+    turn++
+    if (turn !== 3) observedRun(h, req, requiredCheck.command, turn === 1 ? 1 : 2)
+    if (turn > 1) observedRun(h, req, other.command, 1, 0, 'lint')
+    if (turn === 3) observedRun(h, req, 'npm test', 1, 0, 'extra')
+    return 'All passed'
+  }
+  const first = await reviewRun(h, { tasks, maxRevisions: 2 })
+  assert.equal(first.status, 'blocked')
+  assert.deepEqual(first.tasks[0].evidence.missing, [1, 2])
+  assert.equal(h.requests.length, 1)
+  assert.ok(h.requests[0].content[0].text.includes(requiredCheck.command))
+  const workflowId = first.workflowId
+  const revise = { workflowId, action: 'revise', task: 'a', feedback: 'verify', timeoutMs: 5000 }
+  const next = await h.api.workflow(revise)
+  assert.equal(next.status, 'awaiting_review', next.error)
+  assert.deepEqual(next.tasks[0].evidence.missing, [])
+  assert.deepEqual(next.tasks[0].checks.map(c => c.taskCheck), [1, 2])
+  assert.equal(next.control.checks[0].taskCheck, undefined)
+  assert.doesNotMatch(JSON.stringify(next), /api\.test\.js/)
+  await h.state.saving
+  const cold = await h.cold()
+  assert.deepEqual((await cold.workflow({ workflowId })).tasks[0].evidence.missing, [])
+  const op = h.state.operations.get(next.tasks[0].operationId)
+  op.checks[0].status = 'unknown'
+  await assert.rejects(h.api.workflow({ workflowId, action: 'accept', feedback: 'OK' }), /Worker verification/)
+  op.checks[0].status = 'passed'
+  await assert.rejects(h.api.workflow({ ...revise, additionalChecks: [other] }), /distinct/)
+  const third = await h.api.workflow({ ...revise, additionalChecks: [{ command: 'npm test' }] })
+  assert.equal(third.revisions, 2)
+  assert.equal(third.status, 'blocked')
+  assert.deepEqual(third.tasks[0].evidence.missing, [1])
+  assert.equal(h.requests.length, 4)
+})
+
+test('worker checks require exact foreground receipts only for declared commands', async t => {
+  const h = await fixture(t)
+  const tasks = [{ ...job('a'), requiredChecks: [requiredCheck] }, job('b', ['a'])]
+  await assert.rejects(reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [{ command: 'npm test | tail' }] }] }), /commands/)
+  h.service.reply = req => {
+    observedRun(h, req, requiredCheck.command + ' | tail')
+    return 'passed'
+  }
+  const blocked = await reviewRun(h, { tasks })
+  assert.equal(blocked.tasks[0].errorCode, 'taskEvidence')
+  assert.deepEqual(blocked.tasks[0].evidence.missing, [1])
+  assert.equal(blocked.tasks[1].status, 'queued')
+  assert.equal(h.requests.length, 1)
+  h.service.reply = req => {
+    observedRun(h, req, 'npm test | tail')
+    observedRun(h, req, requiredCheck.command, 2, 0, 'verified')
+    return 'Results and limitations'
+  }
+  const ok = await reviewRun(h, { tasks, independentReview: false, reviewChecks: undefined })
+  assert.equal(ok.status, 'awaiting_review')
+  assert.deepEqual(ok.tasks[0].evidence, { required: 1, missing: [], unverified: 1 })
+  assert.equal(ok.tasks[1].status, 'completed')
+})
+
+test('revision-only checks expire on the next attempt without rerunning unrelated work', async t => {
+  const h = await fixture(t)
+  const tasks = [{ ...job('a'), requiredChecks: [requiredCheck] }, job('b')]
+  h.service.reply = req => {
+    const prompt = req.content[0].text
+    if (prompt.includes(requiredCheck.command)) observedRun(h, req, requiredCheck.command)
+    if (prompt.split('\n').includes('npm run lint')) observedRun(h, req, 'npm run lint', 1, 0, 'lint')
+    return prompt.startsWith('Review only') ? okVerdict : 'Risk: incomplete logs'
+  }
+  const run = await reviewRun(h, { tasks, maxRevisions: 2 })
+  const revise = { workflowId: run.workflowId, action: 'revise', task: 'a', feedback: 'verify', timeoutMs: 5000 }
+  const extra = await h.api.workflow({ ...revise, additionalChecks: [{ command: 'npm run lint' }] })
+  assert.equal(extra.status, 'awaiting_review', extra.error)
+  assert.equal(extra.tasks[0].evidence.required, 2)
+  await h.state.saving
+  const cold = await h.cold()
+  assert.equal((await cold.workflow({ workflowId: run.workflowId })).tasks[0].evidence.required, 2)
+  const next = await h.api.workflow(revise)
+  assert.equal(next.status, 'awaiting_review', next.error)
+  assert.equal(next.tasks[0].evidence.required, 1)
+  assert.deepEqual(next.tasks[0].checks.map(c => c.runner), ['node --test'])
+  assert.equal(next.tasks[1].operationId, run.tasks[1].operationId)
+  assert.equal(h.requests.filter(r => r.content[0].text.split('\n').includes('npm run lint')).length, 1)
+  assert.match(h.requests.at(-1).content[0].text, /Risk: incomplete logs/)
+})
+
+test('reviewers can explain a veto without doing unnecessary checks, but missing checks still forbid acceptance', async t => {
+  const h = await fixture(t)
+  h.service.reply = req => req.content[0].text.startsWith('Review only')
+    ? '{"accept":false,"task":"a","reason":"missing error handling"}' : 'done'
+  const row = await reviewRun(h)
+  assert.equal(row.status, 'awaiting_review')
+  assert.equal(row.reviews.at(-1).verdict, 'revise')
+  assert.equal(row.review, 'missing error handling')
+  assert.deepEqual(row.control.evidence.missing, [1])
+  assert.equal(row.canRetryReview, undefined)
+  await assert.rejects(h.api.workflow({ workflowId: row.workflowId, action: 'accept', feedback: 'ignore' }), /not verified/)
+})

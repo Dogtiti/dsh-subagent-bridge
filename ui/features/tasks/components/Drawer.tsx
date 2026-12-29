@@ -76,6 +76,8 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
             </details>
           )}
           <h3>{t('phaseResult')}</h3>
+          {info.scopeWarnings?.map(reason => <p key={reason} className={s.error}>{t(reason)}</p>)}
+          {info.canRetryReview && <p>{t(info.diagnostic?.code === 'reviewEvidence' ? 'retryEvidenceHint' : 'retryReviewHint')}</p>}
           {info.budgetExceeded && <p className={s.error}>{t('limit')}</p>}
           {info.questions.map((q, i) => (
             <p className={s.notice} key={i}>

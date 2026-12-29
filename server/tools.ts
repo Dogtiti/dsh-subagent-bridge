@@ -256,6 +256,10 @@ for (const tool of TOOLS) {
   })
   if (tool.name === 'dsh_list_workers') tool.inputSchema = schema({ root: string, status: string, offset: number, limit: number, include_text: { ...bool, description: 'False for compact IDs only. Advance offset by rows returned until empty.' }, includeResults: bool })
 }
+const checks = {
+  type: 'array', minItems: 1, maxItems: 12,
+  items: schema({ command: string, minPassed: { type: 'integer', minimum: 1 } }, ['command']),
+}
 const tasks = { type: 'array', minItems: 1, maxItems: 24, items: schema({
   name: string, type: string, message: string, model: string, reasoningEffort: string, dependsOn: strings,
   files: { ...strings, description: 'Owned project-relative paths, [] for read-only. Required in orchestration.' },
@@ -281,9 +285,19 @@ add('dsh_worktree', 'Inspect isolated changes. Applying selected files or removi
 add('dsh_batch', 'Run a dependency graph on DSH. Off blocks new batches. Manual requires a hook grant. Use returned workflowId to continue waiting, never resubmit. Default autoClose true.', batch, ['tasks'])
 add('dsh_policy', 'Read the project mode, planning, routing and acceptance rules before orchestration.', { cwd: string, hook: { type: 'string', enum: ['UserPromptSubmit', 'PreToolUse'], description: 'Reserved for the local Codex hook. Returns only activation metadata.' } })
 add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent request alone does not select DSH. Pass a goal and absolute cwd. Caller planner supplies tasks with files and acceptance. DSH executors only. Track via dsh_workflow.', {
-  ...batch, compactTools: { type: 'boolean', description: 'Limit development, research and planning turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
+  ...batch,
+  tasks: { ...tasks, items: schema({
+    ...tasks.items.properties,
+    requiredChecks: { ...checks, description: 'Exact foreground checks this worker must pass on each attempt. No secrets. minPassed requires node --test.' },
+  }, ['name', 'message', 'files', 'acceptance']) },
+  reviewChecks: {
+    ...checks,
+    description: 'Required independent reviewer checks per revision in the shared checkout. Give exact foreground test commands without secrets. The reviewer must run them via bash. The bridge only observes. minPassed requires node --test counts.',
+  },
+  compactTools: { type: 'boolean', description: 'Limit development, research and planning turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
-add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
+add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. If canRetryReview, retry_review with current control.operationId and confirm:true requests one paid follow-up with the same reviewer for missing evidence or a malformed verdict. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
+  additionalChecks: { ...checks, description: 'Only for this revision of the named task. Add focused checks to its original requirements.' },
   cwd: string, request_id: requestId, attention: bool, createdAfter: { ...number, description: 'Unix milliseconds (inclusive)' },
   evidence: schema({
     repo: { ...string, description: 'GitHub owner/repo. Caller observation only. Never grants approval.' },
@@ -295,5 +309,5 @@ add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via d
   compact: { ...bool, description: 'Short status snapshot with revision. Read full status for all reports.' },
   since: { ...string, description: 'Last revision. Wait up to timeoutMs for changed tasks. Replace on reset, otherwise merge by name.' },
   manualGrant: batch.manualGrant, workflowId: string, operationId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
-  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse', 'evidence'] },
+  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse', 'evidence', 'retry_review'] },
 })

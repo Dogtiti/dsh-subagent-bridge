@@ -4,7 +4,11 @@ import type { HostEvent } from './host.js'
 const runners =
   /^(?:(?:npm|yarn|pnpm|bun) (?:run )?(?:test|lint|typecheck|check|build)(?::[a-zA-Z0-9_-]+)?|node --test|go test|cargo test|(?:python3? -m )?(?:pytest|unittest)|(?:npx )?(?:jest|vitest|playwright test)|make (?:test|check)|dotnet test|mvn test)(?=\s|$)/
 
-export function observeCheck(calls: Map<string,Check>, event: HostEvent) {
+export function checkRunner(command: string) {
+  if (!/[\x00-\x1f;&|\x60$<>]/.test(command)) return command.match(runners)?.[0]
+}
+
+export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverified?: Set<string>) {
   const data = event.data
   if (event.type === 'tool/call' && data?.name === 'bash' && data.callId) {
     let args = data.arguments
@@ -16,9 +20,17 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent) {
       }
     }
     if (!args || typeof args === 'string') return
-    const command = args.command?.trim?.()
-    if (!command || args.run_in_background || /[;&|\n\`$<>]/.test(command)) return
-    const runner = command.match(runners)?.[0]
+    const command = typeof args.command === 'string' && args.command.trim()
+    if (!command) return
+    // Even without a declared contract, a recognized runner behind a pipe
+    // cannot be credited. A subsequent direct run may resolve this warning.
+    // This prefix is only a comparison key. Never execute it or persist it.
+    if (unverified && runners.test(command) && (args.run_in_background || /[|<>]/.test(command))) {
+      const prefix = command.split(/\s+\d*(?:>>?|<|\|)|[|<>]/, 1)[0].trim()
+      unverified.add(prefix)
+    }
+    if (args.run_in_background) return
+    const runner = checkRunner(command)
     if (runner) {
       // Keep the command in an ephemeral comparison key only. A different
       // command with the same runner must not mask a failing suite.
@@ -61,6 +73,7 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent) {
     check.status = 'passed'
   if (check.status === 'failed' && check.afterFailure) return true
   if (check.status === 'passed') {
+    if (check.command) unverified?.delete(check.command)
     for (const prior of calls.values()) {
       if (prior === check) break
       if (prior.command === check.command && prior.status === 'failed') prior.retried = true

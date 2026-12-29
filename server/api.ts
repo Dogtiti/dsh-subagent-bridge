@@ -446,7 +446,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
     },
 
-    async followup({ client, worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId }: DispatchOptions & { worker: string; message: string }) {
+    async followup({ client, worker, message, model, reasoningEffort, mode, type, budget, retry, workflowId, repairFor }: DispatchOptions & { worker: string; message: string; repairFor?: string }) {
       checkBudget(state, settings, budget)
       const target = resolveWorker(state, worker)
       if (target === undefined) throw new Error(`unknown worker ${JSON.stringify(worker)}`)
@@ -469,6 +469,10 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         const { appliedModel, remaining, skippedModels } = await routeModel(ctx, state, settings, target.sessionId, record.root, { type, model, reasoningEffort, remaining: retry?.remaining })
         if (record.status === 'closed') throw new Error('that worker was closed before dispatch')
         const before = Number(sessions()?.get?.(target.sessionId)?.seq ?? 0)
+        const repair = repairFor ? state.operations.get(repairFor) : undefined
+        if (repairFor && (!repair || repair.operationId !== record.operationId || repair.sessionId !== target.sessionId ||
+            repair.workflowId !== workflowId || before !== repair.endCursor || record.handedOff))
+          throw new BridgeError('cannotRetryReview')
         const deliveryMode = mode === 'steer' ? 'steer' : 'queue'
         transaction = prepareDispatch(record, before, 'followup', deliveryMode, previous, { client, type, appliedModel, remaining, skippedModels, budget, message, reasoningEffort, retry, workflowId })
         await saveWorkers(settings, state)
@@ -477,6 +481,12 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
           transaction.rollback('cancelled')
           await saveWorkers(settings, state)
           throw new Error('that worker was closed before dispatch')
+        }
+        if (repair && (sessions()?.get?.(target.sessionId)?.seq !== repair.endCursor ||
+            transaction.operation.busyAtDispatch || record.handedOff)) {
+          transaction.rollback('cancelled')
+          await saveWorkers(settings, state)
+          throw new BridgeError('cannotRetryReview')
         }
         let accepted
         try {

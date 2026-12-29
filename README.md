@@ -179,6 +179,16 @@ await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 8
 
 Keep `workflowId`. Studio can copy a read-only query from the task drawer. With `changed: false`, keep your current snapshot. With `reset: true`, replace it. Otherwise merge tasks by name, drop `removed` names and use the new status and control fields. Refresh without `compact` or `since` before deciding. A pending question may wake the wait early. Answer only from a fresh live question. A cursor expires after restart or eviction. Keys expire when their workflows leave the registry, which prunes finished history above 100 workflows. Inspect the project before resubmitting a missing key.
 
+For independent review in a shared checkout, pass `independentReview: true` and `reviewChecks: [{ command: "node --test test/api.test.mjs", minPassed: 2 }]` to `dsh_orchestrate`. The reviewer runs the requested checks each revision. The bridge matches observed commands and results and blocks acceptance if evidence is missing. Keep secrets out of task specifications and commands.
+
+For caller-planned work, use `tasks[].requiredChecks` for mandatory checks on each attempt, using the `reviewChecks` format. A revision reruns only the named task and affected dependents. Commands in `additionalChecks` apply only to the named task for that revision.
+
+Run mandatory checks in separate foreground bash calls. Pipes, redirects and background commands cannot prove success. Unverified exploratory runs appear in `tasks[].evidence.unverified` and do not block delivery on their own. Missing mandatory receipts still block dependent work or acceptance. Evaluate the actual receipts, code and reported risks before accepting.
+
+When `canRetryReview` is true, read the original reply and `control.evidence`. After confirmation in the calling conversation, request one paid follow-up using `dsh_workflow({ workflowId, action: "retry_review", operationId: control.operationId, confirm: true })`. The original reviewer completes missing checks or corrects the verdict format. Earlier receipts are retained and workers are not rerun. Studio only displays a hint. Both kinds of follow-up start a new operation in the original session. Format correction parses a new response without requesting more checks. Evidence follow-up can use tools.
+
+Reviewers receive bounded excerpts that prioritize source references, caveats and observed checks. They verify affected code and skip valid checks unless explicitly required. Tool filtering is best effort. If it cannot be applied, `toolScope.unsupported` and `toolScope.reason` explain the gap in new receipts. Check Studio for warnings. A tool filter is not a sandbox.
+
 ### Record an observed GitHub check
 
 After reading the PR and its Actions run with your existing client, record the observation on the workflow. Supply the current numeric `revisions` from the workflow and the run's actual commit. Use `ci: "unknown"` and omit `runId` and `runHead` when no run is available.
