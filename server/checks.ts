@@ -8,6 +8,29 @@ export function checkRunner(command: string) {
   if (!/[\x00-\x1f;&|\x60$<>]/.test(command)) return command.match(runners)?.[0]
 }
 
+// DSH spill-policy appends a storage notice after the Bash exit marker.
+// Only the retained tail can describe the final status and test counts.
+const spillNotice = /^\((?:Omitted \d+ bytes\.|More bytes were omitted\.)?(?: Omitted \d+ images\.)? Full formatted result stored at: /
+const gap = '\n\n[...]\n\n'
+
+function bashOutput(text: unknown) {
+  if (typeof text !== 'string') return ''
+  const output = text.trimEnd()
+  if (!output.endsWith(')')) return output
+  const normalized = output.replaceAll('\r\n', '\n')
+  const separator = normalized.lastIndexOf('\n\n(')
+  if (!spillNotice.test(normalized.slice(separator < 0 ? 0 : separator + 2))) return output
+  if (separator < 0) return ''
+  const body = normalized.slice(0, separator)
+  const split = body.lastIndexOf(gap)
+  if (split < 0) return body.trimEnd()
+  const tail = body.slice(split + gap.length)
+  // A tiny retention budget can leave only the end of a status marker.
+  // Require a line boundary or a complete marker before inferring success.
+  if (!tail.includes('\n') && !tail.startsWith('[')) return ''
+  return tail.trimEnd()
+}
+
 export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverified?: Set<string>) {
   const data = event.data
   if (event.type === 'tool/call' && data?.name === 'bash' && data.callId) {
@@ -41,6 +64,7 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
       Object.defineProperties(check, {
         command: { value: command },
         afterFailure: { value: previous?.status === 'failed' },
+        program: { value: data.subCallId && data.rootCallId },
       })
       calls.set(data.callId, check)
     }
@@ -51,7 +75,7 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
   if (!id) return
   const check = calls.get(id)
   if (!check || check.status !== 'unknown') return
-  const last = message?.content?.at?.(-1)?.text?.trim?.() ?? ''
+  const last = bashOutput(message?.content?.at?.(-1)?.text)
   if (check.runner === 'node --test') {
     const counts: Record<string, number> = {}
     for (const match of last.matchAll(/^(?:#|ℹ) (tests|pass|fail|skipped|cancelled|todo) (\d+)\s*$/gm))
@@ -59,19 +83,29 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
     if (Number.isSafeInteger(counts.tests) && Number.isSafeInteger(counts.pass) && Number.isSafeInteger(counts.fail))
       check.counts = counts
   }
-  const exit = data.meta?.exitCode ?? data.exitCode ?? last.match(/\[exit code: (\d+)\]$/)?.[1]
+  const marker = last.match(/\[exit code: ([^\]\r\n]*)\]$/)?.[1]
+  const exit = data.meta?.exitCode ?? data.exitCode ?? (marker && /^\d+$/.test(marker) ? marker : undefined)
   if (exit != null && Number.isInteger(Number(exit))) check.exitCode = Number(exit)
   if (message?.isError || data.error || check.counts?.fail || check.counts?.cancelled || /\[(?:killed by signal:|timed out after|stopped:)/.test(last))
     check.status = 'failed'
   else if (check.exitCode != null) check.status = check.exitCode === 0 ? 'passed' : 'failed'
+  else if (marker === 'null') check.status = 'failed'
   // DSH foreground bash appends a marker only for a nonzero exit or interruption.
   else if (
-    last &&
+    last && marker === undefined &&
     !/\[(?:still running|background job|running in background)/i.test(last) &&
     !Object.hasOwn(data.meta ?? {}, 'exitCode')
   )
     check.status = 'passed'
   if (check.status === 'failed' && check.afterFailure) return true
+  if (check.status === 'failed' && check.program) {
+    // Bash is exclusive within run_code, but DSH can persist a long result
+    // after later calls. Check both neighbors in dispatch order on arrival.
+    const series = [...calls.values()].filter(c => c.program === check.program && c.command === check.command)
+    const i = series.indexOf(check)
+    if (series[i - 1]?.status === 'failed' || series[i + 1]?.status === 'failed') return true
+    if (series.slice(i + 1).some(c => c.status === 'passed')) check.retried = true
+  }
   if (check.status === 'passed') {
     if (check.command) unverified?.delete(check.command)
     for (const prior of calls.values()) {

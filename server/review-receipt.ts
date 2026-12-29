@@ -1,4 +1,4 @@
-import { requireReviewEvidence, reviewEvidence } from './review-checks.js'
+import { evidenceChecks, requireReviewEvidence, reviewEvidence } from './review-checks.js'
 import { BridgeError } from './diagnostics.js'
 import type { Host } from './host.js'
 import type { Job, State, Workflow } from './types.js'
@@ -102,7 +102,7 @@ export function retryableReview(flow: Workflow, state: State, ctx: Host) {
   if (!op || !worker || worker.handedOff || worker.operationId !== op.operationId ||
       worker.sessionId !== op.sessionId || worker.workflowId !== flow.id || !state.owned.has(op.sessionId) ||
       op.wasUncertain || op.cancelRequested || op.queued || op.busyAtDispatch ||
-      op.checks?.some(check => check.reviewCheck && check.status === 'unknown') ||
+      evidenceChecks(op).some(check => check.reviewCheck && check.status === 'unknown') ||
       state.pendingDispatch.has(op.sessionId) || state.openQuestions.has(op.sessionId)) return
   const session = ctx.get('sessions')?.get(op.sessionId)
   if (!session || !Number.isSafeInteger(op.endCursor) || session.seq !== op.endCursor) return

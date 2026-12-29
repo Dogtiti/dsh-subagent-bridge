@@ -39,6 +39,7 @@ export type Check = {
   reviewCheck?: number
   taskCheck?: number
   afterFailure?: boolean
+  program?: string
   retried?: boolean
 }
 export type Worktree = { path: string; repo: string; branch: string; base: string; removed?: boolean }
@@ -125,6 +126,7 @@ export interface Operation extends OperationInput, Receipt {
   handedOff?: boolean
   cancelRequested?: boolean
   checks?: Check[]
+  earlierChecks?: Check[]
   checkLimit?: boolean
   checkStopRequested?: boolean
   failedChecks?: boolean

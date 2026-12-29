@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**v1.4.0** 支持跨会话找回编排任务、等待增量更新，并关联主会话核对过的 PR 和 CI 记录。 [更新说明](docs/releases/v1.4.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.4.1** 长任务和重启后保留当轮必测结果，支持识别 DSH 通过 `run_code` 调用 Bash 的检查回执。 [更新说明](docs/releases/v1.4.1.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-zh.webp" width="100%" alt="搜索功能示例。从实时流定位等待答复的高亮任务，在完整星轨预览返工影响，再对照独立审查报告与编排决策。">
 
@@ -391,7 +391,7 @@ npm run test:codex
 
 `npm test` 检查桥的行为和 MCP 工具契约。回归测试模拟 50 个带简短结果和用量统计的任务，要求 `dsh_list_workers` 默认返回的文本不超过 42 KiB。测试用 UTF-8 字节数衡量响应体积，实际 Token 数取决于模型。
 
-`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5、0.3.0-rc.1 至 rc.5 和 0.4.0-rc.1 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
+`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
 
 GitHub Actions 在 PR、推送到 `main` 和推送 `v*` 标签时运行 `tests (22)` 与 `tests (24)`。两组检查都测试解压后的安装包，Node 24 还会运行 DSH 兼容性测试。发布前可将 `vX.Y.Z` 换成计划使用的标签，执行 `RELEASE_TAG=vX.Y.Z npm run pack:release`，核对标签与 `package.json` 的版本。CI 校验标签和安装包，npm 仍需手动发布。
 

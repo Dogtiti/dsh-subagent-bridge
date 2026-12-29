@@ -1908,6 +1908,243 @@ function observedRun(h, req, command, pass = 2, exitCode = 0, callId = 'test') {
   }, meta: { exitCode } })
 }
 
+function fillCheckWindow(h, req) {
+  for (let i = 0; i < 40; i++) observedRun(h, req, 'npm run lint -- ' + i, 1, 0, 'lint-' + i)
+}
+
+test('worker and independent evidence survive the display window and restart, but not a revision', async t => {
+  const h = await fixture(t)
+  let revised = false
+  h.service.reply = req => {
+    const review = req.content[0].text.startsWith('Review only')
+    if (!revised) observedRun(h, req, requiredCheck.command)
+    observedRun(h, req, requiredCheck.command, 1, 0, 'short')
+    fillCheckWindow(h, req)
+    return review ? okVerdict : 'done'
+  }
+  const first = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [requiredCheck] }] })
+  assert.equal(first.status, 'awaiting_review', first.error)
+  const { workflowId } = first
+  await h.state.saving
+  const cold = await h.cold()
+  const restored = await cold.workflow({ workflowId })
+  for (const result of [first, restored]) {
+    for (const attempt of [result.tasks[0], result.control]) {
+      assert.deepEqual(attempt.evidence.missing, [])
+      assert.equal(attempt.checks.length, 40)
+      assert.ok(attempt.checks.every(c => c.runner === 'npm run lint'))
+    }
+    assert.doesNotMatch(JSON.stringify(result), /api\.test\.js|lint --|earlierChecks/)
+  }
+  revised = true
+  const revision = await h.api.workflow({ workflowId, action: 'revise', task: 'a', feedback: 'check again', timeoutMs: 5000 })
+  assert.equal(revision.status, 'blocked')
+  assert.deepEqual(revision.tasks[0].evidence.missing, [1])
+})
+
+test('a revision awaiting dispatch cannot reuse the previous supplemental check by index', async t => {
+  const h = await fixture(t)
+  const { workflowId } = await h.api.orchestrate({
+    cwd: h.dir, goal: 'verify', tasks: [job('a')], maxRevisions: 2, timeoutMs: 5000,
+  })
+  const revise = { workflowId, action: 'revise', task: 'a', feedback: 'verify' }
+  h.service.reply = req => {
+    observedRun(h, req, 'npm test')
+    fillCheckWindow(h, req)
+    return 'done'
+  }
+  const first = await h.api.workflow({ ...revise, additionalChecks: [{ command: 'npm test' }], timeoutMs: 5000 })
+  assert.equal(first.status, 'awaiting_review')
+  assert.deepEqual(first.tasks[0].evidence.missing, [])
+  const get = h.ctx.get
+  h.ctx.get = key => key === 'sessionController' ? undefined : get(key)
+  const next = await h.api.workflow({ ...revise, additionalChecks: [{ command: 'go test ./...' }] })
+  const refused = await h.api.workflow({ workflowId, timeoutMs: 5000 })
+  assert.equal(refused.status, 'blocked')
+  for (const result of [next, refused]) {
+    assert.equal(result.tasks[0].operationId, first.tasks[0].operationId)
+    assert.deepEqual(result.tasks[0].evidence.missing, [1])
+  }
+})
+
+test('an early failed or unresolved review check cannot be hidden by later checks', async t => {
+  const h = await fixture(t)
+  for (const failed of [true, false]) {
+    h.service.reply = req => {
+      if (!req.content[0].text.startsWith('Review only')) return 'done'
+      if (failed) observedRun(h, req, requiredCheck.command, 2, 1)
+      else h.emit(h.sessions.get(req.sessionId), 'tool/call', {
+        name: 'bash', callId: 'pending', arguments: { command: requiredCheck.command },
+      })
+      fillCheckWindow(h, req)
+      return okVerdict
+    }
+    const result = await reviewRun(h)
+    assert.equal(result.status, 'blocked')
+    assert.equal(result.errorCode, failed ? 'checkFailed' : 'reviewEvidence')
+    assert.ok(!result.canRetryReview)
+  }
+})
+
+test('a pass cannot cover an unfinished repeat of the same required check across the history window', async t => {
+  const h = await fixture(t)
+  for (const review of [false, true]) {
+    h.service.reply = req => {
+      const isReview = req.content[0].text.startsWith('Review only')
+      observedRun(h, req, requiredCheck.command)
+      if (review !== isReview) return isReview ? okVerdict : 'done'
+      const s = h.sessions.get(req.sessionId)
+      if (review) fillCheckWindow(h, req)
+      const sub = { rootCallId: 'p', parentCallId: 'p', subCallId: 'check', name: 'bash',
+        arguments: { command: requiredCheck.command } }
+      h.emit(s, 'tool/call', { name: 'run_code', callId: 'p' })
+      h.emit(s, 'tool/ptc-dispatch-start', sub)
+      h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: false, content: [
+        { type: 'text', text: '[still running after 30000ms; moved to background job 01]' },
+      ] })
+      h.emit(s, 'tool/result', { message: { toolCallId: 'p', content: [] } })
+      if (!review) fillCheckWindow(h, req)
+      return isReview ? okVerdict : 'done'
+    }
+    const run = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [requiredCheck] }] })
+    const { workflowId } = run
+    await h.state.saving
+    const cold = await h.cold()
+    for (const result of [run, await cold.workflow({ workflowId })]) {
+      assert.equal(result.status, 'blocked')
+      const attempt = review ? result.control : result.tasks[0]
+      assert.equal((review ? result : attempt).errorCode, review ? 'reviewEvidence' : 'taskEvidence')
+      assert.deepEqual(attempt.evidence.missing, [1])
+      assert.ok(!result.canRetryReview)
+    }
+    await assert.rejects(cold.workflow({ workflowId, action: 'accept', feedback: 'ok' }))
+  }
+})
+
+test('run_code retries follow Bash execution order even when long output is logged late', async t => {
+  const h = await fixture(t)
+  const command = 'npm test'
+  for (const twice of [false, true]) {
+    h.service.reply = req => {
+      const s = h.sessions.get(req.sessionId)
+      const sub = id => ({ rootCallId: 'p', parentCallId: 'p', subCallId: id, name: 'bash', arguments: { command } })
+      const start = id => h.emit(s, 'tool/ptc-dispatch-start', sub(id))
+      const end = (id, text) => h.emit(s, 'tool/ptc-dispatch', {
+        ...sub(id), isError: false, content: [{ type: 'text', text }],
+      })
+      h.emit(s, 'tool/call', { name: 'run_code', callId: 'p' })
+      start('a')
+      start('b')
+      end('b', twice ? '[exit code: 1]' : 'ok')
+      if (twice) {
+        start('c')
+        end('c', 'ok')
+      }
+      end('a', 'start\n\n[...]\n\nfailed\n[exit code: 1]\n\n(Omitted 80000 bytes. Full formatted result stored at: /tmp/log. Read it.)')
+      h.emit(s, 'tool/result', { message: { toolCallId: 'p', content: [] } })
+      return 'done'
+    }
+    const run = await h.api.orchestrate({ cwd: h.dir, goal: 'verify', timeoutMs: 5000,
+      tasks: [{ ...job('a'), requiredChecks: [{ command }] }] })
+    assert.equal(run.status, twice ? 'blocked' : 'awaiting_review')
+    if (twice) assert.equal(run.tasks[0].errorCode, 'repeatedCheck')
+    else assert.equal(run.tasks[0].checks[0].retried, true)
+  }
+})
+
+test('a failed Bash check before a spill notice blocks worker and independent acceptance', async t => {
+  const h = await fixture(t)
+  const command = 'npm test'
+  const content = [{ type: 'text', text: 'private log\n\n[...]\n\nfailed\n[exit code: 1]\n\n' +
+    '(Omitted 40000 bytes. Full formatted result stored at: /private/suite.log. Read for details.)' }]
+  for (const review of [false, true]) {
+    h.service.reply = req => {
+      const s = h.sessions.get(req.sessionId)
+      if (req.content[0].text.startsWith('Review only')) {
+        const sub = { rootCallId: 'p', parentCallId: 'p', subCallId: 'check', name: 'bash', arguments: { command } }
+        h.emit(s, 'tool/call', { name: 'run_code', callId: 'p' })
+        h.emit(s, 'tool/ptc-dispatch-start', sub)
+        h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: false, content })
+        h.emit(s, 'tool/result', { message: { toolCallId: 'p', content: [{ type: 'text', text: 'OK' }] } })
+        return okVerdict
+      }
+      if (review) observedRun(h, req, command)
+      else {
+        h.emit(s, 'tool/call', { name: 'bash', callId: 'check', arguments: { command } })
+        h.emit(s, 'tool/result', { message: { toolCallId: 'check', content } })
+      }
+      return 'All tests passed'
+    }
+    const run = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [{ command }] }], reviewChecks: [{ command }] })
+    assert.equal(run.status, 'blocked')
+    assert.equal((review ? run : run.tasks[0]).errorCode, 'checkFailed')
+    const attempt = review ? run.control : run.tasks[0]
+    assert.equal(attempt.checks[0].exitCode, 1)
+    assert.deepEqual(attempt.evidence.missing, [1])
+    assert.doesNotMatch(JSON.stringify(run), /suite\.log|private log/)
+    await assert.rejects(h.api.workflow({ workflowId: run.workflowId, action: 'accept', feedback: 'ok' }))
+  }
+})
+
+test('run_code trusts only matching host subcalls, even across plugin messages and a cold read', async t => {
+  const h = await fixture(t)
+  h.service.reply = req => {
+    const s = h.sessions.get(req.sessionId)
+    const root = 'program'
+    const sub = { rootCallId: root, parentCallId: root, subCallId: 'one', name: 'bash',
+      arguments: { command: requiredCheck.command } }
+    const other = { ...sub, subCallId: 'two', arguments: { command: 'npm run lint' } }
+    const content = [{ type: 'text', text: '# tests 2\n# pass 2\n# fail 0' }]
+    h.emit(s, 'tool/call', { name: 'run_code', callId: root, arguments: '{}' })
+    for (const call of [sub, other]) h.emit(s, 'tool/ptc-dispatch-start', call)
+    h.emit(s, 'user/message', { source: { kind: 'plugin:memory', form: 'notice' } })
+    h.emit(s, 'tool/ptc-dispatch', { ...other, isError: false, content: [{ type: 'text', text: 'OK' }] })
+    for (const patch of [{ rootCallId: 'wrong' }, { parentCallId: 'wrong' }, { name: 'other' },
+      { arguments: other.arguments }]) {
+      h.emit(s, 'tool/ptc-dispatch', { ...sub, ...patch, isError: true, content })
+    }
+    h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: false, content })
+    h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: true, content })
+    h.emit(s, 'tool/result', { message: { toolCallId: root, content: [] } })
+    return req.content[0].text.startsWith('Review only') ? okVerdict : 'done'
+  }
+  const run = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [requiredCheck] }] })
+  assert.equal(run.status, 'awaiting_review')
+  for (const attempt of [run.tasks[0], run.control]) {
+    assert.deepEqual(attempt.evidence.missing, [])
+    assert.deepEqual(attempt.checks.map(c => c.status), ['passed', 'passed'])
+    assert.equal(attempt.checks[0].counts.pass, 2)
+    assert.equal(attempt.checks[1].counts, undefined)
+  }
+  assert.doesNotMatch(JSON.stringify(run), /api\.test\.js|# tests|subCallId/)
+  await h.state.saving
+  const cold = await h.cold()
+  const accepted = await cold.workflow({ workflowId: run.workflowId, action: 'accept', feedback: 'verified' })
+  assert.equal(accepted.status, 'completed')
+})
+
+test('outer program success cannot certify failed, missing, late or background subcalls', async t => {
+  const h = await fixture(t)
+  for (const kind of ['failed', 'missing', 'late', 'background', 'orphan']) {
+    h.service.reply = req => {
+      const s = h.sessions.get(req.sessionId)
+      const sub = { rootCallId: 'p', parentCallId: 'p', subCallId: 's', name: 'bash',
+        arguments: { command: requiredCheck.command, run_in_background: kind === 'background' } }
+      const content = [{ type: 'text', text: '# tests 2\n# pass 2\n# fail 0' }]
+      const end = () => h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: kind === 'failed', content })
+      h.emit(s, 'tool/call', { name: 'run_code', callId: 'p', arguments: JSON.stringify(sub.arguments) })
+      if (kind !== 'orphan') h.emit(s, 'tool/ptc-dispatch-start', sub)
+      if (!['missing', 'late'].includes(kind)) end()
+      h.emit(s, 'tool/result', { message: { toolCallId: 'p', content } })
+      if (kind === 'late') end()
+      return 'passed'
+    }
+    const run = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [requiredCheck] }] })
+    assert.equal(run.status, 'blocked', kind)
+    assert.equal(run.tasks[0].errorCode, kind === 'failed' ? 'checkFailed' : 'taskEvidence', kind)
+  }
+})
+
 test('review contract rejects invalid or ambiguous expectations before dispatch', async t => {
   const h = await fixture(t)
   for (const input of [{ independentReview: false }, { isolation: 'worktree' }, { reviewChecks: [] },

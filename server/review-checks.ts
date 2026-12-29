@@ -33,10 +33,39 @@ export function taskChecks(job: Job) {
   return job.additionalChecks ? [...(job.requiredChecks ?? []), ...job.additionalChecks] : job.requiredChecks
 }
 
+// Rebuild from this attempt only. The public history is bounded independently
+// of the strongest pass and unresolved calls needed by the acceptance gates.
+export function recordChecks(op: Operation, observed: Check[], specs: ReviewCheck[] | undefined, reviewer: boolean) {
+  const field = reviewer ? 'reviewCheck' : 'taskCheck'
+  const earlier = new Map<string, Check>()
+  const start = Math.max(0, observed.length - 40)
+  op.checks = []
+  for (const [i, check] of observed.entries()) {
+    // The exact command is non-enumerable and never leaves the snapshot.
+    const index = specs?.findIndex(spec => spec.command === check.command) ?? -1
+    const receipt = index < 0 ? { ...check } : { ...check, [field]: index + 1 }
+    if (i >= start) op.checks.push(receipt)
+    else if (index >= 0 && (check.status === 'passed' || check.status === 'unknown')) {
+      const key = index + ':' + check.status
+      const prev = earlier.get(key)
+      if (!prev || (check.counts?.pass ?? 0) > (prev.counts?.pass ?? 0)) earlier.set(key, receipt)
+    }
+  }
+  op.earlierChecks = earlier.size ? [...earlier.values()] : undefined
+}
+
+export function evidenceChecks(op: Operation) {
+  return op.earlierChecks ? op.earlierChecks.concat(op.checks ?? []) : op.checks ?? []
+}
+
 function missingChecks(specs: ReviewCheck[], checks: Check[], field: 'reviewCheck' | 'taskCheck') {
-  return specs.flatMap(({ minPassed }, i) =>
-    checks.some(check => check[field] === i + 1 && check.status === 'passed' &&
-      (minPassed === undefined || (check.counts?.pass ?? 0) >= minPassed)) ? [] : [i + 1])
+  return specs.flatMap(({ minPassed }, i) => {
+    const matches = checks.filter(check => check[field] === i + 1)
+    // A separate invocation can still be running even if one already passed.
+    if (matches.some(check => check.status === 'unknown')) return [i + 1]
+    return matches.some(check => check.status === 'passed' &&
+      (minPassed === undefined || (check.counts?.pass ?? 0) >= minPassed)) ? [] : [i + 1]
+  })
 }
 
 function complete(flow: Workflow, job: Job, op?: Operation) {
@@ -48,11 +77,14 @@ function complete(flow: Workflow, job: Job, op?: Operation) {
 // Only this task's current attempt can attest to its own requirements.
 // Do not borrow another task's result or a completed turn before a revision.
 export function taskEvidence(flow: Workflow, job: Job, state: State) {
-  const op = job.operationId ? state.operations.get(job.operationId) : undefined
+  // A revision keeps the old operationId for followup. clearReport removes
+  // the report until collect installs the new one (even an empty reply).
+  const collected = job.status === 'completed' || job.text !== undefined
+  const op = collected && job.operationId ? state.operations.get(job.operationId) : undefined
   const specs = taskChecks(job) ?? []
   if (!specs.length && !op?.unverifiedChecks) return
   const current = op && op.operationId === job.operationId && job.history?.at(-1)?.operationId === op.operationId
-  const checks = current && complete(flow, job, op) ? op.checks ?? [] : []
+  const checks = current && complete(flow, job, op) ? evidenceChecks(op) : []
   return {
     required: specs.length, missing: missingChecks(specs, checks, 'taskCheck'),
     unverified: op?.unverifiedChecks ?? 0,
@@ -78,7 +110,7 @@ export function reviewEvidence(flow: Workflow, state: State) {
       if (original && original.sessionId === op.sessionId && complete(flow, job, original)) turns.push(original)
     }
   }
-  const checks = turns.flatMap(turn => turn.checks ?? [])
+  const checks = turns.flatMap(evidenceChecks)
   return { required: specs.length, missing: missingChecks(specs, checks, 'reviewCheck') }
 }
 
