@@ -147,6 +147,9 @@ test('built-in and plugin context messages do not interrupt a worker or count as
     { kind: 'skill-catalog' },
     { kind: 'engramory', speaker: { role: 'none' } },
     { kind: 'time-context' },
+    { kind: 'plugin:hindsight', form: 'recall' },
+    { kind: 'plugin:openviking-memory', plugin: 'openviking-memory' },
+    { kind: 'plugin' },
   ]) {
     send('user/message', { source, role: 'user' })
     assert.equal(typeof handler(), 'function')
@@ -174,6 +177,8 @@ test('human, ambiguous and request-bearing messages still stop access after plug
     { source: { speaker } },
     { source: { kind: ' ', speaker } },
     { source: { kind: 'engramory', speaker: { role: 'user' } } },
+    { source: { kind: 'plugin:hindsight', speaker: { role: 'user' } } },
+    { source: { kind: 'plugin:hindsight', rpcId: 'other' } },
     { source: { kind: 'time-context', rpcId: 'other' } },
     { source: { ...plugin, rpcId: 'other' } },
     { source: plugin, requestId: 'other' },

@@ -12,6 +12,8 @@ export function isHostContext(event: HostEvent) {
   const source = event.data?.source
   const kind = source?.kind
   if (kind && contextKinds.has(kind)) return true
+  // Plugins label injected context `plugin:<name>` (or legacy `plugin`) without a speaker.
+  if (typeof kind === 'string' && (kind === 'plugin' || kind.startsWith('plugin:')) && source?.speaker?.role !== 'user') return true
   // Only a named, non-user source can opt in. Never infer context from message text.
   return typeof kind === 'string' && kind.trim() !== '' && kind !== 'user' && source?.speaker?.role === 'none'
 }
