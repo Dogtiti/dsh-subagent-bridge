@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**v1.3.0** 支持用请求 ID 找回断线前的派发结果，精简任务列表也能保留完整标识符。[更新说明](docs/releases/v1.3.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.4.0** 支持跨会话找回编排任务、等待增量更新，并关联主会话核对过的 PR 和 CI 记录。 [更新说明](docs/releases/v1.4.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-zh.webp" width="100%" alt="搜索功能示例。从实时流定位等待答复的高亮任务，在完整星轨预览返工影响，再对照独立审查报告与编排决策。">
 
@@ -163,6 +163,38 @@ dsh_task({ ...job, timeoutSeconds: 10 })
 - 确认可以安全重试后，用 `dsh_abort({ request_id: job.request_id })` 清除未知回执。会话必须空闲且没有变化。**清除回执不会取消 DSH 中的任务**。取消正在执行的轮次请用 `dsh_cancel`。关闭 worker 也不会清除回执。
 - 仅在清除成功或宿主明确拒绝后，调用 `dsh_task({ ...job, retry: true })` 或同样方式调用 `dsh_spawn`。恢复前会再次核验会话归属。首次派发被明确拒绝时会重新创建 worker，离线或已被用户接管的会话不能复用。
 - `dsh_list_workers({ include_text: false, offset: 0 })` 省略答案，每页最多 200 条，标识符完整保留。按实际返回条数递增 offset 直到空页，也可以读取 MCP 的 `_meta.nextOffset`。普通列表默认仍为 50 条。Token 计数保持在 `usage` 第一层，`usageSource` 为 `unavailable` 时表示没有用量数据，不能按零计算。
+
+### 断线或换会话后找回编排任务
+
+发起 `dsh_orchestrate` 或 `dsh_batch` 时，选一个新的 `request_id`，并传入固定的绝对路径 `cwd`。两种工具在同一项目路径下共用请求 ID。并发提交相同参数只启动一次，改动任务、顺序、路由或预算会报冲突。每次等待可以设置不同超时。带 ID 的任务必须先成功保存记录才能启动。手动模式下，每次尝试派发仍需新的单次授权，只读查询无需授权。
+
+```js
+const key = { cwd: "/work/app", request_id: "release-audit-87" }
+// 首次派发时传入 ...key。换会话后可直接查询
+const row = await dsh_workflow({ ...key, compact: true })
+const update = await dsh_workflow({ workflowId: row.workflowId, since: row.revision, timeoutMs: 30000 })
+// 忘记请求 ID 时，按项目查找最近一天的待处理任务
+await dsh_workflow({ cwd: key.cwd, attention: true, createdAfter: Date.now() - 86400000 })
+```
+
+请保留 `workflowId`，也可以从 Studio 任务详情复制只读查询指令。收到 `changed: false` 时保留当前快照，收到 `reset: true` 时整体替换。其他情况下按名称更新子任务、移除 `removed` 中的名称，使用最新状态及控制任务字段。验收前去掉 `compact` 和 `since` 查看完整结果。待答问题会提前唤醒等待，请按实时问题作答。游标在重启或淘汰后失效。注册表超过 100 组时会清理已结束的历史任务，其请求 ID 同时失效。找不到记录时先核对项目，避免重复派发。
+
+### 记录一次 GitHub 检查结果
+
+主会话用现有工具核对 PR 和 Actions 运行记录后，可将结果附到工作流。传入当前返工次数 `revisions` 和 CI 运行对应的真实提交。没有运行记录时用 `ci: "unknown"`，省略 `runId` 和 `runHead`。
+
+```js
+await dsh_workflow({ workflowId, action: "evidence", evidence: {
+  repo: "owner/project", pr: 42, head: pr.headRefOid, revisions: workflow.revisions,
+  observedAt: Date.now(), ci: "success", runId: run.databaseId, runHead: run.headSha
+} })
+```
+
+请按实际结果填写 `success`、`failure`、`pending`、`cancelled` 或 `unknown`。每组任务关联一个 PR。返工或 CI 对应的提交与所报 PR 最新提交不一致时，记录会标为过期。插件不会在后台查询 GitHub，推送后需由主会话重新核对并更新。记录证据不会触发验收、合并或发布。
+
+效能洞察根据保留的验收记录计算首轮通过率，统计独立审查、返工及备用模型执行结果。重复派发拦截次数和查询响应字节只统计本次启动以来的数据。响应字节不能换算为实际节省的模型 Token。下图使用离线示例数据。
+
+<img src="docs/media/insights-zh.png" width="100%" alt="离线示例中的协作结果与精简查询统计">
 
 ### 指定模型
 

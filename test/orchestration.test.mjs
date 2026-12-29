@@ -325,6 +325,15 @@ test('one explicit manual request starts one simulated workflow and never saves 
   const batch = await h.api.batch({ ...args, tasks: [job('two')], manualGrant: batchGrant })
   assert.equal(batch.status, 'completed')
   await assert.rejects(h.api.orchestrate({ ...args, manualGrant: batchGrant }), /explicit DSH/)
+  const third = await runHook({ ...h.settings, endpointFile }, {
+    hook_event_name: 'UserPromptSubmit', session_id: 'a', prompt: 'Use DSH to review the app', cwd: h.dir,
+  })
+  const consumed = third.hookSpecificOutput.additionalContext.match(/manualGrant=([a-f0-9.]+)/)[1]
+  const invalid = { ...args, manualGrant: consumed, request_id: 'invalid', tasks: [{ ...job('bad'), files: ['../outside'] }] }
+  await assert.rejects(h.api.orchestrate(invalid), /relative file ownership.*grant was consumed/)
+  await assert.rejects(h.api.orchestrate({ ...invalid, tasks: [job('corrected')] }), /explicit DSH/)
+  assert.equal(h.state.workflows.size, 2)
+  assert.ok(!(await readFile(h.settings.workersFile, 'utf8')).includes(consumed))
 })
 
 test('caller orchestrates without native agents, reviews, revises with same worker, and explicitly accepts', async (t) => {
@@ -1739,4 +1748,32 @@ test('retained outcome metrics distinguish first-pass acceptance, revisions, bat
   assert.equal(metrics.revisions, 1)
   assert.equal(metrics.fallbacks, 0)
   assert.equal(metrics.compact, undefined)
+})
+
+test('MCP callers can recover an observed review across connections without resending the plan', async t => {
+  const h = await fixture(t)
+  const call = async (api, name, args) => {
+    const { result } = await handleJsonRpc({ id: 1, method: 'tools/call', params: { name, arguments: args } }, api)
+    assert.ok(!result.isError, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  const key = { cwd: h.dir, request_id: 'release-audit' }
+  const first = await call(h.api, 'dsh_orchestrate', { ...key, goal: 'audit', tasks: [job('check')], timeoutMs: 5000 })
+  const reader = await h.cold()
+  const row = await call(reader, 'dsh_workflow', { ...key, compact: true })
+  assert.equal(row.workflowId, first.workflowId)
+  assert.equal(row.status, 'awaiting_review')
+  assert.equal(row.reset, true)
+  const lookup = { workflowId: row.workflowId, since: row.revision }
+  assert.equal((await call(reader, 'dsh_workflow', lookup)).changed, false)
+  const evidence = { repo: 'owner/repo', pr: 1, head: '1'.repeat(40), ci: 'unknown',
+    revisions: row.revisions, observedAt: Date.now() }
+  await call(reader, 'dsh_workflow', { workflowId: row.workflowId, action: 'evidence', evidence })
+  const update = await call(reader, 'dsh_workflow', lookup)
+  assert.equal(update.evidence.ci, 'unknown')
+  assert.equal(update.status, 'awaiting_review')
+  assert.equal(update.changed, true)
+  assert.equal(update.reset, false)
+  assert.deepEqual(update.tasks, [])
+  assert.equal(h.requests.length, 1)
 })
