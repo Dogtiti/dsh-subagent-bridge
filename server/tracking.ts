@@ -1,7 +1,8 @@
 import type { State, Settings, Operation, Check, Usage } from './types.js'
 import type { Host, HostEvent, Session } from './host.js'
 import { activityWindow } from './activity.js'
-import { taskChecks } from './review-checks.js'
+import { toolWindow } from './tool-events.js'
+import { recordChecks, taskChecks } from './review-checks.js'
 import { releaseTools } from './context.js'
 import { observeCheck } from './checks.js'
 import { finishOperation, operationReport } from './operations.js'
@@ -108,6 +109,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   const task = flow?.orchestrated && flow.tasks.find(t => t.worker === op.taskName)
   const unverified = task ? new Set<string>() : undefined
   const stream = op.workflowId ? activityWindow(op.worktree?.path ?? op.root) : undefined
+  const toolEvent = toolWindow()
   // The host emits request/context only on a model change.
   for (const e of events) {
     if (e.seq > ceiling) break
@@ -123,8 +125,11 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
     if (e.type === 'tool/call') toolCalls++
     if (e.type === 'turn/end') turns++
     if (['tool/call', 'tool/result', 'assistant/message'].includes(e.type)) producedWork = true
-    if (observeCheck(checks, e, unverified) && flow?.orchestrated) op.checkLimit = true
-    stream?.observe(e, checks)
+    const tool = toolEvent(e)
+    if (tool) {
+      if (observeCheck(checks, tool, unverified) && flow?.orchestrated) op.checkLimit = true
+      stream?.observe(tool, checks)
+    }
     if (e.type !== 'assistant/message') continue
     const blocks = e.data?.message?.content
     if (Array.isArray(blocks)) {
@@ -152,10 +157,7 @@ export function refresh(ctx: Host, state: State, settings: Settings, op: Operati
   // worker's claim cannot stand in for the independent reviewer's call.
   if (unverified) op.unverifiedChecks = unverified.size || undefined
   const required = reviewer ? flow.reviewChecks : task ? taskChecks(task) : undefined
-  op.checks = observed.slice(-40).map(c => {
-    const index = required?.findIndex(spec => spec.command === c.command) ?? -1
-    return index < 0 ? { ...c } : { ...c, [reviewer ? 'reviewCheck' : 'taskCheck']: index + 1 }
-  })
+  recordChecks(op, observed, required, !!reviewer)
   op.model = model
   op.toolCalls = toolCalls
   op.turns = turns

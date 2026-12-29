@@ -166,6 +166,21 @@ test('built-in and plugin context messages do not interrupt a worker or count as
   await api.followup({ worker: 'worker', message: 'next' })
 })
 
+test('a nested check crossing a real takeover cannot claim its result after a plugin notice', async () => {
+  const { api, send } = host()
+  const job = await api.spawn({ taskName: 'worker', message: 'check' })
+  const sub = { rootCallId: 'p', parentCallId: 'p', subCallId: 's', name: 'bash', arguments: { command: 'npm test' } }
+  send('tool/call', { name: 'run_code', callId: 'p' })
+  send('tool/ptc-dispatch-start', sub)
+  send('user/message', { source: { kind: 'plugin:memory', form: 'notice' } })
+  send('user/message', { source: { kind: 'user' } })
+  send('tool/ptc-dispatch', { ...sub, isError: false, content: [{ type: 'text', text: 'private result' }] })
+  const result = await api.result({ operationId: job.operationId })
+  assert.equal(result.status, 'interrupted')
+  assert.deepEqual(result.checks.map(c => c.status), ['unknown'])
+  assert.doesNotMatch(JSON.stringify(result), /private result/)
+})
+
 test('human, ambiguous and request-bearing messages still stop access after plugin context', async () => {
   const speaker = { role: 'none' }
   const plugin = { kind: 'engramory', speaker }

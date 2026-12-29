@@ -125,6 +125,7 @@ export interface Operation extends OperationInput, Receipt {
   handedOff?: boolean
   cancelRequested?: boolean
   checks?: Check[]
+  earlierChecks?: Check[]
   checkLimit?: boolean
   checkStopRequested?: boolean
   failedChecks?: boolean

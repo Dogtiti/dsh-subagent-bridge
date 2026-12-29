@@ -31,6 +31,11 @@ export type HostEvent = {
     }
     name?: string
     callId?: string
+    rootCallId?: string
+    parentCallId?: string
+    subCallId?: string
+    isError?: boolean
+    content?: { type: string; text?: string }[]
     arguments?: string | { command?: string; run_in_background?: boolean }
     meta?: { exitCode?: number }
     exitCode?: number

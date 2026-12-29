@@ -19,6 +19,8 @@ const { onSessionEvent } = await plugin('tracking.js')
 
 const version = process.env.DSH_VERSION
 const legacy = version.startsWith('0.2.')
+const v04 = version.startsWith('0.4.')
+const ptc = version === '0.4.1-alpha.1'
 const load = (name) =>
   import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/dsh-' + name + '/lib/index.js')
 const session = await load('session')
@@ -136,11 +138,21 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
         const checkId = 'check-' + turn
         const command = current.model === 'reviewer' ? 'node --test joint.test.mjs' : 'node --test local.test.mjs'
         assert.ok(req.content[0].text.includes(command))
-        send('tool/call', { turn, step: 1, name: 'bash', callId: checkId,
-          arguments: JSON.stringify({ command }) })
+        const content = [{ type: 'text', text: '# tests 1\n# pass 1\n# fail 0' }]
+        if (ptc) {
+          send('tool/call', { turn, step: 1, name: 'run_code', callId: checkId, arguments: '{}' })
+          const sub = { rootCallId: checkId, parentCallId: checkId, subCallId: checkId + ':ptc:1',
+            name: 'bash', arguments: { command } }
+          send('tool/ptc-dispatch-start', sub)
+          send('user/message', { role: 'user', source: { kind: 'plugin:memory', form: 'snapshot' },
+            content: [{ type: 'text', text: 'private context' }] }, { surfaceOp: 'append' })
+          send('tool/ptc-dispatch', { ...sub, content, isError: false })
+        } else {
+          send('tool/call', { turn, step: 1, name: 'bash', callId: checkId, arguments: JSON.stringify({ command }) })
+        }
         send('tool/result', { turn, step: 1, message: {
           id: 'joint-' + turn, role: 'tool', toolCallId: checkId, source: { kind: 'tool', callId: checkId },
-          content: [{ type: 'text', text: '# tests 1\n# pass 1\n# fail 0' }],
+          content: ptc ? [{ type: 'text', text: 'program finished' }] : content,
         } }, { surfaceOp: 'append' })
       }
       const text =
@@ -234,6 +246,9 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
     timeoutMs: 6000,
   })
   assert.equal(revision.status, 'awaiting_review', JSON.stringify(revision))
+  assert.deepEqual(revision.tasks[0].evidence.missing, [])
+  assert.deepEqual(revision.control.evidence.missing, [])
+  assert.equal(revision.control.checks.length, 1)
   assert.equal(revision.control.checks[0].reviewCheck, 1)
   assert.deepEqual(used, ['primary', 'reserve', 'reviewer', 'reserve', 'reviewer'])
   assert.equal(defaultWrites, 0)
@@ -301,7 +316,7 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(defaultWrites, 0)
 })
 
-if (['0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(version)) test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
+if (v04 || ['0.3.0-rc.4', '0.3.0-rc.5'].includes(version)) test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
   const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
   const { createScope } = await load('scope')
   const { UserQuestionService } = await load('user-questions')
@@ -437,7 +452,7 @@ test('Cordis requires explicit desktop authentication without blocking legacy ro
   assert.deepEqual(calls, ['status', 'install', 'remove'])
 })
 
-if (version === '0.4.0-rc.1') test('the Codex bundle tool is hidden only for the delegated DSH scope', async t => {
+if (v04) test('the Codex bundle tool is hidden only for the delegated DSH scope', async t => {
   const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
   const { createScope } = await load('scope')
   const { ToolsService } = await load('tools')

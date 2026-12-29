@@ -4,15 +4,18 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 
 const sessionModules = ['error', 'session-store', 'session-data']
+const toolModules = [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']
 for (const [version, cordis, extra] of [
   ['0.2.1-rc.5', '~4.0.5', []],
   ['0.2.2-rc.5', '~4.1.0', ['error', 'util-values']],
   ['0.3.0-rc.1', '~4.2.0', sessionModules],
   ['0.3.0-rc.2', '~4.2.0', sessionModules],
   ['0.3.0-rc.3', '~4.2.0', sessionModules],
-  ['0.3.0-rc.4', '~4.2.1', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
-  ['0.3.0-rc.5', '~4.2.1', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
-  ['0.4.0-rc.1', '~4.3.0', [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']],
+  ['0.3.0-rc.4', '~4.2.1', toolModules],
+  ['0.3.0-rc.5', '~4.2.1', toolModules],
+  ['0.4.0-rc.1', '~4.3.0', toolModules],
+  ['0.4.0-rc.2', '~4.3.0', toolModules],
+  ['0.4.1-alpha.1', '4.3.1-alpha.1', toolModules],
 ]) {
   const modules = ['agent', 'session', 'llm', 'scope', ...extra]
   execFileSync(
