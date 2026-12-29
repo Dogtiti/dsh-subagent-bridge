@@ -1961,6 +1961,40 @@ test('an early failed or unresolved review check cannot be hidden by later check
   }
 })
 
+test('a failed Bash check before a spill notice blocks worker and independent acceptance', async t => {
+  const h = await fixture(t)
+  const command = 'npm test'
+  const content = [{ type: 'text', text: 'private log\n\n[...]\n\nfailed\n[exit code: 1]\n\n' +
+    '(Omitted 40000 bytes. Full formatted result stored at: /private/suite.log. Read for details.)' }]
+  for (const review of [false, true]) {
+    h.service.reply = req => {
+      const s = h.sessions.get(req.sessionId)
+      if (req.content[0].text.startsWith('Review only')) {
+        const sub = { rootCallId: 'p', parentCallId: 'p', subCallId: 'check', name: 'bash', arguments: { command } }
+        h.emit(s, 'tool/call', { name: 'run_code', callId: 'p' })
+        h.emit(s, 'tool/ptc-dispatch-start', sub)
+        h.emit(s, 'tool/ptc-dispatch', { ...sub, isError: false, content })
+        h.emit(s, 'tool/result', { message: { toolCallId: 'p', content: [{ type: 'text', text: 'OK' }] } })
+        return okVerdict
+      }
+      if (review) observedRun(h, req, command)
+      else {
+        h.emit(s, 'tool/call', { name: 'bash', callId: 'check', arguments: { command } })
+        h.emit(s, 'tool/result', { message: { toolCallId: 'check', content } })
+      }
+      return 'All tests passed'
+    }
+    const run = await reviewRun(h, { tasks: [{ ...job('a'), requiredChecks: [{ command }] }], reviewChecks: [{ command }] })
+    assert.equal(run.status, 'blocked')
+    assert.equal((review ? run : run.tasks[0]).errorCode, 'checkFailed')
+    const attempt = review ? run.control : run.tasks[0]
+    assert.equal(attempt.checks[0].exitCode, 1)
+    assert.deepEqual(attempt.evidence.missing, [1])
+    assert.doesNotMatch(JSON.stringify(run), /suite\.log|private log/)
+    await assert.rejects(h.api.workflow({ workflowId: run.workflowId, action: 'accept', feedback: 'ok' }))
+  }
+})
+
 test('run_code trusts only matching host subcalls, even across plugin messages and a cold read', async t => {
   const h = await fixture(t)
   h.service.reply = req => {

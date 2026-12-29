@@ -8,6 +8,29 @@ export function checkRunner(command: string) {
   if (!/[\x00-\x1f;&|\x60$<>]/.test(command)) return command.match(runners)?.[0]
 }
 
+// DSH spill-policy appends a storage notice after the Bash exit marker.
+// Only the retained tail can describe the final status and test counts.
+const spillNotice = /^\((?:Omitted \d+ bytes\.|More bytes were omitted\.)?(?: Omitted \d+ images\.)? Full formatted result stored at: /
+const gap = '\n\n[...]\n\n'
+
+function bashOutput(text: unknown) {
+  if (typeof text !== 'string') return ''
+  const output = text.trimEnd()
+  if (!output.endsWith(')')) return output
+  const normalized = output.replaceAll('\r\n', '\n')
+  const separator = normalized.lastIndexOf('\n\n(')
+  if (!spillNotice.test(normalized.slice(separator < 0 ? 0 : separator + 2))) return output
+  if (separator < 0) return ''
+  const body = normalized.slice(0, separator)
+  const split = body.lastIndexOf(gap)
+  if (split < 0) return body.trimEnd()
+  const tail = body.slice(split + gap.length)
+  // A tiny retention budget can leave only the end of a status marker.
+  // Require a line boundary or a complete marker before inferring success.
+  if (!tail.includes('\n') && !tail.startsWith('[')) return ''
+  return tail.trimEnd()
+}
+
 export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverified?: Set<string>) {
   const data = event.data
   if (event.type === 'tool/call' && data?.name === 'bash' && data.callId) {
@@ -51,7 +74,7 @@ export function observeCheck(calls: Map<string,Check>, event: HostEvent, unverif
   if (!id) return
   const check = calls.get(id)
   if (!check || check.status !== 'unknown') return
-  const last = message?.content?.at?.(-1)?.text?.trim?.() ?? ''
+  const last = bashOutput(message?.content?.at?.(-1)?.text)
   if (check.runner === 'node --test') {
     const counts: Record<string, number> = {}
     for (const match of last.matchAll(/^(?:#|ℹ) (tests|pass|fail|skipped|cancelled|todo) (\d+)\s*$/gm))

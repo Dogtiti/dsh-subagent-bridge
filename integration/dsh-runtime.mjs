@@ -316,6 +316,44 @@ test('DSH ' + version + ' session + Hook + loopback MCP + multi-model review', a
   assert.equal(defaultWrites, 0)
 })
 
+if (ptc || version === '0.4.0-rc.2') test('DSH ' + version + ' retains Bash status through its real spill policy', async () => {
+  const { apply } = await load('spill-policy')
+  const { toolWindow } = await plugin('tool-events.js')
+  const { observeCheck } = await plugin('checks.js')
+  const hooks = new Map()
+  const storePath = '/private/full.log'
+  const store = { saveText: async () => ({ locator: storePath, retrievalHint: 'Read for details.' }) }
+  apply({ on: (name, hook) => hooks.set(name, hook), get: key => key === 'spillStore' && store }, { maxInlineTokens: 12500 })
+  const exec = { name: 'bash', callId: 'check', agent: { session: { header: { id: 'fixture' } } } }
+  for (const exit of [0, 1]) {
+    const text = 'test output\n'.repeat(8000) + 'suite finished\n' + (exit ? '[exit code: 1]' : '')
+    const result = { content: [{ type: 'text', text }], isError: false }
+    const call = { name: 'bash', arguments: { command: 'npm test' } }
+    const normalize = toolWindow()
+    const checks = new Map()
+    const send = (type, data) => {
+      const event = normalize({ type, data })
+      if (event) observeCheck(checks, event)
+    }
+    let content
+    if (ptc) {
+      const sub = { ...call, rootCallId: 'p', parentCallId: 'p', subCallId: exec.callId }
+      send('tool/call', { name: 'run_code', callId: 'p' })
+      send('tool/ptc-dispatch-start', sub)
+      content = await hooks.get('tools/ptc-dispatch-log')({ ...sub, exec }, async () => result.content)
+      send('tool/ptc-dispatch', { ...sub, content, isError: false })
+    } else {
+      send('tool/call', { ...call, callId: exec.callId })
+      const decision = await hooks.get('tools/post-execute')(exec, result, async () => ({ kind: 'accept' }))
+      content = decision.content
+      send('tool/result', { message: { toolCallId: exec.callId, content } })
+    }
+    assert.ok(content.at(-1).text.includes(storePath))
+    assert.deepEqual([...checks.values()].map(c => c.status), [exit ? 'failed' : 'passed'])
+    assert.doesNotMatch(JSON.stringify([...checks.values()]), /full\.log|test output/)
+  }
+})
+
 if (v04 || ['0.3.0-rc.4', '0.3.0-rc.5'].includes(version)) test('MCP alone answers the foreground ask tool while approvals stay with DSH', { timeout: 5000 }, async t => {
   const { Context } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
   const { createScope } = await load('scope')
