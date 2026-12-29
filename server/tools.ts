@@ -285,8 +285,15 @@ add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent re
 }, ['goal', 'cwd'])
 add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
   cwd: string, request_id: requestId, attention: bool, createdAfter: { ...number, description: 'Unix milliseconds (inclusive)' },
+  evidence: schema({
+    repo: { ...string, description: 'GitHub owner/repo. Caller observation only. Never grants approval.' },
+    pr: number, head: { ...string, description: 'Full PR head SHA' }, revisions: number,
+    observedAt: { ...number, description: 'Observation time in Unix milliseconds' },
+    ci: { type: 'string', enum: ['success', 'failure', 'pending', 'cancelled', 'unknown'] },
+    runId: number, runHead: { ...string, description: 'Supply run ID and actual run SHA unless CI is unknown.' },
+  }, ['repo', 'pr', 'head', 'revisions', 'observedAt', 'ci']),
   compact: { ...bool, description: 'Short status snapshot with revision. Read full status for all reports.' },
   since: { ...string, description: 'Last revision. Wait up to timeoutMs for changed tasks. Replace on reset, otherwise merge by name.' },
   manualGrant: batch.manualGrant, workflowId: string, operationId: string, task: string, feedback: string, timeoutMs: number, waitFor: batch.waitFor, confirm: bool,
-  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse'] },
+  action: { type: 'string', enum: ['status', 'accept', 'revise', 'resume', 'cancel', 'rerun', 'reparse', 'evidence'] },
 })

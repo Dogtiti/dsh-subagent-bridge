@@ -1,3 +1,4 @@
+import { observe, observation, type Evidence } from './evidence.js'
 import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } from './workflow-recovery.js'
 import { manualGrantValid } from './codex-hook.js'
 import type { Host } from './host.js'
@@ -28,6 +29,7 @@ type Submission = WaitOptions & {
   autoClose?: boolean
 }
 type WorkflowRequest = WaitOptions & {
+  evidence?: Evidence
   cwd?: string
   request_id?: string
   attention?: boolean
@@ -189,6 +191,7 @@ function summary(flow: Workflow, state: State) {
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
   return {
     workflowId,
+    evidence: observation(flow),
     ...(state.persistenceError && { persistenceWarning: state.persistenceError }),
     ...(flow.diagnostic && { errorCode: flow.diagnostic.code }),
     rerunOf: flow.rerunOf,
@@ -965,7 +968,10 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
       }
       if (stopped(flow) && ['revise', 'resume'].includes(action))
         throw new BridgeError('cancelledWorkflow')
-      if (action === 'reparse') {
+      if (action === 'evidence') {
+        if (studio) throw new BridgeError('unsupportedAction')
+        observe(flow, args.evidence)
+      } else if (action === 'reparse') {
         const receipt = recoverableReview(flow, state)
         if (!receipt || receipt.operationId !== args.operationId) throw new BridgeError('cannotReparse')
         finishReview(flow, receipt.verdict)

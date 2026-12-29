@@ -75,6 +75,8 @@ export function workflowDeltas(state: State) {
     const changed = !previous || since !== revision
     const result = changed ? {
       ...base, ...meta, changed, reset: !previous,
+      verdict: reviews.at(-1)?.verdict,
+      ...(row.review && row.review.length > 400 && { review: row.review.slice(0, 400), reviewTruncated: true }),
       ...(!previous && { goal, cwd }),
       removed: [...(previous?.keys() ?? [])].filter(name => !hashes.has(name)),
       control: control && { ...control, history: undefined },

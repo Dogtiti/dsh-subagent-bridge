@@ -1,3 +1,4 @@
+import { collaborationStats } from './routing.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { errorMessage } from './utils.js'
 import type { State, Settings } from './types.js'
@@ -104,7 +105,7 @@ export function dashboardRoute(ctx: Host, api: BridgeApi, ready: Promise<void>, 
         })
         if (action === 'projects') return view({ projects: projects(state, settings) })
         if (action === 'usage') return view({
-          usage: await api.usage(), priced: Object.keys(settings?.prices ?? {}).length > 0,
+          stats: collaborationStats(state), usage: await api.usage(), priced: Object.keys(settings?.prices ?? {}).length > 0,
         })
         if (action === 'codexHooks') {
           if (!localHookRequest(admit, request)) {

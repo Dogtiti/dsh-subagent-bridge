@@ -183,6 +183,7 @@ export type Review = {
   revision: number
 }
 export type Workflow = {
+  evidence?: import('./evidence.js').Evidence
   client?: { key: string; fingerprint: string }
   id: string
   createdAt: number

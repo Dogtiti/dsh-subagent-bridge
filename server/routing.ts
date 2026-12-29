@@ -217,6 +217,24 @@ export function tokenTotal(usage?: Usage) {
   return parts.some(Number.isFinite) ? parts.reduce<number>((sum, n) => sum + (n != null && Number.isFinite(n) ? n : 0), 0) : undefined
 }
 
+// Keep run outcomes separate from process-local communication counters.
+// A first-pass acceptance requires an actual final decision, not a finished worker.
+export function collaborationStats(state: State) {
+  const flows = [...state.workflows.values()].filter(f => f.orchestrated && Number.isSafeInteger(f.revisions))
+  const accepted = flows.filter(f => f.status === 'completed' && f.reviews?.at(-1)?.verdict === 'accept')
+  const fallbacks = [...state.operations.values()].filter(op => op.retryOf && op.endedAt)
+  return {
+    accepted: accepted.length,
+    firstPass: accepted.filter(f => !f.revisions && f.reviews.every(r => r.verdict === 'accept')).length,
+    revisions: flows.reduce((n, f) => n + f.revisions, 0),
+    reviews: flows.reduce((n, f) => n + (f.reviews?.filter(r => r.role === 'independent').length ?? 0), 0),
+    fallbacks: fallbacks.length,
+    recovered: fallbacks.filter(op => op.status === 'completed').length,
+    replayHits: state.replayHits ?? 0,
+    compact: state.compactReads,
+  }
+}
+
 export function usageReport(state: State, settings: Settings, { root, type, model, day }: { root?: string; type?: string; model?: string; day?: string } = {}) {
   const groups = new Map<string, {
     root?: string

@@ -11,6 +11,7 @@ import { Markdown } from '@/components/common/Markdown'
 import { Chat } from '@/components/common/Chat'
 import { Status } from '@/components/common/Status'
 import { type Detail, detailHeading, id } from '../model'
+import { Recovery } from './Recovery'
 import { Chain } from './Chain'
 import s from '@/styles/studio.module.css'
 import styles from '../tasks.module.css'
@@ -67,6 +68,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
               {folder(info.root)}　{info.total ? t('subtasks', info.done, info.total) : ''}
             </small>
           </div>
+          {flow && info.workflowId === flow && <Recovery key={flow} info={info} />}
           {info.goal && info.goal.trim() !== heading && (
             <details key={id(info)}>
               <summary>{t('instructions')}</summary>
@@ -97,7 +99,7 @@ export function Drawer({ target, close, inSpace }: { target: Target; close: () =
           {info.result ? (
             <Markdown text={info.result} />
           ) : (
-            !info.issue && !info.questions.length && !info.review && <p>{stageName(info.status)}</p>
+            info.status !== 'awaiting_review' && !info.issue && !info.questions.length && !info.review && <p>{stageName(info.status)}</p>
           )}
           {!!info.conversations.length && (
             <>

@@ -1687,3 +1687,56 @@ test('incremental reads wake on questions and only send changed tasks, with a co
   assert.equal(h.state.compactReads.count, 4)
   assert.ok(h.state.compactReads.fullBytes > h.state.compactReads.sentBytes)
 })
+
+test('GitHub observations are scoped, expire with revisions and never accept or start work', async t => {
+  const h = await fixture(t)
+  const { workflowId, revisions } = await h.api.orchestrate({
+    goal: 'release', cwd: h.dir, tasks: [job('fix')], timeoutMs: 5000,
+  })
+  const head = 'a'.repeat(40)
+  const evidence = { repo: 'owner/project', pr: 42, head, runId: 99, runHead: head, revisions,
+    ci: 'success', observedAt: Date.now() }
+  const attach = patch => h.api.workflow({ workflowId, action: 'evidence', evidence: { ...evidence, ...patch } })
+  for (const bad of [{ repo: 'evil.org/../../repo' }, { head: 'abc' }, { runHead: undefined }, { runId: 0 },
+    { ci: 'passed' }, { revisions: 5 }, { observedAt: Date.now() + 90000 }])
+    await assert.rejects(attach(bad), /observation|revision/)
+  await assert.rejects(h.api.workflow({ workflowId, action: 'evidence', evidence }, true))
+  const run = await attach({ token: 'do-not-save', pullUrl: 'javascript:bad' })
+  assert.equal(run.status, 'awaiting_review')
+  assert.equal(run.evidence.stale, false)
+  assert.equal(run.evidence.pullUrl, 'https://github.com/owner/project/pull/42')
+  assert.equal(run.evidence.runUrl, 'https://github.com/owner/project/actions/runs/99')
+  assert.equal(boardWorkflow(h.ctx, h.state, run).evidence.source, 'caller')
+  assert.doesNotMatch(await readFile(h.settings.workersFile, 'utf8'), /do-not-save|javascript:bad/)
+  await assert.rejects(attach({ pr: 43 }), /same pull request/)
+  await delay(3)
+  const next = { head: 'b'.repeat(40), observedAt: Date.now() }
+  assert.equal((await attach(next)).evidence.stale, true)
+  await assert.rejects(attach({}), /newer observation/)
+  await delay(3)
+  assert.equal((await attach({ ...next, runHead: next.head, runId: 100, observedAt: Date.now() })).evidence.stale, false)
+  assert.equal(h.requests.length, 1)
+  const revised = await h.api.workflow({ workflowId, action: 'revise', task: 'fix', feedback: 'add tests', timeoutMs: 5000 })
+  assert.equal(revised.evidence.stale, true)
+  await assert.rejects(attach({ observedAt: Date.now() }), /revision/)
+  const restored = await (await h.cold()).workflow({ workflowId })
+  assert.equal(restored.evidence.stale, true)
+  assert.equal(restored.evidence.runId, 100)
+})
+
+test('retained outcome metrics distinguish first-pass acceptance, revisions, batch and fallback', async t => {
+  const { collaborationStats } = await import('../lib/server/routing.js')
+  const h = await fixture(t)
+  await h.api.batch({ tasks: [job('plain')], timeoutMs: 5000 })
+  for (const name of ['clean', 'rework', 'pending']) {
+    const { workflowId } = await h.api.orchestrate({ goal: name, cwd: h.dir, tasks: [job(name)], timeoutMs: 5000 })
+    if (name === 'rework') await h.api.workflow({ workflowId, action: 'revise', task: name, feedback: 'fix', timeoutMs: 5000 })
+    if (name !== 'pending') await h.api.workflow({ workflowId, action: 'accept', feedback: 'verified' })
+  }
+  const metrics = collaborationStats(h.state)
+  assert.equal(metrics.accepted, 2)
+  assert.equal(metrics.firstPass, 1)
+  assert.equal(metrics.revisions, 1)
+  assert.equal(metrics.fallbacks, 0)
+  assert.equal(metrics.compact, undefined)
+})

@@ -136,6 +136,7 @@ export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
   )
   return {
     workflowId: flow.workflowId,
+    evidence: flow.evidence,
     canRerun: flow.canRerun,
     rerunOf: flow.rerunOf && state.workflows.has(flow.rerunOf) ? flow.rerunOf : undefined,
     rerunId: flow.rerunId && state.workflows.has(flow.rerunId) ? flow.rerunId : undefined,

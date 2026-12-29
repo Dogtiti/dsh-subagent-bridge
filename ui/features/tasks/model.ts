@@ -20,6 +20,17 @@ export type Task = Target & Issue & {
   budgetExceeded?: boolean
 }
 export type Detail = Task & {
+  evidence?: {
+    repo: string
+    pr: number
+    head: string
+    ci: 'success' | 'failure' | 'pending' | 'cancelled' | 'unknown'
+    stale: boolean
+    observedAt: number
+    pullUrl: string
+    commitUrl: string
+    runUrl?: string
+  }
   questions: string[]
   conversations: { name: string; sessionId: string }[]
   result?: string

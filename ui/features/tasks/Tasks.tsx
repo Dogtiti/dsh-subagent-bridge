@@ -22,7 +22,7 @@ export function Tasks({ board }: { board: Board }) {
   const matches = all.filter(
     (task) =>
       (!root || root === task.root) &&
-      [title(task), task.root, ...task.models, task.task_name]
+      [title(task), task.root, ...task.models, task.task_name, task.workflowId, task.operationId]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -30,7 +30,7 @@ export function Tasks({ board }: { board: Board }) {
   const groups = [
     matches,
     matches.filter((a) => a.lane === 'running'),
-    matches.filter(attention),
+    matches.filter(attention).sort((a, b) => Number(!!b.waitingKey) - Number(!!a.waitingKey)),
     matches.filter((a) => a.lane === 'completed'),
   ]
   const focus = groups[filter].filter((x) => !history(x))
