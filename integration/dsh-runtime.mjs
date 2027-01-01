@@ -20,7 +20,7 @@ const { onSessionEvent } = await plugin('tracking.js')
 const version = process.env.DSH_VERSION
 const legacy = version.startsWith('0.2.')
 const v04 = version.startsWith('0.4.')
-const ptc = version === '0.4.1-alpha.1'
+const ptc = version.startsWith('0.4.1-alpha.')
 const load = (name) =>
   import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/dsh-' + name + '/lib/index.js')
 const session = await load('session')

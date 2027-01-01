@@ -7,7 +7,7 @@
 
 [中文说明](README.zh-CN.md)
 
-**v1.4.1** Required checks survive long runs and restarts. The bridge also recognizes Bash checks dispatched through DSH’s `run_code` tool. [Release notes](docs/releases/v1.4.1.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.5.0** Answer questions, review plans and handle one-time permissions in the original chat with an MCP client that supports forms and provides a thread ID. Tested with DSH `0.4.1-alpha.2`. [Release notes](docs/releases/v1.5.0.md#english) · [Upgrade notes](#upgrade-notes) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-en.webp" width="100%" alt="Search feature demo. Locate a worker waiting for input, preview the impact of a revision in Orbit, then compare the independent review with the planner’s decision.">
 
@@ -282,7 +282,7 @@ Refresh after a withdrawal or a stale answer. Never replay an old choice against
 ## Upgrade notes
 
 1. Before upgrading from v1.1.0, let active tasks finish and back up `workers.json`. Back it up again before rollback to protect newer history.
-2. Update the plugin and restart DSH. Keep the port and endpoint file to reuse your MCP connection. If Collaboration is missing from both the sidebar and **More**, check for `dashboard: true` in the plugin configuration.
+2. Update the plugin and restart DSH. Keep the port and endpoint file, then reconnect your MCP client. In-chat forms are available for tasks dispatched after reconnecting. If Collaboration is missing from both the sidebar and **More**, check for `dashboard: true` in the plugin configuration.
 3. If you use Codex hooks, check **Team topology → Codex Hook**. If an update is indicated, review the configuration, apply the update and review and trust both hooks again in Codex. Verify the project's orchestration mode.
 
 ## Configuration
@@ -400,7 +400,7 @@ Studio shares the host's React runtime. Its [shadcn/ui](https://ui.shadcn.com/) 
 
 `npm test` exercises the bridge and the MCP tool contract. A regression test limits the default `dsh_list_workers` response to 42 KiB for 50 simulated workers with short replies and usage counters. It measures UTF-8 bytes as a proxy for token cost.
 
-`npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5, 0.2.2-rc.5, 0.3.0-rc.1 through rc.5, 0.4.0-rc.1, 0.4.0-rc.2 and 0.4.1-alpha.1. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
+`npm run test:compat` installs isolated DSH test packages under `node_modules`. It runs a Hook, loopback MCP, fallback, independent review and revision with session and model components from 0.2.1-rc.5, 0.2.2-rc.5, 0.3.0-rc.1 through rc.5, 0.4.0-rc.1, 0.4.0-rc.2, 0.4.1-alpha.1 and 0.4.1-alpha.2. On 0.4.1-alpha.2 the suite uses Cordis 4.3.1-alpha.3 and DSH’s approval service to verify pending approvals and cleanup after rejection. It also checks Bash results from `run_code`. Desktop transport and provider replies are simulated. No model account is required. The optional `npm run test:codex` requires the local Codex CLI. It checks installation, trust status and removal in an isolated user directory.
 
 GitHub Actions runs `tests (22)` and `tests (24)` on pull requests, pushes to `main` and `v*` tags. Both jobs test the extracted package. Node 24 also runs the DSH compatibility suite. To check a proposed tag locally, run `RELEASE_TAG=vX.Y.Z npm run pack:release` with the version in `package.json`. CI checks the tag and archive before manual publication. It never publishes to npm.
 
