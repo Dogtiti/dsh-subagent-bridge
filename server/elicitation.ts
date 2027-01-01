@@ -4,27 +4,43 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { MAX_BLOCKING_SECONDS } from './constants.js'
 
 type Client = { extended: boolean; lifetime: AbortController }
-type Origin = { client: Client; thread: string }
+type Origin = { client: Client; thread: string; reopenKey: string }
 type Fields = Record<string, unknown>
 export type Form = { message: string; properties: Fields; groups: string[][] }
 export type Elicit = (form: Form, signal: AbortSignal) => Promise<Fields | undefined>
 
-// The thread is routing metadata, not an authorization credential. Bind at
-// admission to the negotiated HTTP session as well. Never serialize either.
-const current = new AsyncLocalStorage<Origin>()
+// Keep the binding after DELETE. A disconnected dispatcher must never look
+// like a legacy caller that did not negotiate forms.
+const current = new AsyncLocalStorage<Pick<Origin, 'client' | 'thread'>>()
 const owners = new WeakMap<object, Origin>()
 export function bindOrigin(target: object, parent?: object) {
-  const origin = parent ? owners.get(parent) : current.getStore()
-  if (origin) owners.set(target, origin)
+  if (parent) {
+    const origin = owners.get(parent)
+    if (origin) owners.set(target, origin)
+  } else {
+    const who = current.getStore()
+    if (who) owners.set(target, { ...who, reopenKey: randomUUID() })
+  }
 }
 export function owner(target: object) {
-  const origin = owners.get(target)
-  return origin && !origin.client.lifetime.signal.aborted ? origin : undefined
+  return owners.get(target)
 }
 export function sameCaller(target: object) {
   const who = current.getStore()
   const origin = owner(target)
-  return !!who && who.client === origin?.client && who.thread === origin.thread
+  return !!who && !who.client.lifetime.signal.aborted && who.client === origin?.client && who.thread === origin.thread
+}
+
+// Only the original dispatch receipt carries this capability. A replacement
+// connection must present it AND match the thread. It can present an ordinary
+// form, never rebind the run, call dsh_answer or act on a plan or permission.
+export function dispatchReceipt(target: object) {
+  return sameCaller(target) ? { reopenKey: owner(target)!.reopenKey } : {}
+}
+export function canReopen(target: object, key: string) {
+  const who = current.getStore()
+  const origin = owner(target)
+  return !!who && !who.client.lifetime.signal.aborted && who.thread === origin?.thread && key === origin.reopenKey
 }
 
 type Envelope = {

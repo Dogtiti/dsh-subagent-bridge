@@ -274,7 +274,7 @@ function add(name: string, description: string, properties: Properties, required
   TOOLS.push({ name, description, inputSchema: schema(properties, required) })
 }
 add('dsh_status', 'Inspect pendingDecisions, activity, usage and changes by worker or operationId.', target)
-add('dsh_decide', 'Show new pendingDecisions in this conversation. Pass workflowId or targets. No answer arguments. Set reopen only when the user explicitly asks to revisit deferred requests. After submitting, refresh the same run.', { workflowId: string, targets: strings, reopen: bool })
+add('dsh_decide', 'Show new pendingDecisions in this conversation. Pass workflowId or targets. No answer arguments. Set reopen only when the user explicitly asks to revisit deferred requests. After MCP reconnect, pass the original dispatch receipt’s reopenKey with reopen:true for ordinary questions only. Never share it. After submitting, refresh the same run.', { workflowId: string, targets: strings, reopen: bool, reopenKey: string })
 add('dsh_result', 'Read a retained result, observed checks and current worktree changes. Use nextOperationId for a routed retry, or worker for its latest attempt.', target)
 add('dsh_logs', 'Read up to 50 scoped activity events by worker or operationId.', { ...target, limit: number })
 add('dsh_cancel', 'Cancel the current active turn only. Check confirmed before retrying.', { ...target, timeoutMs: number })

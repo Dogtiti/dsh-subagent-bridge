@@ -4,7 +4,7 @@ import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } fro
 import { manualGrantValid } from './codex-hook.js'
 import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
-import { bindOrigin } from './elicitation.js'
+import { bindOrigin, dispatchReceipt } from './elicitation.js'
 import { decisionGuide, pendingDecisions } from './decisions.js'
 import { workflowInstructions } from './policy.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
@@ -875,7 +875,8 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     }
 
     const reply = await wait(admitted.flow, { timeoutMs: args.timeoutMs ?? (orchestrated ? 0 : 240000), signal: args.signal, waitFor: args.waitFor })
-    return client ? { ...reply, requestId: client.key, replayed: admitted.replayed } : reply
+    return { ...reply, ...(client && { requestId: client.key, replayed: admitted.replayed }),
+      ...(admitted.flow.status === 'running' && dispatchReceipt(admitted.flow)) }
 
     async function admit() {
       checkBudget(state, settings, args.budget)

@@ -3,27 +3,11 @@ import type { Answer } from './api.js'
 import type { State, Operation, Waiter } from './types.js'
 import type { Host, Agent, Session, Question, QuestionRequest } from './host.js'
 import { resolveWorker } from './registry.js'
-import { approvalRequest, endDecisions, intentRequest, offerQuestions } from './decisions.js'
+import { approvalRequest, endDecisions, intentRequest, offerQuestions, questionOperation } from './decisions.js'
 const questionCache = new WeakMap<
   Session,
   { seq: number; id?: string; value: ReturnType<typeof readQuestion> }
 >()
-
-export function questionOperation(state: State, sessionId: string) {
-  if (state.disposed || !state.owned?.has(sessionId)) return
-  const record = [...state.workers.values()].find((w) => w.sessionId === sessionId)
-  if (record?.status !== 'open' || record.handedOff) return
-  const owner = state.openQuestions?.get(sessionId)?.operationId
-  // An accepted queue entry can be newer than the turn asking the question.
-  return [...state.operations.values()].findLast(
-    (op) =>
-      op.sessionId === sessionId &&
-      (!owner || owner === op.operationId) &&
-      !op.endedAt &&
-      !op.queued &&
-      ['accepted', 'dispatching'].includes(op.status),
-  )
-}
 
 export function releaseQuestions(state: State, op: Operation) {
   endDecisions(op)

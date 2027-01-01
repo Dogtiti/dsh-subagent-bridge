@@ -26,8 +26,8 @@ async function fixture(t, extended = true) {
           ask(questions, signal) {
             return handlers.get('user-questions/request')({ agent, questions, signal }, () => assert.fail('unclaimed'))
           },
-          approve(signal, next = () => assert.fail('unclaimed')) {
-            return handlers.get('approval/request')({ agent, toolName: 'bash', callId: 'c', reason: 'test reason', signal }, next)
+          approve(signal, next = () => assert.fail('unclaimed'), reason = 'test reason') {
+            return handlers.get('approval/request')({ agent, toolName: 'bash', callId: 'c', reason, signal }, next)
           },
         }
         agents.set(id, agent)
@@ -90,14 +90,18 @@ async function fixture(t, extended = true) {
         return value(await packet())
       } }
     }
-    return { call, card, respond, headers, post }
+    async function disconnect() {
+      const closed = await fetch(bridge.url, { method: 'DELETE', headers })
+      assert.equal(closed.status, 204)
+    }
+    return { call, card, respond, headers, post, disconnect }
   }
   const client = await connect()
   async function spawn(name) {
     const { sessionId } = await client.call('dsh_spawn', { task_name: name, message: 'test' })
     return agents.get(sessionId)
   }
-  return { ...client, api, state, agents, connect, spawn, bridge }
+  return { ...client, api, state, agents, connect, spawn, bridge, services }
 }
 
 const question = { id: 'pick', question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }
@@ -250,4 +254,198 @@ test('replacing the DSH agent invalidates a reply even when its session id is re
   assert.equal((await form.submit({ q0: allow })).status, 'deferred')
   controller.abort()
   assert.equal(await pending, 'cancelled')
+})
+
+test('deferred questions survive reconnect only through the original thread and its dispatch receipt', async t => {
+  const f = await fixture(t)
+  const job = await f.call('dsh_spawn', { task_name: 'worker', message: 'work' })
+  const agent = f.agents.get(job.sessionId)
+  assert.ok(job.reopenKey)
+  const pending = agent.ask([question])
+  const first = await f.card(targets)
+  assert.equal((await first.submit({}, 'cancel')).status, 'deferred')
+  await f.disconnect()
+  const client = await f.connect()
+  const status = await client.call('dsh_status', { worker: 'worker' })
+  assert.equal(status.pendingDecisions[0].presentation, 'reconnect')
+  assert.ok(!JSON.stringify(status).includes(job.reopenKey))
+  const recover = { ...targets, reopen: true, reopenKey: job.reopenKey }
+  assert.equal((await client.call('dsh_decide', { ...targets, reopen: true })).status, 'no_new_form')
+  assert.equal((await client.call('dsh_decide', { ...recover, reopenKey: 'invalid' })).status, 'no_new_form')
+  assert.equal((await client.call('dsh_decide', recover, 'unrelated')).status, 'no_new_form')
+  assert.match(await client.call('dsh_decide', { ...recover, reopen: false }), /explicit reopen/)
+  const reopened = await client.card(recover)
+  assert.equal((await client.respond(first.id, { q0: 'B' })).status, 404)
+  assert.equal((await reopened.submit({ q0: 'A' })).status, 'answered')
+  assert.deepEqual((await pending).answers, [{ id: 'pick', selected: ['A'] }])
+  assert.equal(f.state.openQuestions.size, 0)
+  assert.equal((await client.call('dsh_decide', recover)).status, 'no_new_form')
+})
+
+test('disconnect cannot downgrade an unseen question into legacy dsh_answer', async t => {
+  const f = await fixture(t)
+  const job = await f.call('dsh_spawn', { task_name: 'worker', message: 'work' })
+  const agent = f.agents.get(job.sessionId)
+  const other = await f.connect()
+  const args = { worker: 'worker', answers: [{ id: 'pick', selected: ['B'] }] }
+  const pending = agent.ask([question])
+  assert.match(await other.call('dsh_answer', args, 'foreign'), /originating/)
+  await f.disconnect()
+  assert.match(await other.call('dsh_answer', args, 'foreign'), /originating/)
+  assert.match(await other.call('dsh_answer', args), /originating/)
+  await assert.rejects(f.api.answer(args), /originating/)
+  assert.equal(f.state.openQuestions.size, 1)
+  const form = await other.card({ ...targets, reopen: true, reopenKey: job.reopenKey })
+  await form.submit({ q0: 'A' })
+  assert.equal((await pending).answers[0].selected[0], 'A')
+  const host = Promise.withResolvers()
+  const approval = agent.approve(undefined, () => host.promise)
+  assert.equal((await other.call('dsh_status', { worker: 'worker' })).pendingDecisions[0].presentation, 'host')
+  host.resolve('rejected')
+  assert.equal(await approval, 'rejected')
+})
+
+test('reconnect never restores a plan or permission and never reuses a different run’s receipt', async t => {
+  const f = await fixture(t)
+  const one = await f.call('dsh_spawn', { task_name: 'first', message: 'work' })
+  const two = await f.call('dsh_spawn', { task_name: 'second', message: 'work' })
+  const other = await f.connect()
+  const agent = f.agents.get(one.sessionId)
+  const recover = { targets: ['first', 'second'], reopen: true, reopenKey: one.reopenKey }
+  const approval = agent.approve()
+  const question2 = f.agents.get(two.sessionId).ask([question])
+  assert.equal((await other.call('dsh_decide', recover)).status, 'no_new_form')
+  const card = await f.card({ targets: ['first'] })
+  await card.submit({ q0: card.params.requestedSchema.properties.q0.enum[0] })
+  assert.equal(await approval, 'rejected')
+  const plan = agent.ask([{ ...question, detail: 'Plan', intent: { kind: 'plan-review', approve: 'B' } }])
+  assert.equal((await other.call('dsh_decide', recover)).status, 'no_new_form')
+  const withdrawn = assert.rejects(plan, /withdrawn/)
+  await f.disconnect()
+  await withdrawn
+  assert.equal((await other.call('dsh_decide', recover)).status, 'no_new_form')
+  const ordinary = await other.card({ ...recover, reopenKey: two.reopenKey })
+  await ordinary.submit({ q0: 'B' })
+  assert.deepEqual((await question2).answers[0].selected, ['B'])
+})
+
+test('a running workflow issues a private receipt for the originating thread, including later worker questions', async t => {
+  const f = await fixture(t)
+  const { workflowId, reopenKey } = await f.call('dsh_batch', {
+    tasks: [{ name: 'sales', message: 'work' }], cwd: process.cwd(), timeoutMs: 100,
+  })
+  assert.ok(workflowId && reopenKey)
+  await f.disconnect()
+  const agent = f.agents.get('session-0')
+  const pending = agent.ask([question])
+  const client = await f.connect()
+  const query = await client.call('dsh_workflow', { workflowId })
+  assert.equal(query.pendingDecisions[0].presentation, 'reconnect')
+  assert.ok(!JSON.stringify(query).includes(reopenKey))
+  assert.ok(!JSON.stringify(f.state.workflows.get(workflowId)).includes(reopenKey))
+  assert.ok(!JSON.stringify([...f.state.operations.values()]).includes(reopenKey))
+  const form = await client.card({ workflowId, reopen: true, reopenKey })
+  await form.submit({ q0_text: 'Custom' })
+  assert.equal((await pending).answers[0].custom, 'Custom')
+})
+
+test('queued followup does not hide or take ownership of an active approval', async t => {
+  const f = await fixture(t)
+  const first = await f.call('dsh_spawn', { task_name: 'worker', message: 'work' })
+  const agent = f.agents.get(first.sessionId)
+  f.services.sessionController.prompt = () => ({ accepted: true })
+  const other = await f.connect()
+  const queued = await other.call('dsh_followup', { worker: 'worker', message: 'later' })
+  assert.ok(f.state.operations.get(queued.operationId).queued)
+  const pending = agent.approve()
+  const wait = await f.call('dsh_wait', { ...targets, timeoutMs: 3000 })
+  const status = await f.call('dsh_status', { worker: 'worker' })
+  assert.equal(wait.pendingDecisions[0].operationId, first.operationId)
+  assert.equal(status.status, 'waiting')
+  assert.equal(status.operationId, first.operationId)
+  assert.equal((await f.call('dsh_status', { operationId: queued.operationId })).status, 'queued')
+  assert.equal((await other.call('dsh_decide', targets)).status, 'no_new_form')
+  const card = await f.card(targets)
+  await card.submit({ q0: card.params.requestedSchema.properties.q0.enum[0] })
+  assert.equal(await pending, 'rejected')
+  assert.equal((await f.call('dsh_status', { worker: 'worker' })).operationId, queued.operationId)
+})
+
+test('withdrawal of one question keeps the other fields live and in their original slots', async t => {
+  const f = await fixture(t)
+  const a = await f.spawn('a'), b = await f.spawn('b'), c = await f.spawn('c')
+  const ctrl = new AbortController()
+  const pendingA = a.ask([question])
+  const gone = assert.rejects(b.ask([question], ctrl.signal), /withdrawn/)
+  const pendingC = c.ask([question])
+  const form = await f.card({ targets: ['a', 'b', 'c'] })
+  ctrl.abort()
+  await gone
+  assert.equal((await f.call('dsh_status', { worker: 'c' })).pendingDecisions[0].presentation, 'open')
+  const freshB = b.ask([question])
+  const outcome = await form.submit({ q0: 'A', q1: 'A', q2: 'B' })
+  assert.deepEqual(outcome.answered, ['a', 'c'])
+  assert.deepEqual(outcome.withdrawn, ['b'])
+  assert.deepEqual(outcome.deferred, [])
+  assert.deepEqual((await pendingA).answers[0].selected, ['A'])
+  assert.deepEqual((await pendingC).answers[0].selected, ['B'])
+  const fresh = await f.card({ targets: ['b'] })
+  await fresh.submit({ q0: 'B' })
+  assert.deepEqual((await freshB).answers[0].selected, ['B'])
+})
+
+test('empty permission context stays with the host and offers no bridge grant', async t => {
+  const f = await fixture(t)
+  const agent = await f.spawn('worker')
+  agent.send('tool/call', { name: 'bash', callId: 'other', arguments: '{"command":"unrelated"}' })
+  agent.send('tool/call', { name: 'bash', callId: 'c', arguments: ' { } ' })
+  const host = Promise.withResolvers()
+  const result = agent.approve(undefined, () => host.promise, '  ')
+  const wait = await f.call('dsh_wait', { ...targets, timeoutMs: 1000 })
+  assert.equal(wait.pendingDecisions[0].presentation, 'host')
+  assert.equal((await f.call('dsh_decide', { ...targets, reopen: true })).status, 'no_new_form')
+  host.resolve('rejected')
+  assert.equal(await result, 'rejected')
+})
+
+test('an idempotent dispatch replay by a different caller never includes the recovery key', async t => {
+  const f = await fixture(t)
+  const other = await f.connect()
+  const args = { task_name: 'worker', message: 'work', request_id: 'case-48' }
+  const job = await f.call('dsh_spawn', args)
+  assert.ok(job.reopenKey)
+  const replay = await other.call('dsh_spawn', args)
+  assert.equal(replay.operationId, job.operationId)
+  assert.equal(replay.reopenKey, undefined)
+  const otherThread = await f.call('dsh_spawn', args, 'different')
+  assert.equal(otherThread.reopenKey, undefined)
+})
+
+test('withdrawal of every item closes a batch once, without recording user deferrals', async t => {
+  const f = await fixture(t)
+  const ctrl = new AbortController()
+  const a = await f.spawn('a'), b = await f.spawn('b')
+  const withdrawn = [a, b].map(agent => assert.rejects(agent.ask([question], ctrl.signal), /withdrawn/))
+  const form = await f.card({ targets: ['a', 'b'] })
+  ctrl.abort()
+  await Promise.all(withdrawn)
+  assert.equal((await form.packet()).method, 'notifications/cancelled')
+  const reply = JSON.parse((await form.packet()).result.content[0].text)
+  assert.equal(reply.status, 'withdrawn')
+  assert.deepEqual(reply.withdrawn, ['a', 'b'])
+  assert.deepEqual(reply.deferred, [])
+  assert.equal((await f.respond(form.id, { q0: 'B', q1: 'A' })).status, 404)
+})
+
+test('withdrawn host-only approvals disappear even if the host has not settled its promise', async t => {
+  const f = await fixture(t)
+  const agent = await f.spawn('worker')
+  const ctrl = new AbortController()
+  const host = Promise.withResolvers()
+  const result = agent.approve(ctrl.signal, () => host.promise, '')
+  assert.equal((await f.call('dsh_status', { worker: 'worker' })).pendingDecisions[0].presentation, 'host')
+  ctrl.abort()
+  assert.equal((await f.call('dsh_status', { worker: 'worker' })).pendingDecisions, undefined)
+  host.resolve('cancelled')
+  assert.equal(await result, 'cancelled')
 })

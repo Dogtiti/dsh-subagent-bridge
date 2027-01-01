@@ -15,12 +15,12 @@ import { takeDispatchSlot } from './guards.js'
 import { beginOperation, finishOperation, operationReport } from './operations.js'
 import { CALLER_DECISIONS, DECISION_GUIDE } from './prompts.js'
 import { withAssumptionPolicy } from './policy.js'
-import { workflowQuestion, consumeQuestion, validAnswers, askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions, questionOperation } from './questions.js'
+import { workflowQuestion, consumeQuestion, validAnswers, askable, attachQuestionAnswerer, pendingQuestion, releaseQuestions } from './questions.js'
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
 import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, isHostContext, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
 import { scopeTools, releaseTools } from './context.js'
-import { bindOrigin, owner, sameCaller } from './elicitation.js'
-import { decide, decisionGuide, pendingDecisions, taskWaits } from './decisions.js'
+import { bindOrigin, dispatchReceipt, owner, sameCaller } from './elicitation.js'
+import { decide, decisionGuide, pendingDecisions, questionOperation, taskWaits } from './decisions.js'
 
 
 /** Build a create request that forwards an agent preset only when one was named. */
@@ -94,14 +94,21 @@ export function createBridge(ctx: Host, initial: Partial<State>, settings: Setti
   const state = createState(initial)
   const worker = workerApi(ctx, state, settings)
   const keys = keyedRequests(ctx, state, settings)
+  // Keep recovery capabilities outside shared promises and cached receipts.
+  function receipt<T extends { operationId?: string }>(reply: T) {
+    const op = reply.operationId && state.operations.get(reply.operationId)
+    return op && !op.endedAt ? { ...reply, ...dispatchReceipt(op) } : reply
+  }
   const api = {
     ...worker, ...workflows(worker, state, settings, ctx),
     decide: decide.bind(null, ctx, state),
     abort: keys.abort,
+    followup: (args: Parameters<typeof worker.followup>[0]) => worker.followup(args).then(receipt),
+    dispatch: (args: Parameters<typeof worker.dispatch>[0]) => worker.dispatch(args).then(receipt),
     task(args: Omit<TaskRequest, 'retry' | 'client'> & RequestOptions) {
       return keys.run('task', args, (client, reuse) => worker.task({
         ...args, client, retry: undefined, ...(reuse && { sessionId: reuse.sessionId, isolation: undefined }),
-      }))
+      })).then(receipt)
     },
     spawn(args: Omit<Parameters<typeof worker.spawn>[0], 'retry' | 'client'> & RequestOptions) {
       return keys.run('spawn', args, async (client, reuse) => {
@@ -109,7 +116,7 @@ export function createBridge(ctx: Host, initial: Partial<State>, settings: Setti
         if (!reuse) return worker.spawn(input)
         const reply = await worker.followup({ ...input, worker: reuse.taskName })
         return { ...reply, task_name: reuse.taskName, fork_turns: args.forkTurns }
-      })
+      }).then(receipt)
     },
   }
   return { state, api }
@@ -749,10 +756,10 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       const op = questionOperation(state, target)
       if (!op || refresh(ctx, state, settings, op) || op.queued) throw new Error('No active Bridge question for this worker')
       const pending = pendingDecisions(op)
-      if (pending.some(d => d.kind === 'question' && d.presentation !== 'new'))
-        throw new Error('This question was already shown. Use dsh_decide only if the user asks to reopen it.')
       if ((owner(op) && !sameCaller(op)) || pending.some(d => d.kind !== 'question'))
         throw new Error('Use the originating conversation. dsh_answer cannot approve a plan or permission.')
+      if (pending.some(d => d.presentation !== 'new'))
+        throw new Error('This question was already shown. Use dsh_decide only if the user asks to reopen it.')
       // A workflow answer is bound to the exact request, even when the same
       // worker immediately asks another question using the same option IDs.
       if (op.workflowId || workflowId != null || operationId != null || instance != null) {

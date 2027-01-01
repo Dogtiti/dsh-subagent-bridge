@@ -265,7 +265,9 @@ Starting in v1.5.0, `dsh_status` reports active approval requests with the worke
 
 - A form can group up to ten ordinary requests. Independent workers can resume separately. Each worker’s own question set needs a complete answer. Plans and permissions appear separately. Permissions offer only one-time approval or denial.
 - Blank answers, dismissal and transport timeouts grant nothing. Use `reopen: true` only on user request while DSH is still waiting. Independent work can continue within available slots and budgets. Withdrawal, cancellation and expired sessions invalidate old cards.
-- Requests marked `host` stay with DSH. Forms need the original negotiated MCP session and thread. They cannot wake an ended conversation.
+- Withdrawing a question leaves the other workers’ fields intact. When a follow-up is queued, `dsh_status` prioritizes the current worker’s pending request.
+- After MCP reconnects, ask to continue in the original chat while the bridge and request are still live. The lead agent uses the original dispatch receipt’s `reopenKey` with `dsh_decide({ workflowId, reopen: true, reopenKey })` or the equivalent `targets` call. The key can only show ordinary questions. It cannot submit answers, grant permissions or restore plans. Keep it out of worker prompts.
+- Requests marked `host` stay with DSH, including permissions that lack both action details and a reason. Forms cannot wake an ended conversation.
 
 Ordinary questions also support the original flow. When a worker calls `ask_user_question`, an active `dsh_workflow` wait returns early with `pendingQuestion` on a task or control step. Use the latest question for that workflow and attempt. Send all answers together, then continue waiting on the same workflow.
 

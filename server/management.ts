@@ -7,7 +7,7 @@ import { usageReport } from './routing.js'
 import { workerStatus } from './sessions.js'
 import { describe, nextActivity, outcome, refresh, refreshStored } from './tracking.js'
 import { inspectTree } from './worktrees.js'
-import { endDecisions } from './decisions.js'
+import { endDecisions, pendingDecisions, questionOperation } from './decisions.js'
 
 const size = (value: number | undefined, fallback: number, maximum: number) => (value != null && Number.isInteger(value) && value > 0 ? Math.min(value, maximum) : fallback)
 
@@ -74,7 +74,13 @@ export function management(ctx: Host, state: State, settings: Settings) {
   return {
     cancel,
     async status(args: Target) {
-      return report(await read(args), true)
+      const latest = await read(args)
+      if (!args.operationId && latest.queued) {
+        const asking = questionOperation(state, latest.sessionId)
+        if (asking && pendingDecisions(asking).length)
+          return report(await read({ operationId: asking.operationId }), true)
+      }
+      return report(latest, true)
     },
     async logs(args: Target & { limit?: number }) {
       const op = await read(args)

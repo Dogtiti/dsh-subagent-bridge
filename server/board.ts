@@ -1,5 +1,5 @@
 import { scopeWarning } from './context.js'
-import { pendingDecisions } from './decisions.js'
+import { pendingDecisions, questionOperation } from './decisions.js'
 import type { State, Settings, Workflow, Job, Operation } from './types.js'
 import type { Host } from './host.js'
 import type { WorkflowSummary } from './workflows.js'
@@ -22,7 +22,7 @@ type WorkerCard = {
   budgetExceeded?: boolean
 }
 import { MAX_PERSISTED_WORKERS } from './constants.js'
-import { workflowQuestion, questionOperation } from './questions.js'
+import { workflowQuestion } from './questions.js'
 import { saveWorkers } from './registry.js'
 import { safeTitle } from './sessions.js'
 import { describe, refresh } from './tracking.js'
@@ -206,7 +206,7 @@ export async function boardSnapshot(ctx: Host, state: State, settings: Settings)
       const owner = questionOperation(state, record.sessionId)
       if (owner && owner !== op && !owner.workflowId) {
         if (refresh(ctx, state, settings, owner)) changed = true
-        if (!owner.endedAt && describe(ctx, state, owner).pendingQuestion) op = owner
+        if (!owner.endedAt && (pendingDecisions(owner).length || describe(ctx, state, owner).pendingQuestion)) op = owner
       }
     }
     const info = describe(ctx, state, op)
@@ -229,7 +229,7 @@ export async function boardSnapshot(ctx: Host, state: State, settings: Settings)
       issue:
         status === 'blocked' && info.status === 'completed'
           ? excerpt(op.text?.trimStart().replace(/^BLOCKED:\s*/i, ''))
-          : excerpt(info.pendingQuestion?.questions?.[0]?.question) || op.errorCode,
+          : excerpt(info.pendingQuestion?.questions?.[0]?.question || info.pendingDecisions?.[0]?.reason || info.pendingDecisions?.[0]?.toolName) || op.errorCode,
       budgetExceeded: op.budgetExceeded,
     })
   }

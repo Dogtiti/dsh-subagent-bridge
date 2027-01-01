@@ -10,6 +10,7 @@ type RpcParams = {
     request_id?: string
     retry?: boolean
     reopen?: boolean
+    reopenKey?: string
     include_text?: boolean
     offset?: number
     goal?: string
@@ -320,7 +321,7 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
         return ok(id, text(await api.close({ worker })))
       }
       case 'dsh_decide': {
-        if (Object.keys(args).some(key => !['targets', 'workflowId', 'reopen'].includes(key)))
+        if (Object.keys(args).some(key => !['targets', 'workflowId', 'reopen', 'reopenKey'].includes(key)))
           throw new Error('Only the user can answer a decision form')
         return ok(id, text(await api.decide(args, ask)))
       }
