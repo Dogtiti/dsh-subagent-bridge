@@ -7,7 +7,7 @@
 
 [English](README.md)
 
-**v1.4.1** 长任务和重启后保留当轮必测结果，支持识别 DSH 通过 `run_code` 调用 Bash 的检查回执。 [更新说明](docs/releases/v1.4.1.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
+**v1.5.0** 在支持 MCP 表单并提供对话标识的客户端里，直接在原对话回答问题、确认方案或处理单次权限申请。已验证 DSH `0.4.1-alpha.2`。 [更新说明](docs/releases/v1.5.0.md#中文) · [升级说明](#升级说明) · [npm](https://www.npmjs.com/package/dsh-subagent-bridge)
 
 <img src="docs/media/collaboration-zh.webp" width="100%" alt="搜索功能示例。从实时流定位等待答复的高亮任务，在完整星轨预览返工影响，再对照独立审查报告与编排决策。">
 
@@ -136,7 +136,8 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_wait` | 一次等多个 worker，任一到达终态即返回 |
 | `dsh_abort` | 核实后清除带请求 ID 的未知回执 |
 | `dsh_close` | 关闭 worker 并释放名额（会话保留） |
-| `dsh_answer` | 向等待中的执行者返回决策（见下文） |
+| `dsh_decide` | 在发起任务的对话中展示新问题、方案或单次审批 |
+| `dsh_answer` | 向等待中的执行者返回普通问题的答案 |
 | `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
 | `dsh_dispatch` | 向本桥创建的会话投递一条消息，返回 `requestId` 与 `seqAtDispatch` |
 | `dsh_read_result` | 长轮询读取 `seqAtDispatch` 之后产生的助手文本 |
@@ -254,13 +255,21 @@ dsh_followup({ worker: "w1", message: "接下来只改 src 下的文件", mode: 
 
 `dsh_task` 对运行中的会话默认拒绝，除非传 `mode: "steer"`，错误信息里也这么写。插话的回复与原任务同一回合，所以桥以**自己那条用户消息**为锚点取回答，而不是这一轮最后一条助手文本。
 
-### v1.2 三级决策
+### 在主对话中处理决策
 
 1. 范围内可逆的实现细节由执行者自行选择，并简要说明假设。可用 `assumeDefaults: false` 关闭这条指令，或用 `assumptionPolicy` 自定义。
 2. 跨任务技术选择由主 Agent 根据已确认的需求和项目证据决定。
-3. 涉及未定的产品规则、新授权、范围变化或不可逆操作，主 Agent 在发起任务的对话里询问，等待你明确答复。DSH 原生审批仍由宿主处理。
+3. 涉及未定的产品规则、新授权、范围变化或不可逆操作，主 Agent 在发起任务的对话里询问，等待你明确答复。DSH 的权限策略始终生效。
 
-执行者调用 `ask_user_question` 时，等待中的 `dsh_workflow` 提前返回。主 Agent 从任务或控制步骤的 `pendingQuestion` 读取当前问题，一次提交整组答案，随后继续等待同一个工作流。
+从 v1.5.0 起，`dsh_status` 会报告正在等待的审批及其执行者、工具和原因（如有）。`dsh_task`、`dsh_wait` 和 `dsh_workflow` 会提前返回。在支持 MCP 表单并提供对话标识的客户端中，主 Agent 对新的 `pendingDecisions` 调用 `dsh_decide({ workflowId })` 或 `dsh_decide({ targets })`，用户在原对话作答。只读的 Studio 不提供审批按钮。
+
+- 普通问题一次最多汇集 10 个请求。不同执行者可分别答复，同一请求内的题需答全。方案和权限单独展示，权限仅允许本次或拒绝。
+- 留空、关闭表单或连接超时都不会授权。仍有效的请求可按用户要求用 `reopen: true` 重开。无依赖的任务在剩余并发和预算内继续。宿主撤回、任务取消或会话失效后，旧卡片不能生效。
+- 撤回一题时，表单中其他执行者的答案仍然有效。后续任务排队时，`dsh_status` 优先显示当前执行者的待答请求。
+- MCP 重连后，只要桥和原请求仍在运行，你可以在原对话要求继续答题。主 Agent 从派发回执取出 `reopenKey`，用 `dsh_decide({ workflowId, reopen: true, reopenKey })` 重开普通问题。独立任务改传 `targets`。凭据只用于展示普通表单，不能代答、授权或恢复方案审批。不要把凭据转发给执行者。
+- `host` 表示 DSH 接管。工具缺少操作参数和申请理由时也由 DSH 处理。对话结束后不会自动弹出表单。
+
+普通问题也支持原有流程。执行者调用 `ask_user_question` 时，等待中的 `dsh_workflow` 提前返回。主 Agent 从任务或控制步骤的 `pendingQuestion` 读取当前问题，一次提交整组答案，随后继续等待同一个工作流。
 
 ```js
 const { worker, workflowId, operationId, instance } = pendingQuestion
@@ -273,7 +282,7 @@ await dsh_workflow({ workflowId, timeoutMs: 240000 })
 ## 升级说明
 
 1. 从 v1.1.0 升级前，等正在执行的任务结束，备份 `workers.json`。回退前再次备份，避免旧版本覆盖新记录。
-2. 更新插件并重启 DSH。保留原端口与端点文件即可复用 MCP 连接。如侧栏和 **更多** 中都找不到协作空间，检查插件配置中的 `dashboard: true`。
+2. 更新插件并重启 DSH。保留原端口与端点文件，重新连接 MCP 客户端。原对话表单适用于重连后新派发的任务。如侧栏和 **更多** 中都找不到协作空间，检查插件配置中的 `dashboard: true`。
 3. 使用 Codex Hook 时，在 **团队拓扑 → Codex Hook** 检查状态。若提示更新，核对配置后更新，在 Codex 中重新检查并信任两项 Hook。确认项目的编排模式符合预期。
 
 ## 配置
@@ -391,7 +400,7 @@ npm run test:codex
 
 `npm test` 检查桥的行为和 MCP 工具契约。回归测试模拟 50 个带简短结果和用量统计的任务，要求 `dsh_list_workers` 默认返回的文本不超过 42 KiB。测试用 UTF-8 字节数衡量响应体积，实际 Token 数取决于模型。
 
-`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1、0.4.0-rc.2 和 0.4.1-alpha.1 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
+`npm run test:compat` 在仓库 `node_modules` 中按版本安装 DSH 测试包，使用 0.2.1-rc.5、0.2.2-rc.5、0.3.0-rc.1 至 rc.5、0.4.0-rc.1、0.4.0-rc.2、0.4.1-alpha.1 和 0.4.1-alpha.2 的会话和选模组件运行隔离 Hook、回环 MCP、限流切换、独立评审和返工验收。在 0.4.1-alpha.2 上使用 Cordis 4.3.1-alpha.3 和 DSH 的审批服务，验证审批等待、拒绝后的状态清理和 `run_code` 中的 Bash 检查回执。桌面命令传输和模型回答由测试模拟，不使用你的账号。可选的 `npm run test:codex` 需要本机 Codex CLI，会在隔离目录中检查 Hook 安装、信任状态和移除。
 
 GitHub Actions 在 PR、推送到 `main` 和推送 `v*` 标签时运行 `tests (22)` 与 `tests (24)`。两组检查都测试解压后的安装包，Node 24 还会运行 DSH 兼容性测试。发布前可将 `vX.Y.Z` 换成计划使用的标签，执行 `RELEASE_TAG=vX.Y.Z npm run pack:release`，核对标签与 `package.json` 的版本。CI 校验标签和安装包，npm 仍需手动发布。
 

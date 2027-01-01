@@ -1,4 +1,5 @@
 import { scopeWarning } from './context.js'
+import { pendingDecisions } from './decisions.js'
 import { workflowQuestion } from './questions.js'
 import { projectPath } from './activity.js'
 import type { State, Job, Check, Operation, Receipt, Workflow } from './types.js'
@@ -48,6 +49,8 @@ function attention(ctx: Host, state: State, job: Job, op?: Operation) {
   const question = workflowQuestion(ctx, state, op)
   if (question)
     return { questions: question.questions.slice(0, 12).map((q) => q.question?.slice(0, 420)).filter(Boolean) }
+  const pending = pendingDecisions(op).map(d => (d.reason || d.toolName)?.slice(0, 420)).filter(s => s !== undefined)
+  if (pending.length) return { questions: pending }
 }
 
 function routing(job: Job, fallback = 'execution') {

@@ -3,28 +3,14 @@ import type { Answer } from './api.js'
 import type { State, Operation, Waiter } from './types.js'
 import type { Host, Agent, Session, Question, QuestionRequest } from './host.js'
 import { resolveWorker } from './registry.js'
+import { approvalRequest, endDecisions, intentRequest, offerQuestions, questionOperation } from './decisions.js'
 const questionCache = new WeakMap<
   Session,
   { seq: number; id?: string; value: ReturnType<typeof readQuestion> }
 >()
 
-export function questionOperation(state: State, sessionId: string) {
-  if (state.disposed || !state.owned?.has(sessionId)) return
-  const record = [...state.workers.values()].find((w) => w.sessionId === sessionId)
-  if (record?.status !== 'open' || record.handedOff) return
-  const owner = state.openQuestions?.get(sessionId)?.operationId
-  // An accepted queue entry can be newer than the turn asking the question.
-  return [...state.operations.values()].findLast(
-    (op) =>
-      op.sessionId === sessionId &&
-      (!owner || owner === op.operationId) &&
-      !op.endedAt &&
-      !op.queued &&
-      ['accepted', 'dispatching'].includes(op.status),
-  )
-}
-
 export function releaseQuestions(state: State, op: Operation) {
+  endDecisions(op)
   const record = state.workers.get(op.taskName)
   const pending = state.openQuestions?.get(op.sessionId)
   if (pending?.operationId === op.operationId || record?.handedOff)
@@ -46,16 +32,18 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
   const sessionId = String(agent.id)
   if (!questionOperation(state, sessionId) || state.questionAnswerers.has(sessionId)) return
   const handler = (request: QuestionRequest, next: () => unknown) => {
-    // Cordis also sends unscoped requests to scoped listeners. Leave other
-    // agents, approvals and plan reviews to the host.
+    // Cordis also sends unscoped requests to scoped listeners.
     if (request?.agent !== agent || ctx.get('agents')?.get(sessionId) !== agent) return next()
     const questions = Array.isArray(request?.questions) ? request.questions : []
-    if (!questions.length || questions.some(q => !q || q.intent !== undefined)) return next()
+    if (!questions.length || questions.some(q => !q)) return next()
     const op = questionOperation(state, sessionId)
     if (!op || op.cancelRequested || op.handedOff || state.openQuestions.has(sessionId)) return next()
     // Never capture a batch the caller cannot safely see and answer.
+    if (questions.some(q => q.intent !== undefined))
+      return supported(questions) ? intentRequest(state, op, request, next) : next()
     if (op.workflowId && !supported(questions)) return next()
     return new Promise((resolve, reject) => {
+      let remove: (() => void) | undefined
       const retire = () => {
         if (state.openQuestions.get(sessionId) !== waiter) return false
         state.openQuestions.delete(sessionId)
@@ -73,6 +61,7 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
       const waiter: Waiter = {
         instance: randomUUID(),
         cleanup() {
+          remove?.()
           signal?.removeEventListener?.('abort', onAbort)
         },
         operationId: op.operationId,
@@ -92,15 +81,28 @@ export function attachQuestionAnswerer(state: State, agent: Agent | undefined, c
         return
       }
       signal?.addEventListener?.('abort', onAbort)
+      if (supported(questions))
+        remove = offerQuestions(state, op, agent, questions, waiter.instance, answers => waiter.settle({ answers }))
       state.panelEvents?.touch()
     })
   }
+  let offApproval: (() => void) | undefined
+  try {
+    offApproval = agent.ctx.on('approval/request', (request, next) => {
+      if (request?.agent !== agent || ctx.get('agents')?.get(sessionId) !== agent ||
+          !request.toolName || request.signal?.aborted) return next()
+      const op = questionOperation(state, sessionId)
+      if (!op || op.cancelRequested || op.handedOff) return next()
+      return approvalRequest(state, ctx, op, request, next)
+    }, { prepend: true })
+  } catch { /* Older hosts may only support user questions. */ }
   try {
     // Desktop can consume this waterfall before a later listener runs.
     // Only the listener that claims a foreground call can wake its tool.
     const off = agent.ctx.on('user-questions/request', handler, { prepend: true })
-    state.questionAnswerers.set(sessionId, typeof off === 'function' ? off : () => {})
+    state.questionAnswerers.set(sessionId, () => { offApproval?.(); off?.() })
   } catch {
+    offApproval?.()
     /* An older Host without the waterfall: the continued-state path still works. */
   }
 }

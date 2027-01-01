@@ -196,7 +196,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'dsh_wait',
     description:
-      'Wait until any of the given workers reaches a final state, then return per-worker status. A finished worker carries its final answer only. Long waits beat polling: pass timeoutMs: 240000, and when the reply still lists "running" workers, call this again instead of ending the turn.',
+      'Return early on pendingDecisions (use dsh_decide). Otherwise wait until any worker reaches a final state, then return per-worker status. A finished worker carries its final answer only. Long waits beat polling: pass timeoutMs: 240000, and when the reply still lists "running" workers, call this again instead of ending the turn.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -273,7 +273,8 @@ const batch = { request_id: requestId, manualGrant: { ...string, description: 'M
 function add(name: string, description: string, properties: Properties, required?: string[]) {
   TOOLS.push({ name, description, inputSchema: schema(properties, required) })
 }
-add('dsh_status', 'Inspect activity, usage and changes by worker or operationId.', target)
+add('dsh_status', 'Inspect pendingDecisions, activity, usage and changes by worker or operationId.', target)
+add('dsh_decide', 'Show new pendingDecisions in this conversation. Pass workflowId or targets. No answer arguments. Set reopen only when the user explicitly asks to revisit deferred requests. After MCP reconnect, pass the original dispatch receipt’s reopenKey with reopen:true for ordinary questions only. Never share it. After submitting, refresh the same run.', { workflowId: string, targets: strings, reopen: bool, reopenKey: string })
 add('dsh_result', 'Read a retained result, observed checks and current worktree changes. Use nextOperationId for a routed retry, or worker for its latest attempt.', target)
 add('dsh_logs', 'Read up to 50 scoped activity events by worker or operationId.', { ...target, limit: number })
 add('dsh_cancel', 'Cancel the current active turn only. Check confirmed before retrying.', { ...target, timeoutMs: number })
@@ -296,7 +297,7 @@ add('dsh_orchestrate', 'Manual mode requires a current hook grant. A subagent re
   },
   compactTools: { type: 'boolean', description: 'Limit development, research and planning turns to local development tools on supported hosts. Pass false for external integrations.' }, planner: { ...string, description: 'caller or a DSH provider/model' }, maxRevisions: number, independentReview: bool,
 }, ['goal', 'cwd'])
-add('dsh_workflow', 'Track runs through completion. Handle pendingQuestion via dsh_answer in this conversation. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. If canRetryReview, retry_review with current control.operationId and confirm:true requests one paid follow-up with the same reviewer for missing evidence or a malformed verdict. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
+add('dsh_workflow', 'Track runs through completion. Show new pendingDecisions via dsh_decide here. Otherwise handle pendingQuestion via dsh_answer. Supply feedback for acceptance or revision. When canReparse is true, use reparse with control.operationId to read the saved review without dispatching. If canRetryReview, retry_review with current control.operationId and confirm:true requests one paid follow-up with the same reviewer for missing evidence or a malformed verdict. Resume paused work after checking it. Only on user request, rerun cancelled work with confirm:true under a new ID. Manual reruns require a fresh hook grant.', {
   additionalChecks: { ...checks, description: 'Only for this revision of the named task. Add focused checks to its original requirements.' },
   cwd: string, request_id: requestId, attention: bool, createdAfter: { ...number, description: 'Unix milliseconds (inclusive)' },
   evidence: schema({

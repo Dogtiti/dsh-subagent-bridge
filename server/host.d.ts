@@ -5,6 +5,7 @@ import type { Model, Usage } from './types.js'
 export type Question = {
   id: string
   question: string
+  detail?: string
   header?: string
   multiSelect?: boolean
   options?: { label: string; description?: string }[]
@@ -48,12 +49,18 @@ type SessionItem = { sessionId: string; title?: string; cwd?: string; running: b
 export type Workspace = { id: string; title: string; path?: string; defaultEnvironmentId?: string; attachSession?(id: string): Promise<void> }
 type LocalTools = { restrict(options: { allow?: string[]; deny?: string[] }): () => void; getAll(agent: Agent): { name: string }[] }
 export type QuestionRequest = { agent?: Agent; questions: (Question & { intent?: unknown })[]; signal?: AbortSignal }
+export type ApprovalRequest = { agent?: Agent; toolName: string; reason?: string; callId?: string; signal?: AbortSignal }
 export type Agent = {
   id: string
   status: string
   ctx?: {
     get?(key: 'tools'): LocalTools | undefined
     tools?: LocalTools
+    on(
+      event: 'approval/request',
+      listener: (request: ApprovalRequest, next: () => unknown) => unknown,
+      options?: { prepend: boolean },
+    ): () => void
     on(
       event: 'user-questions/request',
       listener: (request: QuestionRequest, next: () => unknown) => unknown,
