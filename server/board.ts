@@ -1,4 +1,5 @@
 import { scopeWarning } from './context.js'
+import { pendingDecisions } from './decisions.js'
 import type { State, Settings, Workflow, Job, Operation } from './types.js'
 import type { Host } from './host.js'
 import type { WorkflowSummary } from './workflows.js'
@@ -55,7 +56,8 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
   const waiting = flow.status === 'running' && jobs.find(job => {
     if (!job.operationId || job.status !== 'running') return false
     const op = state.operations.get(job.operationId)
-    return op?.workflowId === flow.id && op.taskName === job.worker && workflowQuestion(ctx, state, op)
+    return op?.workflowId === flow.id && op.taskName === job.worker &&
+      (workflowQuestion(ctx, state, op) || pendingDecisions(op).length)
   })
   const pending = waiting || jobs.find((job) => job.pendingQuestion || job.status === 'waiting')
   const problem = jobs.find((job) => ['failed', 'blocked', 'uncertain'].includes(job.status))
@@ -63,7 +65,8 @@ function workflowCard(flow: Workflow, state: State, ctx: Host) {
   const status = flow.status === 'running' && pending ? 'waiting' : flow.status
   const lane = column(status)
   const focus = lane === 'blocked' ? (pending ?? problem) : status === 'running' ? current : undefined
-  const question = pending?.pendingQuestion?.questions?.[0]?.question
+  const decision = pending?.operationId ? pendingDecisions(state.operations.get(pending.operationId))[0] : undefined
+  const question = pending?.pendingQuestion?.questions?.[0]?.question || decision?.reason || decision?.toolName
   const failure = flow.error ? flow : problem
   const lastReview = flow.reviews?.at(-1)
   const completedAt =
@@ -153,7 +156,8 @@ export function boardWorkflow(ctx: Host, state: State, flow: WorkflowSummary) {
     reparseOperationId: flow.canReparse ? flow.control?.operationId : undefined,
     budgetExceeded: !settled && flow.budgetExceeded,
     unpriced: flow.unpriced,
-    questions: settled ? [] : questions(jobs),
+    questions: settled ? [] : [...questions(jobs), ...(flow.pendingDecisions ?? [])
+      .map(d => (d.reason || d.toolName)?.slice(0, 420)).filter(s => s !== undefined)],
     issue: settled ? undefined : failure?.error,
     diagnostic: !settled && failure && 'diagnostic' in failure ? failure.diagnostic : undefined,
     review: review && { ...review, feedback: flow.reviews.at(-1)!.feedback },

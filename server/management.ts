@@ -7,6 +7,7 @@ import { usageReport } from './routing.js'
 import { workerStatus } from './sessions.js'
 import { describe, nextActivity, outcome, refresh, refreshStored } from './tracking.js'
 import { inspectTree } from './worktrees.js'
+import { endDecisions } from './decisions.js'
 
 const size = (value: number | undefined, fallback: number, maximum: number) => (value != null && Number.isInteger(value) && value > 0 ? Math.min(value, maximum) : fallback)
 
@@ -49,6 +50,7 @@ export function management(ctx: Host, state: State, settings: Settings) {
       try {
         const receipt = await hostCall(() => controller.cancel!({ sessionId: op.sessionId }))
         if (!receipt?.accepted) throw new BridgeError('cancelRefused')
+        endDecisions(op)
       } catch (error) {
         delete op.cancelRequested
         throw error

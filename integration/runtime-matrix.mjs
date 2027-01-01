@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const sessionModules = ['error', 'session-store', 'session-data']
 const toolModules = [...sessionModules, 'typert-protocol', 'user-questions', 'tools', 'tool-ask-user']
-const spillModules = [...toolModules, 'spill-policy', 'output-retention', 'token-meter']
+const spillModules = [...toolModules, 'user-approval', 'spill-policy', 'output-retention', 'token-meter']
 for (const [version, cordis, extra] of [
   ['0.2.1-rc.5', '~4.0.5', []],
   ['0.2.2-rc.5', '~4.1.0', ['error', 'util-values']],

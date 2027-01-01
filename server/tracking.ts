@@ -9,6 +9,7 @@ import { finishOperation, operationReport } from './operations.js'
 import { account, dayKey, estimate } from './routing.js'
 import { saveWorkers } from './registry.js'
 import { attachQuestionAnswerer, pendingQuestion, releaseQuestions, workflowQuestion } from './questions.js'
+import { decisionGuide, pendingDecisions } from './decisions.js'
 import { isHostContext, requestIdOf as rpcId } from './sessions.js'
 
 const activity = (event: HostEvent) =>
@@ -225,6 +226,7 @@ export async function refreshStored(ctx: Host, state: State, settings: Settings,
 }
 
 export function describe(ctx: Host, state: State, op: Operation) {
+  const decisions = pendingDecisions(op)
   const session = ctx.get('sessions')?.get?.(op.sessionId)
   const pending = !op.endedAt && !op.queued && session
     ? op.workflowId ? workflowQuestion(ctx, state, op) : pendingQuestion(ctx, op.sessionId, state)
@@ -233,7 +235,7 @@ export function describe(ctx: Host, state: State, op: Operation) {
   if (!op.endedAt && status === 'accepted') {
     status = !session
       ? 'offline'
-      : pending
+      : pending || decisions.length
         ? 'waiting'
         : op.cancelRequested
           ? 'cancelling'
@@ -258,6 +260,7 @@ export function describe(ctx: Host, state: State, op: Operation) {
     lastActivityAt: op.lastActivityAt ?? op.startedAt,
     step: op.logs?.findLast((e) => e.step != null)?.step,
     pendingQuestion: pending,
+    ...(decisions.length && { pendingDecisions: decisions, next: decisionGuide }),
     budget: op.budget,
     estimatedCost: op.estimatedCost,
     currency: op.currency,
@@ -269,8 +272,8 @@ export function onSessionEvent(ctx: Host, state: State, settings: Settings, sess
   state.panelEvents?.touch()
   // Some hosts materialize the agent only after accepting the prompt.
   // Register before the tool enters the request waterfall, not on a UI poll.
-  if (event.type === 'tool/call' && event.data?.name === 'ask_user_question' && !state.questionAnswerers?.has(session.id))
-    attachQuestionAnswerer(state, ctx.get('agents')?.get?.(session.id), ctx)
+  if (['tool/call', 'turn/start', 'approval/asked'].includes(event.type) && !state.questionAnswerers?.has(session.id))
+    attachQuestionAnswerer(state, ctx.get?.('agents')?.get?.(session.id), ctx)
   if (!['turn/end', 'assistant/message', 'user/message'].includes(event.type) || isHostContext(event)) return
   let changed = false
   for (const op of state.operations.values()) {
@@ -327,7 +330,7 @@ export function nextActivity(ctx: Host, ids: string[], ms: number, signal?: Abor
     off = ctx.on?.('session/event', (session, event) => {
       if (
         ids.includes(session?.id) &&
-        ['turn/end', 'tool/call', 'assistant/message', 'user/message'].includes(event.type)
+        ['turn/end', 'tool/call', 'approval/asked', 'assistant/message', 'user/message'].includes(event.type)
       )
         done()
     })

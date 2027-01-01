@@ -19,6 +19,7 @@ const contract = {
   dsh_read_result: 'sessionId! sinceSeq! waitSeconds',
   dsh_list_sessions: '',
   dsh_status: 'operationId worker',
+  dsh_decide: 'reopen targets workflowId',
   dsh_result: 'operationId worker',
   dsh_logs: 'limit operationId worker',
   dsh_cancel: 'operationId timeoutMs worker',

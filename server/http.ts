@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { BridgeApi, Answer } from './api.js'
+import { formTransport, type Elicit } from './elicitation.js'
 
 type ServerOptions = { api: BridgeApi; token: string; host?: string; port: number; isReady?: () => boolean }
 type RpcParams = {
@@ -8,6 +9,7 @@ type RpcParams = {
   arguments?: {
     request_id?: string
     retry?: boolean
+    reopen?: boolean
     include_text?: boolean
     offset?: number
     goal?: string
@@ -53,7 +55,8 @@ import { TOOLS } from './tools.js'
 import { errorResponse, ok, requireString, text } from './utils.js'
 
 export function createBridgeServer({ api, token, host = '127.0.0.1', port, isReady = () => true }: ServerOptions) {
-  const handler = createHandler(api, token)
+  const forms = formTransport()
+  const handler = createHandler(api, token, forms)
   const server = createServer((request, response) => {
     if (!isReady()) return response.writeHead(503).end()
     void handler(request, response)
@@ -80,6 +83,7 @@ export function createBridgeServer({ api, token, host = '127.0.0.1', port, isRea
       })
     },
     close() {
+      forms.close()
       return new Promise<void>((resolve) => {
         server.close(() => resolve())
         server.closeAllConnections()
@@ -95,7 +99,7 @@ export function createBridgeServer({ api, token, host = '127.0.0.1', port, isRea
  * @returns a node request handler.
  */
 
-export function createHandler(api: BridgeApi, token: string) {
+export function createHandler(api: BridgeApi, token: string, forms = formTransport()) {
   return async function safeHandle(request: IncomingMessage, response: ServerResponse) {
     try {
       await handle(request, response)
@@ -136,6 +140,7 @@ export function createHandler(api: BridgeApi, token: string) {
       return
     }
     if (request.method === 'DELETE') {
+      forms.drop(String(request.headers['mcp-session-id'] ?? ''))
       response.writeHead(204).end()
       return
     }
@@ -173,14 +178,16 @@ export function createHandler(api: BridgeApi, token: string) {
 
     try {
       if (controller.signal.aborted) return
-      const reply = await handleJsonRpc(message, api, { signal: controller.signal })
-      if (controller.signal.aborted || response.destroyed || response.writableEnded) return
-      if (reply === null) {
-        response.writeHead(202).end()
-        return
-      }
-      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-      response.end(JSON.stringify(reply))
+      await forms.route(request, response, message, controller.signal, async ask => {
+        const reply = await handleJsonRpc(message, api, { signal: controller.signal, ask })
+        if (controller.signal.aborted || response.destroyed || response.writableEnded) return
+        if (reply === null) response.writeHead(202).end()
+        else if (response.headersSent) response.end('event: message\ndata: ' + JSON.stringify(reply) + '\n\n')
+        else {
+          response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          response.end(JSON.stringify(reply))
+        }
+      })
     } finally {
       response.off('close', onClose)
       request.off('aborted', onAborted)
@@ -196,7 +203,7 @@ export function createHandler(api: BridgeApi, token: string) {
  * @returns the response, or null for a notification.
  */
 
-export async function handleJsonRpc(message: unknown, api: BridgeApi, options: { signal?: AbortSignal } = {}) {
+export async function handleJsonRpc(message: unknown, api: BridgeApi, options: { signal?: AbortSignal; ask?: Elicit } = {}) {
   if (message === null || typeof message !== 'object' || Array.isArray(message)) {
     return errorResponse(null, -32600, 'invalid request')
   }
@@ -231,7 +238,7 @@ export async function handleJsonRpc(message: unknown, api: BridgeApi, options: {
     case 'tools/list':
       return ok(id, { tools: TOOLS })
     case 'tools/call':
-      return callTool(id, params, api, options.signal)
+      return callTool(id, params, api, options.signal, options.ask)
     default:
       return errorResponse(id, -32601, `unknown method ${JSON.stringify(method)}`)
   }
@@ -246,7 +253,7 @@ export async function handleJsonRpc(message: unknown, api: BridgeApi, options: {
  * @returns the JSON-RPC response; tool failures travel inside `isError`.
  */
 
-export async function callTool(id: unknown, params: RpcParams | undefined, api: BridgeApi, signal?: AbortSignal) {
+export async function callTool(id: unknown, params: RpcParams | undefined, api: BridgeApi, signal?: AbortSignal, ask?: Elicit) {
   const toolName = params?.name
   const args = params?.arguments ?? {}
   try {
@@ -311,6 +318,11 @@ export async function callTool(id: unknown, params: RpcParams | undefined, api: 
       case 'dsh_close': {
         const worker = requireString(args.worker, 'worker')
         return ok(id, text(await api.close({ worker })))
+      }
+      case 'dsh_decide': {
+        if (Object.keys(args).some(key => !['targets', 'workflowId', 'reopen'].includes(key)))
+          throw new Error('Only the user can answer a decision form')
+        return ok(id, text(await api.decide(args, ask)))
       }
       case 'dsh_answer': {
         const worker = requireString(args.worker, 'worker')

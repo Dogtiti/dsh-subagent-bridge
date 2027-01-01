@@ -19,6 +19,8 @@ import { workflowQuestion, consumeQuestion, validAnswers, askable, attachQuestio
 import { assertCapacity, needsSlot, rememberOutcome, resolveWorker, saveWorkers } from './registry.js'
 import { archiveUnused, attachToWorkspace, enableTeamMode, finalAnswer, firstDeliveredMessageSeq, isHostContext, lastTurn, readOnce, safeTitle, waitForTurnEnd, workerStatus, workspaceOptions } from './sessions.js'
 import { scopeTools, releaseTools } from './context.js'
+import { bindOrigin, owner, sameCaller } from './elicitation.js'
+import { decide, decisionGuide, pendingDecisions, taskWaits } from './decisions.js'
 
 
 /** Build a create request that forwards an agent preset only when one was named. */
@@ -94,6 +96,7 @@ export function createBridge(ctx: Host, initial: Partial<State>, settings: Setti
   const keys = keyedRequests(ctx, state, settings)
   const api = {
     ...worker, ...workflows(worker, state, settings, ctx),
+    decide: decide.bind(null, ctx, state),
     abort: keys.abort,
     task(args: Omit<TaskRequest, 'retry' | 'client'> & RequestOptions) {
       return keys.run('task', args, (client, reuse) => worker.task({
@@ -161,6 +164,8 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
     }
   }
   const checkQuestions = (sessionId: string) => {
+    if (pendingDecisions(questionOperation(state, sessionId)).length)
+      throw new Error('Resolve the pending decision before continuing or closing this worker')
     if (state.openQuestions?.has(sessionId) || pendingQuestion(ctx, sessionId, state))
       throw new Error('Answer the pending question with dsh_answer before continuing or closing this worker')
   }
@@ -235,6 +240,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       sessionId, requestId: randomUUID(), kind, mode, seqStart: before, status: 'dispatching',
       taskName: record.taskName, root: record.root, type: options.type ?? (flow && prior?.type) ?? kind,
     })
+    bindOrigin(operation, flow ?? (options.retry ? prior : undefined))
     // Move the key only once the replacement operation exists, before the first registry write.
     const client = options.client ?? (options.retry && options.retry.retryOf === prior?.operationId ? prior?.client : undefined)
     const replaced = client && [...state.operations.values()].find(op => op.client?.key === client.key)
@@ -589,6 +595,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         }
         const waitSignal = signal === undefined ? waitController.signal : AbortSignal.any([signal, waitController.signal])
         finished = waitForTurnEnd(ctx, targetId, waitAfter, seconds * 1000, waitSignal)
+        taskWaits.set(transaction.operation, waitController)
         try {
           scopeTools(ctx, state, transaction.operation)
           admissionAttempted = true
@@ -610,6 +617,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (tree && !state.workers.has(record.taskName)) await inspectTree(tree, { action: 'cleanup', confirm: true }).catch(() => {})
       }
       let end = await finished
+      taskWaits.delete(transaction.operation)
       if (end?.question) end = undefined
       const answerFrom = deliveryMode === 'steer' ? firstDeliveredMessageSeq(ctx, targetId, before) : before
       const op = transaction.operation
@@ -618,6 +626,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (op.endedAt) await saveWorkers(settings, state)
       }
       const asked = !op.endedAt && !op.queued ? pendingQuestion(ctx, targetId, state) : undefined
+      const decisions = pendingDecisions(op)
       const nextRoute = fallbackFor(op)
       const timeLeft = seconds - (Date.now() - started) / 1000
       if (nextRoute && !signal?.aborted && timeLeft >= 1 && record.operationId === op.operationId &&
@@ -626,7 +635,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         return { ...next, created, ...(placed && { workspace: placed }), durationMs: Date.now() - started }
       }
       const collected = accepted?.accepted !== true || op.queued ? { text: '', truncated: false } : op.endedAt ? op : finalAnswer(ctx, targetId, answerFrom, settings)
-      const status = accepted?.accepted === false ? 'not-accepted' : asked && !op.endedAt ? 'waiting' : !op.endedAt ? (signal?.aborted ? 'cancelled' : 'timeout')
+      const status = accepted?.accepted === false ? 'not-accepted' : (asked || decisions.length) && !op.endedAt ? 'waiting' : !op.endedAt ? (signal?.aborted ? 'cancelled' : 'timeout')
         : op.status === 'completed' ? 'completed' : 'turn-' + op.status
       const report = operationReport(op)
       if (op.endedAt && op.worktree && !op.worktree.removed) {
@@ -635,7 +644,8 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       }
       return {
         sessionId: targetId, created, status,
-        ...(status === 'waiting' ? { running: true, pendingQuestion: asked, next: CALLER_DECISIONS + ' Use dsh_answer then dsh_wait.' } : status === 'timeout' ? {
+        ...(status === 'waiting' ? { running: true, pendingQuestion: asked, next: CALLER_DECISIONS + ' Use dsh_answer then dsh_wait.',
+          ...(decisions.length && { pendingDecisions: decisions, next: decisionGuide }) } : status === 'timeout' ? {
           running: true,
           next: `the worker is still running; do not end the turn. Call dsh_wait({targets:["${targetId}"],timeoutMs:${String(MAX_BLOCKING_SECONDS * 1000)}}) and repeat until it is not "running".`,
         } : status === 'cancelled' ? {
@@ -660,6 +670,7 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
         if (signal?.aborted === true) throw new Error('cancelled by the caller')
         const status: Record<string, string | Outcome> = {}
         const ids = []
+        const decisions: ReturnType<typeof pendingDecisions> = []
         let settled = false
         for (const target of targets) {
           const resolved = resolveWorker(state, target)
@@ -687,19 +698,22 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
               Object.assign(reports[target], { changes, changesWarning })
             }
           }
-          status[target] = value
+          const waiting = pendingDecisions(questionOperation(state, sessionId))
+          decisions.push(...waiting)
+          status[target] = waiting.length ? 'waiting' : value
           /* `not_found`, `closed` and `offline` are final too: waiting cannot change them. */
           const final = value === 'not_found' || value === 'closed' || value === 'offline'
           if (typeof value !== 'string' || final) settled = true
         }
         const waitedMs = Date.now() - started
         const asked = askable(state, ctx, targets)
-        if (settled || asked) {
+        if (settled || asked || decisions.length) {
           return {
             status,
             timedOut: false,
             waitedMs,
             ...(asked === undefined ? {} : { pendingQuestion: asked, next: 'workflowId' in asked ? DECISION_GUIDE : CALLER_DECISIONS + ' Use dsh_answer then dsh_wait.' }),
+            ...(decisions.length && { pendingDecisions: decisions, next: decisionGuide }),
             ...(reports === undefined ? {} : { report: reports }),
           }
         }
@@ -734,6 +748,11 @@ function workerApi(ctx: Host, state: State, settings: Settings) {
       requireOwned(target)
       const op = questionOperation(state, target)
       if (!op || refresh(ctx, state, settings, op) || op.queued) throw new Error('No active Bridge question for this worker')
+      const pending = pendingDecisions(op)
+      if (pending.some(d => d.kind === 'question' && d.presentation !== 'new'))
+        throw new Error('This question was already shown. Use dsh_decide only if the user asks to reopen it.')
+      if ((owner(op) && !sameCaller(op)) || pending.some(d => d.kind !== 'question'))
+        throw new Error('Use the originating conversation. dsh_answer cannot approve a plan or permission.')
       // A workflow answer is bound to the exact request, even when the same
       // worker immediately asks another question using the same option IDs.
       if (op.workflowId || workflowId != null || operationId != null || instance != null) {

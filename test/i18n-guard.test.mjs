@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile, readdir } from 'node:fs/promises'
 import ts from 'typescript'
+import { decisionCopy } from '../shared/decision-copy.ts'
 import { descriptions } from '../shared/diagnostics.ts'
 import { messages, translations } from '../ui/i18n/index.ts'
 
@@ -15,6 +16,7 @@ function pair(key, zh, en) {
 }
 
 test('Studio copy, bridge diagnostics and DSH plugin metadata have matching translations', async () => {
+  for (const [key, [zh, en]] of Object.entries(decisionCopy)) pair(key, zh, en)
   for (const [key, [zh, en]] of Object.entries(messages)) pair(key, zh, en)
   assert.deepEqual(Object.keys(translations).sort(), Object.keys(descriptions).sort())
   for (const [code, en] of Object.entries(descriptions)) pair(code, translations[code], en)
@@ -67,7 +69,7 @@ test('only catalogs and the explicit orchestration trigger contain localized lit
   for (const dir of ['server', 'shared', 'ui']) {
     for (const entry of await readdir(new URL(dir + '/', root), { recursive: true })) {
       const path = dir + '/' + entry.replaceAll('\\', '/')
-      if (!/\.tsx?$/.test(path) || path === 'ui/i18n/index.ts') continue
+      if (!/\.tsx?$/.test(path) || path === 'ui/i18n/index.ts' || path === 'shared/decision-copy.ts') continue
       problems.push(...audit(path, await readFile(new URL(path, root), 'utf8')))
     }
   }

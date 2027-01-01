@@ -450,6 +450,37 @@ if (v04 || ['0.3.0-rc.4', '0.3.0-rc.5'].includes(version)) test('MCP alone answe
     ...questions[0], detail: 'Review', intent: { kind: 'approval', approve: 'A', reject: 'B' },
   }] })
   assert.equal(desktopCalls, 2)
+
+  if (version === '0.4.0-rc.2' || ptc) {
+    const { ApprovalService, setApprovalPolicy } = await load('user-approval')
+    const { Service } = await import('../node_modules/dsh-' + version + '/node_modules/@deepseek-ai/cordis/lib/index.js')
+    root.provide('sessionProjections')
+    root.set('sessionProjections', {
+      register: def => ({ stateOf: session => session.snapshotEvents().reduce((x, e) => def.apply(x, e), def.init()) }),
+    })
+    const approval = new ApprovalService(root, { policy: 'ask' })
+    await approval[Service.init]()
+    const host = Promise.withResolvers()
+    const reached = Promise.withResolvers()
+    root.on('approval/request', () => { reached.resolve(); return host.promise })
+    const request = { agent: worker, toolName: 'bash', callId: 'shell', reason: 'read outside workspace' }
+    const reply = approval.request(request)
+    await reached.promise
+    const status = await call('dsh_status', { worker: 'stats' })
+    assert.equal(status.status, 'waiting')
+    const [item] = status.pendingDecisions
+    assert.equal(item.presentation, 'host')
+    assert.equal(item.toolName, 'bash')
+    assert.equal(item.reason, request.reason)
+    const wait = await call('dsh_workflow', { workflowId: flow.id, timeoutMs: 10000 })
+    assert.equal(wait.pendingDecisions[0].instance, item.instance)
+    host.resolve('rejected')
+    assert.equal(await reply, 'rejected')
+    setApprovalPolicy(s, 'never')
+    assert.equal(await approval.request(request), 'rejected')
+    assert.equal(s.snapshotEvents().filter(e => e.type === 'approval/asked').length, 2)
+    assert.equal((await call('dsh_status', { worker: 'stats' })).pendingDecisions, undefined)
+  }
 })
 
 test('Cordis requires explicit desktop authentication without blocking legacy routes', async t => {

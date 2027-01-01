@@ -4,6 +4,8 @@ import { needsAttention, workflowDeltas, workflowRequest, workflowRequests } fro
 import { manualGrantValid } from './codex-hook.js'
 import type { Host } from './host.js'
 import { workflowQuestion } from './questions.js'
+import { bindOrigin } from './elicitation.js'
+import { decisionGuide, pendingDecisions } from './decisions.js'
 import { workflowInstructions } from './policy.js'
 import { BridgeError, diagnosticOf } from './diagnostics.js'
 import { recoverableReview, retryableReview, readReview } from './review-receipt.js'
@@ -60,6 +62,8 @@ import { errorMessage, requireString, sleep } from './utils.js'
 const active = new Set(['running', 'dispatching', 'uncertain'])
 const jobs = (flow: Workflow) => [...flow.tasks, flow.control].filter(job => job != null)
 const running = (flow: Workflow) => jobs(flow).filter((job) => active.has(job.status))
+const decisionsFor = (flow: Workflow, state: State) =>
+  running(flow).flatMap(j => pendingDecisions(j.operationId ? state.operations.get(j.operationId) : undefined))
 const final = new Set(['completed', 'failed', 'cancelled'])
 const integer = (n: number, min: number, max: number) => {
   if (!Number.isInteger(n) || n < min || n > max) throw new Error('Expected an integer between ' + min + ' and ' + max)
@@ -194,6 +198,7 @@ function recordFailure(target: Workflow | Job, error: unknown) {
 
 export type WorkflowSummary = ReturnType<typeof summary>
 function summary(flow: Workflow, state: State, ctx: Host) {
+  const decisions = decisionsFor(flow, state)
   const { id: workflowId, status, goal, error, tasks, stage, review, revisions, control, cwd } = flow
   return {
     workflowId,
@@ -290,6 +295,7 @@ function summary(flow: Workflow, state: State, ctx: Host) {
       }
     }),
     ...(status === 'running' && jobs(flow).some(job => job.pendingQuestion) ? { next: DECISION_GUIDE } : {}),
+    ...(decisions.length && { pendingDecisions: decisions, next: decisionGuide }),
     ...(status === 'awaiting_review'
       ? {
           next: 'Check the actual files and observed checks. Model summaries are unverified. For truncated reports use dsh_result with operationId. Accept with evidence or revise.',
@@ -818,7 +824,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
     for (const job of jobs(flow)) {
       if (job.status === 'running' && syncQuestion(flow, job)) waiting = true
     }
-    return waiting
+    return waiting || decisionsFor(flow, state).length > 0
   }
 
   async function wait(flow: Workflow | undefined, { timeoutMs = 0, waitFor = 'all', signal, since, compact }: WorkflowRequest) {
@@ -919,6 +925,7 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         flow.rerunOf = source.id
         source.rerunId = flow.id
       }
+      bindOrigin(flow)
       state.workflows.set(flow.id, flow)
       await persist()
       if (client && (state.persistenceError || state.disposed || !settings.workersFile)) {
@@ -974,9 +981,9 @@ export function workflows(api: WorkerApi, state: State, settings: Settings, ctx:
         return [...state.workflows.values()].reverse()
           .filter(f => (!cwd || f.cwd === cwd) && (args.createdAfter === undefined || f.createdAt >= args.createdAfter))
           .map(f => { refreshQuestions(f); return f })
-          .filter(f => !args.attention || needsAttention(f)).map((f) => ({
+          .filter(f => !args.attention || needsAttention(f) || decisionsFor(f, state).length).map((f) => ({
           cwd: f.cwd,
-          needsAttention: needsAttention(f),
+          needsAttention: needsAttention(f) || decisionsFor(f, state).length > 0,
           workflowId: f.id,
           rerunOf: f.rerunOf,
           rerunId: f.rerunId,

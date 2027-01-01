@@ -136,7 +136,8 @@ dsh_followup({ worker: "audit_api", message: "把第 3 条展开，附上补丁"
 | `dsh_wait` | 一次等多个 worker，任一到达终态即返回 |
 | `dsh_abort` | 核实后清除带请求 ID 的未知回执 |
 | `dsh_close` | 关闭 worker 并释放名额（会话保留） |
-| `dsh_answer` | 向等待中的执行者返回决策（见下文） |
+| `dsh_decide` | 在发起任务的对话中展示新问题、方案或单次审批 |
+| `dsh_answer` | 向等待中的执行者返回普通问题的答案 |
 | `dsh_list_workers` | 列出本桥开的 worker 及实时状态 |
 | `dsh_dispatch` | 向本桥创建的会话投递一条消息，返回 `requestId` 与 `seqAtDispatch` |
 | `dsh_read_result` | 长轮询读取 `seqAtDispatch` 之后产生的助手文本 |
@@ -254,13 +255,19 @@ dsh_followup({ worker: "w1", message: "接下来只改 src 下的文件", mode: 
 
 `dsh_task` 对运行中的会话默认拒绝，除非传 `mode: "steer"`，错误信息里也这么写。插话的回复与原任务同一回合，所以桥以**自己那条用户消息**为锚点取回答，而不是这一轮最后一条助手文本。
 
-### v1.2 三级决策
+### 在主对话中处理决策
 
 1. 范围内可逆的实现细节由执行者自行选择，并简要说明假设。可用 `assumeDefaults: false` 关闭这条指令，或用 `assumptionPolicy` 自定义。
 2. 跨任务技术选择由主 Agent 根据已确认的需求和项目证据决定。
-3. 涉及未定的产品规则、新授权、范围变化或不可逆操作，主 Agent 在发起任务的对话里询问，等待你明确答复。DSH 原生审批仍由宿主处理。
+3. 涉及未定的产品规则、新授权、范围变化或不可逆操作，主 Agent 在发起任务的对话里询问，等待你明确答复。DSH 的权限策略始终生效。
 
-执行者调用 `ask_user_question` 时，等待中的 `dsh_workflow` 提前返回。主 Agent 从任务或控制步骤的 `pendingQuestion` 读取当前问题，一次提交整组答案，随后继续等待同一个工作流。
+从 v1.5.0 起，`dsh_status` 会报告正在等待的审批及其执行者、工具和原因（如有）。`dsh_task`、`dsh_wait` 和 `dsh_workflow` 会提前返回。在支持 MCP 表单并提供对话标识的客户端中，主 Agent 对新的 `pendingDecisions` 调用 `dsh_decide({ workflowId })` 或 `dsh_decide({ targets })`，用户在原对话作答。只读的 Studio 不提供审批按钮。
+
+- 普通问题一次最多汇集 10 个请求。不同执行者可分别答复，同一请求内的题需答全。方案和权限单独展示，权限仅允许本次或拒绝。
+- 留空、关闭表单或连接超时都不会授权。仍有效的请求可按用户要求用 `reopen: true` 重开。无依赖的任务在剩余并发和预算内继续。宿主撤回、任务取消或会话失效后，旧卡片不能生效。
+- 若显示 `host`，请求仍由 DSH 处理。表单只在发起时协商的 MCP 会话和原对话内可用。不会在对话结束后自动弹出。
+
+普通问题也支持原有流程。执行者调用 `ask_user_question` 时，等待中的 `dsh_workflow` 提前返回。主 Agent 从任务或控制步骤的 `pendingQuestion` 读取当前问题，一次提交整组答案，随后继续等待同一个工作流。
 
 ```js
 const { worker, workflowId, operationId, instance } = pendingQuestion

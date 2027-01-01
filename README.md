@@ -136,7 +136,8 @@ dsh_followup({ worker: "audit_api", message: "Expand item 3 and attach a patch" 
 | `dsh_wait` | Wait on several workers at once; returns when any reaches a terminal state |
 | `dsh_abort` | Clear an uncertain keyed receipt after inspection |
 | `dsh_close` | Close a worker and free its slot (the session stays) |
-| `dsh_answer` | Return a decision to a waiting worker (see below) |
+| `dsh_decide` | Show new questions, plans or one-time permissions in the originating chat |
+| `dsh_answer` | Answer ordinary worker questions |
 | `dsh_list_workers` | List workers started by this bridge and their live status |
 | `dsh_dispatch` | Deliver one message to a Bridge-created session and return `requestId` and `seqAtDispatch` |
 | `dsh_read_result` | Long-poll the assistant text produced after `seqAtDispatch` |
@@ -254,13 +255,19 @@ Two measured facts:
 
 `dsh_task` refuses a running session unless `mode: "steer"` is given, and the error message says so. A steered reply shares the turn with the original task, so the bridge anchors the answer on its own user message rather than the turn's last assistant text.
 
-### Worker decisions in v1.2
+### Worker decisions in the original chat
 
 1. Workers choose reasonable defaults for reversible details within scope and briefly record assumptions. Set `assumeDefaults: false` to disable that instruction or customize it with `assumptionPolicy`.
 2. For unresolved questions across tasks, the lead agent uses the agreed requirements and project evidence to decide.
-3. If the choice needs product input, new permissions, a scope change or an irreversible action, the lead agent asks in the original conversation and waits for your reply. DSH still handles its native approvals.
+3. If the choice needs product input, new permissions, a scope change or an irreversible action, the lead agent asks in the original conversation and waits for your reply. DSH permission policy still applies.
 
-When a worker calls `ask_user_question`, an active `dsh_workflow` wait returns early with `pendingQuestion` on a task or control step. Use the latest question for that workflow and attempt. Send all answers together, then continue waiting on the same workflow.
+Starting in v1.5.0, `dsh_status` reports active approval requests with the worker, tool and reason when available. `dsh_task`, `dsh_wait` and `dsh_workflow` return early. On a client that supports MCP forms and supplies a thread ID, the lead agent calls `dsh_decide({ workflowId })` or `dsh_decide({ targets })` for new `pendingDecisions`. Answer directly in the original conversation. Studio stays read-only.
+
+- A form can group up to ten ordinary requests. Independent workers can resume separately. Each worker’s own question set needs a complete answer. Plans and permissions appear separately. Permissions offer only one-time approval or denial.
+- Blank answers, dismissal and transport timeouts grant nothing. Use `reopen: true` only on user request while DSH is still waiting. Independent work can continue within available slots and budgets. Withdrawal, cancellation and expired sessions invalidate old cards.
+- Requests marked `host` stay with DSH. Forms need the original negotiated MCP session and thread. They cannot wake an ended conversation.
+
+Ordinary questions also support the original flow. When a worker calls `ask_user_question`, an active `dsh_workflow` wait returns early with `pendingQuestion` on a task or control step. Use the latest question for that workflow and attempt. Send all answers together, then continue waiting on the same workflow.
 
 ```js
 const { worker, workflowId, operationId, instance } = pendingQuestion

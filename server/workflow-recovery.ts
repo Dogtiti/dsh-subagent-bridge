@@ -84,7 +84,8 @@ export function workflowDeltas(state: State) {
         .map(({ history, acceptance, files, dependsOn, text, ...t }) => ({
           ...t, ...(text && { text: text.slice(0, 240), ...(text.length > 240 && { truncated: true }) }),
         })),
-    } : { ...base, changed, persistenceWarning: row.persistenceWarning }
+    } : { ...base, changed, persistenceWarning: row.persistenceWarning,
+      ...(row.pendingDecisions && { pendingDecisions: row.pendingDecisions, next: row.next }) }
     const metrics = state.compactReads ??= { count: 0, fullBytes: 0, sentBytes: 0 }
     metrics.count++
     metrics.fullBytes += Buffer.byteLength(JSON.stringify(row, null, 2))

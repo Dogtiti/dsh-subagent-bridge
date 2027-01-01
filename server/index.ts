@@ -7,6 +7,7 @@ import { createBridge } from './api.js'
 import { createBridgeServer, loadOrCreateToken, writeEndpointFile } from './http.js'
 import { loadWorkers } from './registry.js'
 import { resolveSettings } from './settings.js'
+import { endDecisions } from './decisions.js'
 
 export const name = 'subagent-bridge'
 
@@ -56,6 +57,7 @@ export function apply(ctx: Host, config: Record<string, unknown> = {}) {
       for (const off of state.scopedTools?.values() ?? []) off()
       state.scopedTools?.clear()
       for (const waiter of state.openQuestions.values()) waiter.fail(new Error('Bridge stopped'))
+      for (const op of state.operations.values()) endDecisions(op)
       for (const off of state.questionAnswerers.values()) off()
       await ready
       await cleanup()
